@@ -1100,14 +1100,63 @@ extern "system" fn copy_texture_region(
         ensure_state(list, dst.resource, COPY_DEST);
         let mut to_location = dst;
         to_location.resource = to.as_raw().cast_const().cast();
-        let host_box = (!source_box.is_null()).then(|| source_box.cast::<D3D12_BOX>());
+        // Piece 2 of `GTA6_RT_SCALE`: the destination may stand for a texture
+        // the title believes bigger, and then the title's box names rows that
+        // do not exist - the copy would land beside the resource, one row
+        // further each line, and past its end. The box and the destination
+        // corner move onto the host's grid (`rtscale::copy_box`).
+        let scale = crate::rtscale::of(to.as_raw() as usize);
+        let (x, y) = if scale > 1 {
+            (x / scale, y / scale)
+        } else {
+            (x, y)
+        };
+        let title_box = (!source_box.is_null()).then(|| unsafe { *source_box.cast::<D3D12_BOX>() });
+        let placed: Option<D3D12_BOX> = match (scale, title_box) {
+            (1, face) => face,
+            (_, None) => None,
+            (f, Some(b)) => {
+                // SAFETY: a live host resource, the destination of this copy.
+                let d = unsafe { to.GetDesc() };
+                let [left, top, right, bottom, front, back] = crate::rtscale::copy_box(
+                    [b.left, b.top, b.right, b.bottom, b.front, b.back],
+                    d.Width as u32,
+                    d.Height,
+                    f,
+                );
+                Some(D3D12_BOX {
+                    left,
+                    top,
+                    right,
+                    bottom,
+                    front,
+                    back,
+                })
+            }
+        };
+        let host_box = placed.as_ref().map(|b| b as *const D3D12_BOX);
+        #[cfg(feature = "diagnostics")]
+        if scale > 1 && src.kind == FOOTPRINT {
+            // The title's buffer holds its own texels: on a shrunk target only
+            // the region that fits is written, the rest of the buffer stays
+            // unread. Said once, then counted.
+            static CROPPED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = CROPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            if n == 1 || n.is_multiple_of(4096) {
+                tracing::info!(
+                    uploads = n,
+                    scale,
+                    "an upload of the title's texels lands cropped on a shrunk target (GTA6_RT_SCALE)"
+                );
+            }
+        }
         #[cfg(feature = "diagnostics")]
         {
             let text = || {
-                // SAFETY: a live texture; the box is the title's or null.
-                let (d, b) = unsafe { (to.GetDesc(), host_box.map(|b| *b)) };
+                // SAFETY: a live texture; the box is the host's or null.
+                let d = unsafe { to.GetDesc() };
                 format!(
-                    "copy to {:?} {}x{} f{} sub/kind {} at {x},{y},{z} from {:?} kind {} footprint {:?} box {b:?}",
+                    "copy to {:?} {}x{} f{} sub/kind {} at {x},{y},{z} from {:?} kind {} footprint {:?} box {placed:?} scale {scale}",
                     dst.resource,
                     d.Width,
                     d.Height,
@@ -1121,6 +1170,38 @@ extern "system" fn copy_texture_region(
             match read {
                 Some(range) => list.note_read(text, range),
                 None => list.note_op(text),
+            }
+        }
+        // What piece 2 of `GTA6_RT_SCALE` would have to re-derive: counted
+        // only under `GTA6_COPY_CENSUS=1`, and only here (not `_x`).
+        #[cfg(all(windows, feature = "diagnostics"))]
+        {
+            // SAFETY: a live host resource.
+            let d = unsafe { to.GetDesc() };
+            // The host's flags read as the console's: 1 colour, 2 depth.
+            let console = u32::from(d.Flags.0 & 0x2 != 0) | (u32::from(d.Flags.0 & 0x4 != 0) << 1);
+            let (bw, bh) = match placed {
+                Some(b) => (
+                    i64::from(b.right - b.left).max(1) as u64,
+                    i64::from(b.bottom - b.top).max(1) as u64,
+                ),
+                None => (
+                    d.Width.saturating_sub(u64::from(x)).max(1),
+                    u64::from(d.Height).saturating_sub(u64::from(y)).max(1),
+                ),
+            };
+            // The host made this resource with the console's format number
+            // cast straight through (`resource.rs:269`), so it reads back.
+            let format = u32::try_from(d.Format.0).unwrap_or_default();
+            if let Some((element, block)) = crate::resource::element(format) {
+                crate::rtscale::census(
+                    d.Width,
+                    d.Height,
+                    console,
+                    d.SampleDesc.Count,
+                    (bw / block).max(1) * (bh / block).max(1),
+                    element,
+                );
             }
         }
         const _: () =
@@ -1176,6 +1257,38 @@ fn read_back(
     let data = buffer_range(dst.resource, dst.footprint.offset, bytes)
         .ok_or("a destination outside its buffer")?;
     let texture = crate::resource::host_resource(src.resource).ok_or("no host texture")?;
+    // Piece 2 of `GTA6_RT_SCALE`: on a shrunk source the rows are the host
+    // texture's own, not the title footprint's - kept at the title's pitch,
+    // every row would stride twice as far as the memory exists, past our
+    // read-back buffer. The title's buffer still keeps its own pitch, so only
+    // the rows that exist come back.
+    let scale = crate::rtscale::of(texture.as_raw() as usize);
+    let (row, rows, size) = if scale > 1 {
+        static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        if n == 1 || n.is_multiple_of(4096) {
+            tracing::info!(
+                read_backs = n,
+                scale,
+                "a read-back of a shrunk target returns the host's rows (GTA6_RT_SCALE)"
+            );
+        }
+        // SAFETY: a live resource.
+        let d = unsafe { texture.GetDesc() };
+        let format = u32::try_from(d.Format.0).unwrap_or_default();
+        let (element, block) = crate::resource::element(format).ok_or("an unknown format")?;
+        let host_rows = (u64::from(d.Height) / block).max(1);
+        let host_row = crate::rtscale::row_pitch(d.Width, element, block);
+        (
+            host_row,
+            host_rows,
+            host_row
+                .checked_mul(host_rows)
+                .ok_or("a read-back size that does not fit")?,
+        )
+    } else {
+        (row, rows, size)
+    };
     let buffer = host.read_back_buffer(size).ok_or("no read-back buffer")?;
     // As a texture source of any copy: what shaders wrote to a depth twin
     // and what the title wrote itself first, then the state.

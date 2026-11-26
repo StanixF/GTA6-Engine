@@ -27,22 +27,58 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
-/// The divisor asked for: 1 (off) unless `GTA6_RT_SCALE` says 2, 3 or 4.
+/// The divisor asked for: 1 (off) unless `GTA6_RT_SCALE` says otherwise. Both
+/// spellings work - a multiplier of the title's grid (`0,5` = half the sides,
+/// `0,25` = a quarter) or a plain divisor (`2`, `3`, `4`) - because the plan
+/// was written in multipliers and the code thinks in divisors.
 pub(crate) fn factor() -> u32 {
     static ON: OnceLock<u32> = OnceLock::new();
     *ON.get_or_init(|| {
         let asked = std::env::var("GTA6_RT_SCALE")
             .ok()
-            .and_then(|v| v.trim().parse::<u32>().ok())
-            .unwrap_or(1);
-        let factor = asked.clamp(1, 4);
+            .map(|v| v.trim().replace(',', "."));
+        // "0.5" halves the sides: the divisor is its reciprocal. A value
+        // between 0 and 1 that is not a clean reciprocal still lands on the
+        // closest divisor, and anything else leaves the title's grid alone.
+        let factor = match asked.as_deref().and_then(|v| v.parse::<f64>().ok()) {
+            Some(scale) if (0.0..1.0).contains(&scale) => (1.0 / scale).round() as u32,
+            Some(whole) => whole as u32,
+            // The older integer spelling, kept working.
+            None => asked
+                .as_deref()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(1),
+        }
+        .clamp(1, 4);
         if factor != 1 {
+            let (cap_w, cap_h) = caps();
             tracing::info!(
                 factor,
+                cap_width = cap_w,
+                cap_height = cap_h,
                 "render targets made smaller for the card (GTA6_RT_SCALE)"
             );
         }
         factor
+    })
+}
+
+/// `GTA6_RT_SCALE_WIDTH` / `_HEIGHT`: a ceiling in texels the divisor alone
+/// cannot say ("never wider than 1920, never taller than 1080"), so a 4K and a
+/// 2560-wide target land on the same grid. Zero means no ceiling.
+pub(crate) fn caps() -> (u64, u32) {
+    static ON: OnceLock<(u64, u32)> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let read = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .unwrap_or(0)
+        };
+        (
+            read("GTA6_RT_SCALE_WIDTH"),
+            read("GTA6_RT_SCALE_HEIGHT") as u32,
+        )
     })
 }
 
@@ -81,9 +117,19 @@ pub(crate) fn side(v: u32, factor: u32) -> u32 {
     ((v / factor) & !1).max(2)
 }
 
-/// The size a title texture of `width` by `height` gets on the card.
+/// The size a title texture of `width` by `height` gets on the card: the
+/// divisor, then the ceiling asked for by `GTA6_RT_SCALE_WIDTH`/`_HEIGHT`.
 pub(crate) fn shrink(width: u64, height: u32, factor: u32) -> (u64, u32) {
-    (u64::from(side(width as u32, factor)), side(height, factor))
+    let (cap_w, cap_h) = caps();
+    let w = side(width as u32, factor);
+    let h = side(height, factor);
+    let w = if cap_w > 0 {
+        w.min(cap_w.max(2) as u32)
+    } else {
+        w
+    };
+    let h = if cap_h > 0 { h.min(cap_h.max(2)) } else { h };
+    (u64::from(w), h)
 }
 
 /// The textures made smaller, and by how much, keyed by the host resource.
@@ -196,12 +242,10 @@ pub(crate) fn rect(
 /// the title's pitch while landing in a shrunk resource writes past every
 /// row: at 3840 against a host 1920, 15 360 bytes where 7 680 exist.
 ///
-/// Not wired yet: piece 2 lands this and [`copy_box`] into
-/// `list.rs::copy_texture_region` once the pitch question is settled (26/11).
-#[allow(dead_code)]
-pub(crate) fn row_pitch(width: u32, element: u32, block: u32) -> u64 {
-    let block = u64::from(block.max(1));
-    let row = (u64::from(width) / block) * u64::from(element.max(1));
+/// Used by piece 2 in `list.rs::read_back`, where a shrunk source must be
+/// read at the host's rows rather than the title's (26/11).
+pub(crate) fn row_pitch(width: u64, element: u64, block: u64) -> u64 {
+    let row = (width / block.max(1)) * element.max(1);
     row.max(1).next_multiple_of(256)
 }
 
@@ -212,7 +256,6 @@ pub(crate) fn row_pitch(width: u32, element: u32, block: u32) -> u64 {
 /// not array slices. `factor` 1 is the identity, and this is the maths piece 2
 /// of `GTA6_RT_SCALE` needs - stated and tested apart from the copy call,
 /// because a box copied beside the resource is invisible until it is seen.
-#[allow(dead_code)]
 pub(crate) fn copy_box(box_: [u32; 6], host_width: u32, host_height: u32, factor: u32) -> [u32; 6] {
     let [left, top, right, bottom, front, back] = box_;
     if factor <= 1 {
@@ -231,6 +274,47 @@ pub(crate) fn copy_box(box_: [u32; 6], host_width: u32, host_height: u32, factor
     let (left, right) = keep(left, right, host_width);
     let (top, bottom) = keep(top, bottom, host_height);
     [left, top, right, bottom, front, back]
+}
+
+/// Counts the copies whose destination is a target the scale would shrink,
+/// so piece 2 is sized by what the title actually copies rather than by a
+/// guess (`GTA6_COPY_CENSUS=1`; diagnostics; changes nothing when off).
+///
+/// `texels` is the box's area and `element` the bytes a texel takes, so the
+/// running total is the volume a re-derived footprint would have to place.
+/// Only `copy_texture_region` is counted, not its `_x` sibling.
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) fn census(width: u64, height: u32, flags: u32, samples: u32, texels: u64, element: u64) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var_os("GTA6_COPY_CENSUS").is_some_and(|v| v == "1")) {
+        return;
+    }
+    if !eligible(3, flags, samples, width, height) {
+        return;
+    }
+    static COPIES: AtomicU64 = AtomicU64::new(0);
+    static BYTES: AtomicU64 = AtomicU64::new(0);
+    static TARGETS: std::sync::Mutex<std::collections::BTreeSet<String>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let copies = COPIES.fetch_add(1, Ordering::Relaxed) + 1;
+    let bytes = BYTES.fetch_add(texels.saturating_mul(element), Ordering::Relaxed)
+        + texels.saturating_mul(element);
+    let named = {
+        let mut seen = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+        seen.insert(format!("{width}x{height}"));
+        seen.len()
+    };
+    if copies <= 4 || copies.is_multiple_of(4096) {
+        tracing::info!(
+            copies,
+            frame = crate::frame::current(),
+            mb_total = bytes >> 20,
+            targets = named,
+            largest = format!("{width}x{height}"),
+            "copies land in a target the render scale would shrink"
+        );
+    }
 }
 
 #[cfg(test)]
