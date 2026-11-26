@@ -109,3 +109,18 @@ session) doit aussi être relevé : si le chemin ne traite qu'une texture, aucun
 
 Aucun gain de FPS revendiqué dans ce document : toutes les mesures sont des régressions, et la vérification
 octet-à-octet n'a jamais été armée en jeu.
+
+## Reprise clef en main (pour la prochaine passe)
+
+Reproduire la chaîne : `cache\perf-test\chain-async-20261126.ps1` (OFF puis `ASYNC_TEST=1`) et
+`cache\perf-test\chain-stage-20261126.ps1` (SETUP 2 puis 3), lancées détachées via
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '<chemin complet>'"`, puis
+`node cache\perf-test\analyze-ab.js --window 240,350 <run... >`. Portes avant toute activation :
+`cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` dans `sdk\Engine\Modules\Graphics`, build diag,
+et une chaîne complète OFF vs candidat sur la même sauvegarde avec `draws/frame` dans les 5 %.
+
+Critère de décision de la prochaine passe (à mesurer avant d'écrire du code) : compter les textures qui entrent
+dans la branche `texture.rs:2114` par frame. Si le compte reste à l'échelle d'une unité par session, le detile GPU
+ne peut pas gagner ~1 400 ms/frame quel que soit son agencement, et l'effort doit passer aux autres postes CPU
+mesurés (copy-back ~52 ms, descripteurs, hachage carte ~19,5 ms/frame). S'il est de plusieurs dizaines, le
+correctif « source GPU-résidente » devient la priorité, avec un gain attendu de ~180-840 ms/frame.
