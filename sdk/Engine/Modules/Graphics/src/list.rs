@@ -1042,6 +1042,17 @@ extern "system" fn copy_texture_region(
         // A source texture of another grid than the destination (one side
         // shrunk): set below, and it decides the box and the origin.
         let mut cross_grid: Option<D3D12_BOX> = None;
+        // The title's own box on the source, if it gave one; the copy's
+        // region without it is the source's whole face.
+        let title_box = (!source_box.is_null()).then(|| unsafe { *source_box.cast::<D3D12_BOX>() });
+        // The destination may stand for a texture the title believes bigger
+        // (`GTA6_RT_SCALE`): its corner divides onto the host's grid first.
+        let scale = crate::rtscale::of(to.as_raw() as usize);
+        let (x, y) = if scale > 1 {
+            (x / scale, y / scale)
+        } else {
+            (x, y)
+        };
         let _upload; // keeps the source alive while this call records it
         #[cfg(feature = "diagnostics")]
         let mut read = None;
@@ -1088,31 +1099,44 @@ extern "system" fn copy_texture_region(
             from.resource = texture.as_raw().cast_const().cast();
             // SAFETY: both are live resources.
             let (sd, td) = unsafe { (texture.GetDesc(), to.GetDesc()) };
-            if sd.Width != td.Width || u64::from(sd.Height) != u64::from(td.Height) {
-                // A texture-to-texture copy asks for identical regions. With
-                // one side shrunk by `GTA6_RT_SCALE`, the title's whole-face
-                // copy is the invalid command the host refuses (`a host
-                // command list did not close, 0x80070057`, 26/11): it becomes
-                // the part of the source that matches the destination, from
-                // its origin.
+            // The copy must fit the destination from its corner. A whole
+            // level landing in a bigger subresource does, and is kept as
+            // the title wrote it (a 512x512 level into a 2048x2048 atlas
+            // face, its corner naming the place). A region past the
+            // destination's end does not: the copy takes the part of the
+            // source that remains (the source's box origin stays; the box
+            // of the destination's whole face would reach past a smaller
+            // source and refuse the list, `0x80070057`, 26/11).
+            let (region_left, region_top, region_right, region_bottom) = title_box
+                .map_or((0, 0, sd.Width as u32, sd.Height), |b| {
+                    (b.left, b.top, b.right, b.bottom)
+                });
+            let (region_width, region_height) = (
+                region_right.saturating_sub(region_left),
+                region_bottom.saturating_sub(region_top),
+            );
+            if x + region_width > td.Width as u32 || y + region_height > td.Height {
                 cross_grid = Some(D3D12_BOX {
-                    left: 0,
-                    top: 0,
-                    right: td.Width as u32,
-                    bottom: td.Height,
+                    left: region_left,
+                    top: region_top,
+                    right: region_left + region_width.min((td.Width as u32).saturating_sub(x)),
+                    bottom: region_top + region_height.min(td.Height.saturating_sub(y)),
                     front: 0,
                     back: 1,
                 });
-                static MISMATCH: std::sync::atomic::AtomicU64 =
-                    std::sync::atomic::AtomicU64::new(0);
-                let n = MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                if n == 1 || n.is_multiple_of(4096) {
-                    tracing::info!(
-                        copies = n,
-                        source = format_args!("{}x{}", sd.Width, sd.Height),
-                        destination = format_args!("{}x{}", td.Width, td.Height),
-                        "a copy between two grids is limited to the destination's region (GTA6_RT_SCALE)"
-                    );
+                #[cfg(feature = "diagnostics")]
+                {
+                    static MISMATCH: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let n = MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                    if n == 1 || n.is_multiple_of(4096) {
+                        tracing::info!(
+                            copies = n,
+                            source = format_args!("{}x{}", sd.Width, sd.Height),
+                            destination = format_args!("{}x{}", td.Width, td.Height),
+                            "a copy past its destination's end takes what remains (GTA6_RT_SCALE)"
+                        );
+                    }
                 }
             }
         }
@@ -1137,13 +1161,6 @@ extern "system" fn copy_texture_region(
         // do not exist - the copy would land beside the resource, one row
         // further each line, and past its end. The box and the destination
         // corner move onto the host's grid (`rtscale::copy_box`).
-        let scale = crate::rtscale::of(to.as_raw() as usize);
-        let (x, y) = if scale > 1 {
-            (x / scale, y / scale)
-        } else {
-            (x, y)
-        };
-        let title_box = (!source_box.is_null()).then(|| unsafe { *source_box.cast::<D3D12_BOX>() });
         let placed: Option<D3D12_BOX> = match (scale, title_box) {
             (1, face) => face,
             (_, None) => None,
@@ -1166,10 +1183,9 @@ extern "system" fn copy_texture_region(
                 })
             }
         };
-        // Two grids: the copy starts at the destination's origin and takes the
-        // source's matching region, which is what `cross_grid` describes.
+        // Two grids: the clamped box names the source's own region; the
+        // destination's corner stays where the title put it.
         let placed = cross_grid.or(placed);
-        let (x, y) = if cross_grid.is_some() { (0, 0) } else { (x, y) };
         let host_box = placed.as_ref().map(|b| b as *const D3D12_BOX);
         #[cfg(feature = "diagnostics")]
         if scale > 1 && src.kind == FOOTPRINT {

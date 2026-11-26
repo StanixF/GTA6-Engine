@@ -9092,28 +9092,28 @@ fn present_viewport(
 }
 
 /// How the source covers the output. The title is a console build and
-/// renders 16:9 only (a Series X has no 21:9 output), while the host screen
-/// may be 21:9. The default fills the screen exactly: the image is wider
-/// than its proportions, but whole and uncut. `GTA6_PRESENT_FILL=bars`
-/// keeps the proportions with bars at the sides, `cover` fills and cuts the
-/// overflow from the top, `center` splits the cut evenly.
+/// renders 16:9 only, as a console does on any television: the default
+/// keeps its proportions, whole and uncut — bars at the sides on a wider
+/// screen, none on a 16:9 one. `GTA6_PRESENT_FILL=stretch` fills a wider
+/// screen by deforming, `cover` fills and cuts the overflow from the top,
+/// `center` splits the cut evenly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum PresentFill {
     #[default]
-    Stretch,
+    Bars,
     Cover,
     Center,
-    Bars,
+    Stretch,
 }
 
 fn present_fill() -> PresentFill {
     static FILL: std::sync::OnceLock<PresentFill> = std::sync::OnceLock::new();
     *FILL.get_or_init(
         || match std::env::var("GTA6_PRESENT_FILL").ok().as_deref() {
-            Some("bars") => PresentFill::Bars,
-            Some("center") => PresentFill::Center,
             Some("cover") => PresentFill::Cover,
-            _ => PresentFill::Stretch,
+            Some("center") => PresentFill::Center,
+            Some("stretch") => PresentFill::Stretch,
+            _ => PresentFill::Bars,
         },
     )
 }
