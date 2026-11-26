@@ -589,3 +589,55 @@ Ce que la passe montre aussi, et qui compte pour la methode :
   `D3D12.X device version=0x20004`) avant d'en tirer un chiffrage.
 - La couche signale aussi, independamment : `CreateDescriptorHeap: NumDescriptors 2 097 152, but the limit for
   shader visible view heaps is 1 000 000` — un tas de descripteurs demande au-dela du plafond de l'hote.
+
+### 6.1 quinquies Ce que la passe de diagnostic a réglé, sans session de plus
+
+**Le wave64 vient du titre, pas de nous.** L'hôte journalise `host wave lanes min=32 max=32` et la couche
+prévient déjà l'émission (`gta6_shader::emit::set_host_max_wave`, `host.rs:742`). Les sept shaders refusés
+portent donc une **exigence forcée de 64 voies** héritée du DXIL du titre. Le correctif est étroit : ne pas
+transmettre une taille de vague forcée que l'hôte ne peut pas tenir — c'est une décision dans l'émission, pas
+un réécriture de pipeline.
+
+**L'avertissement du tas de descripteurs est notre propre sonde, pas un refus subi.** `probe_view_limit`
+(`descriptor/host.rs:913`) demande délibérément `CBV_SRV_UAV`, **`NumDescriptors = 1 << 21` (2 097 152)**,
+`Flags = SHADER_VISIBLE` pour savoir où borne l'hôte ; le runtime avertit (`limit … is 1000000`), la couche
+retombe et journalise le choix : `host view heaps hold 1000000 views; view indices are clamped to the null
+slot`. Donc : ce n'est pas un diff de deux lignes à corriger, et ce n'est **pas** la cause des 327 draws jetés.
+L'exposition réelle est ailleurs et mérite d'être écrite : le tas du titre dépasse de deux fois le plafond de
+l'hôte, et **tout ce que le titre lie au-delà du millionième slot devient un descripteur nul** — politique
+volontaire, documentée dans le code, mais silencieuse. Un compteur de ces index hors plage est la seule façon
+de savoir combien de draws sont concernés.
+
+**Ma conclusion « les blocs ne sont pas de l'ISA » était fausse : je chervais le mauvais ordre d'octets.**
+`00 00 81 BF` — soit `s_endpgm` (0xBF810000) lu en **mots inversés** — apparaît dans **20 807 des 68 269
+blocs dumpés**, et dans **149 des 149 blocs de 0x180 pointés par le mot 5** de la description. Les mots se
+lisent dans les gammes d'opcode GCN : `0xBE…` (SOP2) et `0xBF…` (SOP1), par exemple `0xbfa00003`,
+`0xbe8c0309`, `0xbe890380`. Ces blocs sont donc **bien du code précompilé de console**, stocké mots à l'envers
+par rapport à x86. La prémisse #18 tient ; c'est ma recherche qui était fausse.
+
+**Le recensement, prudent mais enfin chiffré :** 20 807 blocs programmes ; **9 586 distincts** une fois les
+mots qui ressemblent à des adresses masqués (les 758 donnés par « taille + 40 derniers octets » ne sont pas
+une identité de programme, c'est un épilogue commun) ; tailles typiques **448, 512, 576, 1408 octets**, soit
+110 à 350 instructions ; répartition par méthode du titre : **`0x1c8` = 18 830 blocs, `0x218` = 1 977**.
+Conséquence directe sur le chiffrage : **la voie « réimplémenter à la main un petit ensemble » est morte** —
+nous sommes sur un millier de programmes distincts au minimum, pas vingt. La voie restante est un traducteur
+ISA, et la première vérification utile est maintenant **un seul bloc**, byteswappé, passé dans `llvm-mc`
+(famille `gfx1030`) : si la sortie est propre, l'inventaire d'opcodes — donc le drapeau cross-lane — devient
+une commande. Tant qu'un bloc n'a pas été validé ainsi, LLVM n'est pas installé.
+
+**Les blocs de 20 octets ne sont pas de l'ISA, comme tu le pensais :** leur contenu est
+`xx xx xx xx 03 00 00 00` suivi de zéros — un mot variable, la constante 3, du vide. Ce sont des enregistrements
+de passage, pas des tables de données ni du code. Ils ne départagent pas encore le lien **par valeur** du lien
+**par référence** : ça reste la question du dump brut de la description.
+
+### 6.1 sexies La passe unique qui reste à jouer (t=0, une session, diagnostic)
+
+1. **Dump brut de la description** : les 128 octets tels quels, au premier appel du `0x1c8` et du `0x218`,
+   hexdumpés dans le log — pas de parsing, pas d'heuristique, puisqu'estimer la forme a produit 68 269 fichiers.
+2. **Le tas du titre** : journaliser la demande `CreateDescriptorHeap` du titre avec `Type`, `Flags`,
+   `NumDescriptors`, plus un compteur des index de vue **hors plage** (ce qui devient null aujourd'hui en silence).
+3. **Timestamps GPU** conservés : les requêtes mesurent la carte et survivent à la couche de debug côté CPU.
+4. **Compteur de frame absolu** déjà posé (`e5f83bf`) : la prochaine passe dira N et la couverture sans déduire.
+5. Un bloc de 0x180 **byteswappé** sauvé pour la vérification `llvm-mc`.
+
+Ni wave32, ni plages sales, ni present zéro copie pendant cette passe.
