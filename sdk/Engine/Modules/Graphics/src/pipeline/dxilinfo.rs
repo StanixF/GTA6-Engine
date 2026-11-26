@@ -17,7 +17,7 @@
 //! driver refused is well-formed, how big it is and what it carries.
 
 /// The header's size, and where the offset table starts.
-pub(crate) const HEADER: usize = 44;
+pub(crate) const HEADER: usize = 36;
 /// A part's fourcc, word and size.
 const PART_HEADER: usize = 12;
 
@@ -104,11 +104,12 @@ pub(crate) fn read(bytes: &[u8]) -> Container {
         note(format!("fourcc {:?}", out.fourcc));
     }
     out.digest = bytes[4..20].iter().map(|b| format!("{b:02x}")).collect();
-    // 0x14 is the header's spare word, the version pair sits at 0x18 and
-    // 0x1c, the whole size at 0x20 and the part count at 0x24.
-    out.version = [word(bytes, 24).unwrap_or(0), word(bytes, 28).unwrap_or(0)];
-    out.declared = word(bytes, 32).unwrap_or(0);
-    out.parts = word(bytes, 36).unwrap_or(0);
+    // Re-based on a real refused blob (26/11/2026, saved by GTA6_SHADER_SAVE):
+    // 0x14 is a spare word, 0x18 the version (1), 0x1c the whole size, 0x20 the
+    // part count, and the offset table starts at 0x24, right on the first part.
+    out.version = [word(bytes, 24).unwrap_or(0), 0];
+    out.declared = word(bytes, 28).unwrap_or(0);
+    out.parts = word(bytes, 32).unwrap_or(0);
     if out.declared as usize != bytes.len() {
         note(format!(
             "declared {:#x} of {:#x} bytes",
@@ -200,13 +201,11 @@ mod tests {
         let mut b: Vec<u8> = Vec::new();
         b.extend_from_slice(b"DXBC");
         b.extend_from_slice(&[0xab; 16]);
-        u32s(&mut b, 0);
-        u32s(&mut b, 1);
-        u32s(&mut b, 1);
-        u32s(&mut b, declared);
-        u32s(&mut b, 2);
-        u32s(&mut b, 0);
-        u32s(&mut b, first as u32);
+        u32s(&mut b, 0x647c_5828); // the spare word the real blob carries
+        u32s(&mut b, 1); // version
+        u32s(&mut b, declared); // the whole size, at 0x1c
+        u32s(&mut b, 2); // part count, at 0x20
+        u32s(&mut b, first as u32); // the table starts at 0x24
         u32s(&mut b, second as u32);
         while b.len() < first {
             b.push(0);
@@ -228,6 +227,32 @@ mod tests {
 
     fn whole() -> Vec<u8> {
         container(128, true)
+    }
+
+    /// The first 64 bytes of a container the driver actually refused, saved by
+    /// `GTA6_SHADER_SAVE` on the 26/11/2026 diagnostic pass
+    /// (`cache\diag\shaders67d58cc5a78d7.compute.dxil`). The header is
+    /// read from reality here, not from this file's own assumptions: the whole
+    /// size is 0xd144 and six parts are declared.
+    #[test]
+    fn the_header_of_a_refused_container_reads_as_it_was_measured() {
+        let head: [u8; 64] = [
+            0x44, 0x58, 0x42, 0x43, 0xea, 0xac, 0x19, 0xf2, 0xb0, 0x3c, 0xe2, 0xb8, 0x4c, 0x9d,
+            0xf2, 0x38, 0x28, 0x58, 0x7c, 0x64, 0x01, 0x00, 0x00, 0x00, 0x44, 0xd1, 0x00, 0x00,
+            0x06, 0x00, 0x00, 0x00, 0x38, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x58, 0x00,
+            0x00, 0x00, 0x68, 0x00, 0x00, 0x00, 0x18, 0x01, 0x00, 0x00, 0x34, 0x01, 0x00, 0x00,
+            0x53, 0x46, 0x49, 0x30, 0x08, 0x00, 0x00, 0x00,
+        ];
+        let c = read(&head);
+        assert_eq!(c.fourcc, "DXBC");
+        assert_eq!(c.version, [1, 0]);
+        assert_eq!(c.declared, 0xd144, "the size the header carries");
+        assert_eq!(c.parts, 6, "six parts declared");
+        assert_eq!(c.offsets, vec![0x38, 0x48, 0x58, 0x68, 0x118, 0x134]);
+        assert!(
+            c.trouble.is_some(),
+            "only 64 of 0xd144 bytes were given, and the reader says so"
+        );
     }
 
     #[test]
@@ -295,6 +320,6 @@ mod tests {
         assert!(text.contains("DXIL/0x14"), "{text}");
         assert!(text.contains("dxil words 0x10006/0x4"), "{text}");
         assert!(text.contains("holds together"), "{text}");
-        assert_eq!(HEADER, 44);
+        assert_eq!(HEADER, 36);
     }
 }
