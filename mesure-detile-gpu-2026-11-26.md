@@ -124,3 +124,30 @@ dans la branche `texture.rs:2114` par frame. Si le compte reste à l'échelle d'
 ne peut pas gagner ~1 400 ms/frame quel que soit son agencement, et l'effort doit passer aux autres postes CPU
 mesurés (copy-back ~52 ms, descripteurs, hachage carte ~19,5 ms/frame). S'il est de plusieurs dizaines, le
 correctif « source GPU-résidente » devient la priorité, avec un gain attendu de ~180-840 ms/frame.
+
+## Leviers existants mesurés en jeu (26/11, 13:08-13:43 UTC)
+
+Même binaire `78836729…`, mêmes touches, fenêtre 240-350 s, scène 5 500-6 650 `draws/frame` :
+
+| Configuration | fps | ms/frame | preparing | copies | textures | attente carte | copy-back |
+|---|---|---|---|---|---|---|---|
+| OFF (contrôle `140816`) | 2,8 | 343,9 | 161,7 | 66,0 ms / 125,4 Mo | 50,1 ms / 152,4 Mo | 139,5 | 40,9 |
+| OFF (contrôle `133630`) | 2,8 | 359,5 | 160,6 | 67,7 / 150,0 | 54,7 / 142,2 | 136,0 | 52,1 |
+| `LEVELS_ON_DEMAND=1` | 3,1 | **324,8** | 155,0 | 63,7 / 120,8 | 46,7 / 131,8 | 135,6 | 38,9 |
+| `CARD_REHASH_RUNS=1` | 2,9 | 336,5 | 152,2 | 66,6 | 42,8 | 143,4 | 37,9 |
+| `INPLACE=2` (zéro copie) | 1,7 | **570,7** | 139,2 | 54,9 / 103,5 | 46,8 / 131,5 | **394,1** | 36,6 |
+
+Réponse à la question posée : **aucun de ces leviers ne descend sous 250 ms.** Les deux meilleurs gagnent 5,5 %
+(`LEVELS_ON_DEMAND`) et 2 % (`CARD_REHASH_RUNS`).
+
+Le résultat `INPLACE=2` est le plus instructif : le CPU baisse comme espéré (préparation 161,7 → 139,2 ms,
+copies 66,0 → 54,9 ms ; le recensement confirme 85 fenêtres 396 Mo et 3 539 buffers titre « no copy, no refresh,
+no copy-back »), mais **l'attente carte explose de 139,5 à 394,1 ms**, donc la frame finit à 570,7 ms. Ouvrir la
+mémoire du titre comme heap hôte transforme la RAM du PC en VRAM étendue : la carte relit ces pages par PCIe au
+lieu de les lire dans sa propre mémoire. Sur cette 2060, c'est un mauvais échange — **la voie « zéro copie par
+heaps ouverts » est mesurée perdante sur ce matériel**, ce qui ferme une hypothèse de plus.
+
+Ce qui reste, après ces mesures : réduire le travail lui-même, pas son transport. Deux postes, aucun gratuit —
+rafraîchir les textures à la page sale plutôt que la texture entière (le watch connaît déjà les pages écrites),
+et rendre la carte moins occupée (222 ms/frame de travail à 4K). Le second suppose une résolution interne plus
+petite, donc une perte de netteté : décision du fondateur, pas du moteur.
