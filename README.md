@@ -691,6 +691,43 @@ tourne donc avec `GTA6_LATE_WAIT=3` + `GTA6_ASYNC_PRESENT=1` (`20261127-002334-p
    listes ; les diviser par six (pour 33 ms) demande la pièce 2 de `GTA6_RT_SCALE` — mise de côté sur ordre
    (6.2 sexies). Le double-bufférisage, lui, vise les 314 → ~240 ms (+30 %).
 
+### 6.2 octies Qui mange les 207 ms de carte : le coût est diffus, aucun pass ne domine (27/11, 00:45)
+
+**La table (`GTA6_GPU_TIMING=1`, `20261127-004019-gpu-timing`, fenêtre de 256 frames à 23:45, scène établie) :
+« card time of the title's lists by what they bind » — 198,8 ms en 207 listes de 544 sortes.** Le gros du
+tableau :
+
+| ms/frame | listes | pipelines liés |
+| --- | --- | --- |
+| 13,8 | 0,7 | 30 compute |
+| 12,6 | 0,7 | 64 compute |
+| 9,7 | 0,9 | 180 vertex+pixel |
+| 8,2 | 1,0 | 4 compute |
+| 8,0 + 7,7 | 1,2 | la même paire compute (2 listes) |
+| 7,1 | 0,6 | 269 compute |
+| 7,0 | 0,8 | 19 compute |
+| 6,5 | 0,7 | 34 compute |
+| 6,0 | 0,8 | 38 compute |
+| 5,3 | 0,7 | 2 mesh+pixel |
+| 4,7 / 4,6 / 4,4 / 4,3 | ~3 | compute |
+| 2,5 / 2,4 | 1,4 | 2 paires mesh+pixel |
+
+**Aucun pass ne dépasse 14 ms** : les 207 ms se répartissent sur des centaines de passes compute (GI,
+éclairage, particules, post) et de passes géométrie, dont les mesh shaders. **Il n'y a pas de vilain
+unique à couper** — ni « les ombres », ni « la volumétrie » : réduire une catégorie ne gagne pas 30 ms,
+elle en gagne 5-13.
+
+**Conséquence stratégique.** La seule opération qui divise **tout le tableau à la fois** (compute et
+géométrie, chaque pass proportionnellement à ses pixels) est le nombre de pixels des cibles — la pièce 2 de
+`GTA6_RT_SCALE`. Sa version ciblée (cibles qui ne vont **pas** à l'écran : ombres, GI, volumétrie — jamais la
+source du present ni sa profondeur) garde l'image finale pleine et entière : c'est la voie qui découle de ce
+chiffrage, à faire valider par mesure si l'ordre la rouvre.
+
+**Nota sur la porte elle-même** : allumée, `GTA6_GPU_TIMING=1` coûte ~300 ms CPU/frame de plus (timestamps par
+liste lus sur le thread de rendu — frames 646-661 ms contre 314) : la porte est un outil de diagnostic
+ponctuel, pas un mode de marche. La table elle-même reste juste (le travail carte mesuré à son horloge ne
+bouge pas : 201-202 ms).
+
 
 ### 6.3 Cause identifiée sur les textures
 
