@@ -686,6 +686,12 @@ pub(crate) struct PlacedFootprint {
 }
 
 impl PlacedFootprint {
+    /// The subresource's own size it names: a mip's dims, not the whole
+    /// texture's (a copy's box lives in these texels).
+    pub(crate) fn dims(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
     /// The bytes it spans in a buffer: every row pitched but the last.
     pub(crate) fn bytes(&self) -> Option<u64> {
         let (element, block) = element(self.format)?;

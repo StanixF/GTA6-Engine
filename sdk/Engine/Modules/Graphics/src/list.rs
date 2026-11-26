@@ -1042,6 +1042,9 @@ extern "system" fn copy_texture_region(
         // A source texture of another grid than the destination (one side
         // shrunk): set below, and it decides the box and the origin.
         let mut cross_grid: Option<D3D12_BOX> = None;
+        // A copy whose corner lies beside the destination's subresource:
+        // nothing of it lands, the copy is dropped (set below).
+        let mut dropped = false;
         // The title's own box on the source, if it gave one; the copy's
         // region without it is the source's whole face.
         let title_box = (!source_box.is_null()).then(|| unsafe { *source_box.cast::<D3D12_BOX>() });
@@ -1099,43 +1102,67 @@ extern "system" fn copy_texture_region(
             from.resource = texture.as_raw().cast_const().cast();
             // SAFETY: both are live resources.
             let (sd, td) = unsafe { (texture.GetDesc(), to.GetDesc()) };
-            // The copy must fit the destination from its corner. A whole
-            // level landing in a bigger subresource does, and is kept as
-            // the title wrote it (a 512x512 level into a 2048x2048 atlas
-            // face, its corner naming the place). A region past the
-            // destination's end does not: the copy takes the part of the
-            // source that remains (the source's box origin stays; the box
-            // of the destination's whole face would reach past a smaller
-            // source and refuse the list, `0x80070057`, 26/11).
-            let (region_left, region_top, region_right, region_bottom) = title_box
-                .map_or((0, 0, sd.Width as u32, sd.Height), |b| {
-                    (b.left, b.top, b.right, b.bottom)
+            // A copy's box lives on SUBRESOURCES, not on whole textures: a
+            // level baked from a face, a mip read whole. Each side's size
+            // comes from its own subresource (a footprint names its mip's
+            // dims; an index rides in the footprint's offset, the union's
+            // first four bytes, and points into the mip chain).
+            let (source_width, source_height) = match src.kind == FOOTPRINT {
+                true => src.footprint.dims(),
+                false => subresource_dims(&sd, (src.footprint.offset & 0xFFFF_FFFF) as u32),
+            };
+            let (dest_width, dest_height) = match dst.kind == FOOTPRINT {
+                true => dst.footprint.dims(),
+                false => subresource_dims(&td, (dst.footprint.offset & 0xFFFF_FFFF) as u32),
+            };
+            // The title's region must fit the destination's subresource
+            // from its corner. A whole level into a bigger one does, kept
+            // as the title wrote it. A region past its end takes what
+            // remains (the box lives in the source's texels; the
+            // destination's whole face as a box would reach past a smaller
+            // source and refuse the list, `0x80070057`, 26/11). A corner
+            // beside the destination's subresource has nothing to land on:
+            // the copy is dropped.
+            let (region_left, region_top, region_right, region_bottom) =
+                title_box.map_or((0, 0, source_width, source_height), |b| {
+                    (
+                        b.left,
+                        b.top,
+                        b.right.min(source_width),
+                        b.bottom.min(source_height),
+                    )
                 });
             let (region_width, region_height) = (
                 region_right.saturating_sub(region_left),
                 region_bottom.saturating_sub(region_top),
             );
-            if x + region_width > td.Width as u32 || y + region_height > td.Height {
-                cross_grid = Some(D3D12_BOX {
-                    left: region_left,
-                    top: region_top,
-                    right: region_left + region_width.min((td.Width as u32).saturating_sub(x)),
-                    bottom: region_top + region_height.min(td.Height.saturating_sub(y)),
-                    front: 0,
-                    back: 1,
-                });
-                #[cfg(feature = "diagnostics")]
-                {
-                    static MISMATCH: std::sync::atomic::AtomicU64 =
-                        std::sync::atomic::AtomicU64::new(0);
-                    let n = MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-                    if n == 1 || n.is_multiple_of(4096) {
-                        tracing::info!(
-                            copies = n,
-                            source = format_args!("{}x{}", sd.Width, sd.Height),
-                            destination = format_args!("{}x{}", td.Width, td.Height),
-                            "a copy past its destination's end takes what remains (GTA6_RT_SCALE)"
-                        );
+            let (room_width, room_height) =
+                (dest_width.saturating_sub(x), dest_height.saturating_sub(y));
+            if region_width > room_width || region_height > room_height {
+                if room_width == 0 || room_height == 0 {
+                    dropped = true;
+                } else {
+                    cross_grid = Some(D3D12_BOX {
+                        left: region_left,
+                        top: region_top,
+                        right: region_left + region_width.min(room_width),
+                        bottom: region_top + region_height.min(room_height),
+                        front: 0,
+                        back: 1,
+                    });
+                    #[cfg(feature = "diagnostics")]
+                    {
+                        static MISMATCH: std::sync::atomic::AtomicU64 =
+                            std::sync::atomic::AtomicU64::new(0);
+                        let n = MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                        if n == 1 || n.is_multiple_of(4096) {
+                            tracing::info!(
+                                copies = n,
+                                source = format_args!("{}x{}", source_width, source_height),
+                                destination = format_args!("{}x{}", dest_width, dest_height),
+                                "a copy past its destination's end takes what remains (GTA6_RT_SCALE)"
+                            );
+                        }
                     }
                 }
             }
@@ -1258,21 +1285,39 @@ extern "system" fn copy_texture_region(
         }
         const _: () =
             assert!(size_of::<CopyLocation>() == size_of::<D3D12_TEXTURE_COPY_LOCATION>());
-        // SAFETY: an open list; both locations in the host's layout, naming
-        // live resources; the box is the title's (same layout).
-        unsafe {
-            list.list.CopyTextureRegion(
-                (&raw const to_location).cast(),
-                x,
-                y,
-                z,
-                (&raw const from).cast(),
-                host_box,
-            )
-        };
+        // A dropped copy names a corner its subresource has not: recording
+        // it would refuse the whole list, so it is left out.
+        if !dropped {
+            // SAFETY: an open list; both locations in the host's layout,
+            // naming live resources; the box is the title's (same layout).
+            unsafe {
+                list.list.CopyTextureRegion(
+                    (&raw const to_location).cast(),
+                    x,
+                    y,
+                    z,
+                    (&raw const from).cast(),
+                    host_box,
+                )
+            };
+        }
     }
     #[cfg(not(windows))]
     let _ = (this, dst, x, y, z, src, source_box);
+}
+
+/// A texture's subresource's own size: the index's mip's dims (an array
+/// repeats the chain per slice, the modulo holds for both).
+#[cfg(windows)]
+fn subresource_dims(
+    desc: &windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
+    index: u32,
+) -> (u32, u32) {
+    let mip = index % u32::from(desc.MipLevels.max(1));
+    (
+        ((desc.Width >> mip) as u32).max(1),
+        (desc.Height >> mip).max(1),
+    )
 }
 
 /// Records a texture to buffer copy (a read back) of [`copy_texture_region`]
