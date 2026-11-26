@@ -9317,6 +9317,15 @@ impl Meter {
                     per_frame(6) / 1e3
                 );
             }
+            // The window is named by the frame counter, not by the log's own
+            // rhythm: two of these lines say how many frames ran between them,
+            // and how much wall time the report covered. Without it a window of
+            // frame lines cannot be turned into a number of frames (26/11).
+            tracing::info!(
+                frame = crate::frame::current(),
+                reported = frames as u64,
+                "frame account position"
+            );
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
                  {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \

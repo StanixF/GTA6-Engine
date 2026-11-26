@@ -448,10 +448,12 @@ fn dump_native_blocks(slot: usize, calls: u32, description: *const u8, dir: &std
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEEN: std::sync::OnceLock<Mutex<BTreeMap<String, u32>>> = std::sync::OnceLock::new();
     static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3]; // read, unreadable, written
+    static EXACT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2]; // 0x1c8, 0x218
     if std::fs::create_dir_all(dir).is_err() {
         tracing::warn!(directory = ?dir, "the pipeline dump directory could not be made");
         return;
     }
+    EXACT[usize::from(slot == 0x218)].store(u64::from(calls), Ordering::Relaxed);
     let mut bytes = [0u8; 128];
     if !crate::host::read_into(description, &mut bytes) {
         COUNTS[1].fetch_add(1, Ordering::Relaxed);
@@ -493,11 +495,18 @@ fn dump_native_blocks(slot: usize, calls: u32, description: *const u8, dir: &std
             let _ = std::fs::write(&file, &block);
         }
     }
-    if calls <= 4 || calls.is_power_of_two() {
+    // The count is printed exactly, and for both slots: a census that only
+    // appears at powers of two was read as a total on 26/11 and was a floor.
+    if calls <= 8 || calls.is_multiple_of(256) {
         let distinct = seen.lock().unwrap_or_else(|e| e.into_inner()).len();
         tracing::warn!(
             slot = format_args!("{slot:#x}"),
             calls,
+            exact = format_args!(
+                "[0x1c8={}, 0x218={}]",
+                EXACT[0].load(Ordering::Relaxed),
+                EXACT[1].load(Ordering::Relaxed)
+            ),
             distinct,
             read = COUNTS[0].load(Ordering::Relaxed),
             unreadable = COUNTS[1].load(Ordering::Relaxed),
