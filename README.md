@@ -296,6 +296,22 @@ d'un shader est écartée d'office : elle ne tiendra jamais 33,3 ms.
 **Conséquence à assumer** : quand ces pipelines passeront, les draws reviendront et **la frame ralentira** —
 c'est de la correction visuelle, pas du gain. Donc : corriger, re-baseliner, puis optimiser.
 
+**Classification des rejets par type de pipeline (`sdk\Tools\perf\drop-classes.js`, 26/11, run
+`20261126-180816-ap-stage2`, 213 lignes de motif, sept motifs distincts)** — demandée par le plan comme
+préalable à la traduction des shaders :
+
+| Type | Motifs | Draws jetés/frame | Part |
+| --- | --- | --- | --- |
+| `raytracing-builder` (étapes du builder de structures) | 1 | **902,6** | **99,3 %** |
+| `compute` refusées (`02384a…`, `2cc4c1…`, `2da4be…`, `369cbe…`, `f133e35e…`) | 5 | 5,2 | 0,6 % |
+| `mesh`+`pixel` refusés (`f5e50eb…`/`ce3f043…`) | 1 | 1,4 | 0,1 % |
+
+**Conséquence sur le plan : traduire des shaders manquants ne peut pas rendre de FPS.** Ce qui n'est pas émulé
+ne coûte que ~6,6 draws par frame sur ~909 ; la traduction (#18, slots `0x1c8`/`0x218`, vague 64) est un chantier
+de **complétude visuelle**, pas de performance. Les 327-900 draws jetés sont les étapes du builder ray tracing,
+et le code du moteur les écarte **avant traduction** (`draw.rs:2349-2378`) — donc elles ne coûtent que le test
+d'un champ et un incrément, pas du travail de rendu.
+
 ### 6.1 ter Ce que le contrôle ne disait pas (compteur cassé, corrigé)
 
 Le JSON de `152907-ctrl-base` affichait « disque 0,0 MB/s, défauts de page 0/s » : **faux**. Les propriétés
