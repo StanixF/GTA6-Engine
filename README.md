@@ -207,19 +207,60 @@ de shaders différents, pas d'appels : **pixel 1 171, compute 1 089, mesh 654, v
 
 Chacun est traduit une fois, créé une fois, et **refusé une fois** (`E_INVALIDARG`, 0x80070057) ; les 138
 lignes sont le compte de jets qui le rappelle frame après frame. Zéro « host root signature refused » : ni
-bytecode vide, ni signature de racine. La cause exacte reste **une hypothèse** tant que l'`ID3D12InfoQueue`
-n'a pas parlé. Le garde-fou demandé est posé : un **cache négatif** (`pipeline/host.rs::REFUSED`) empêche
+bytecode vide, ni signature de racine. **La cause est répondue plus bas, paragraphe « La cause des refus est
+répondue » : vague 64 contre un device vague 32**, relevée dans la couche de debug. Le garde-fou demandé est posé : un **cache négatif** (`pipeline/host.rs::REFUSED`) empêche
 désormais de retenter ces créations chaque frame, et le refus est journalisé avec **la description du
 conteneur** (nouveau module `pipeline/dxilinfo.rs`, quatre tests : fourcc, digest, taille déclarée, nombre et
 offsets de parts, alignement 16 octets, premiers mots de la part DXIL) et **le shader model maximum répondu
 par l'hôte** (`Host::shader_model`). Le hors-ligne existe déjà : `GTA6_SHADER_SAVE=<dossier>` écrit chaque
 shader tel que le titre l'a donné (`.cdxil`) et tel que traduit (`.dxil`).
 
+**La cause des refus est répondue (26/11, passe `20261126-160118-diag-infoqueue`, `GTA6_D3D12_DEBUG=1`,
+binaire `f7a40503…`) :** la couche de debug parle deux lignes avant chaque `0x80070057` —
+
+```
+D3D12: ID3D12Device::CreateComputeShader: Shader wants wave lane count of 64
+                                                      but maximum wave lane count for device is 32
+```
+
+et les hashes portées par ces paires sont **`369cbe906ea72764`, `02384a60fda6f2d0`, `2cc4c197ee29e291`**, trois
+des six connues. Ce sont bien des compute qui demandent **wave64** (Xbox Series X, gfx10) sur une carte qui ne
+donne que **wave32**. Le refus n'est donc ni la table de sondage ni le conteneur : c'est la largeur de vague.
+Un DXIL wave64 ne peut pas naître sur Turing — la voie est l'émulation de vague (deux vagues 32 par vague 64,
+`waveops` réécrits), pas un réglage du device.
+
 **Cause 2, la grosse : les deux méthodes du device D3D12.X, slots `0x1c8` et `0x218`.** La couche répond
 `E_NOTIMPL` et nullifie la sortie — « the title goes without this pipeline ». Les blocs pointés par ces
 descriptions mesurent, dans les lignes journalisées, **112, 152, 176, 188, 240, 320, 388, 396, 448 et 512
 octets** : des programmes de 100 à 200 instructions, le profil typique d'utilitaires (clears, copies,
 resolves, conversions, remplissages d'UAV) plutôt que de la géométrie.
+
+**Mais ces slots ne sont PAS la source des draws jetés (mesuré 26/11, même passe, sans se tromper de
+fenêtre).** Le moteur tient déjà une carte des motifs (`host.rs:9360-9366`, `dropped X/frame without a host
+pipeline: {why}`), et sur le contrôle `20261126-152907-ctrl-base` en régime établi (14:33:30 → 14:33:42, même
+report que la ligne `2,6 fps / 377,7 ms`) elle rend :
+
+| Motif | Draws jetés/frame |
+| --- | --- |
+| `a stage of the ray-tracing structure builder, which is off` | **333,0 → 336,7 → 355,3** |
+| `refused [compute 02384a60fda6f2d0]` | 1,0 |
+| `refused [compute 2cc4c197ee29e291]` | 1,0 |
+| `refused [compute 2da4beb386509b77]` | 1,0 |
+| `refused [compute 369cbe906ea72764]` | 1,0 |
+| `compute f133e35efed2a48a` | 1,0 |
+| `refused [compute 6f225b641c5b0708]` / `[5dc3b25986622949]` | 0,7 chacun (fenêtres plus courtes) |
+
+**Les ~340 draws jetés de la frame sont donc la structure de ray tracing, pas les pipelines refusés** : ~336
+sur ~341, soit **98,5 %**. Les six refus n'en font que ~5. Aucun motif de la carte ne nomme un descripteur, un
+lien null ou un clamp — la voie « index clampé → draw jeté » n'apparaît nulle part dans le compte du moteur, et
+le mot « dropped » de la ligne de frame est littéralement `without a host pipeline`.
+
+Ce qui change le geste : le titre appelle **~336 étapes du builder de structures par frame** alors que l'hôte
+n'a pas de ray tracing (`rtDynamicShadows=true` dans `settings.xml`). Chaque appel est traduit, exécuté, puis
+jeté — c'est du CPU payé pour rien, et c'est un candidat direct du poste « 52 000 appels/frame, 704 ms »
+(6.2), bien plus gros que les six pipelines. Deux voies, à chiffrer avant de choisir : **répondre au titre que
+le ray tracing n'existe pas** (pour qu'il cesse d'émettre les étapes) ou **implémenter l'étape**. La première
+coûte une séance ; la seconde est le chantier #18.
 
 **Ce qui n'est pas mesuré, et doit être dit :** aucun lien chiffré n'établit encore que les ≥ 2 048 échecs de
 création produisent les 327 draws jetés par frame — un PSO créé une fois est lié des centaines de fois, c'est
@@ -285,9 +326,12 @@ Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacu
 
 ### 6.2 ter Ordre d'exécution validé
 
-1. **Les draws jetés (6.1 bis)** : d'abord les six DXIL compute refusés (`E_INVALIDARG`, diagnostic mince à
-   jouer), puis décision chiffrée sur les slots `0x1c8` / `0x218` (semaines). **Re-baseliner après chaque
-   correction** : la géométrie qui revient ralentit la frame, et c'est la mesure qui devient honnête.
+1. **Les draws jetés (6.1 bis)** — réordonné le 26/11 après lecture de la carte des motifs du moteur :
+   d'abord les **~336 étapes du builder de structures ray tracing jetées par frame** (une décision de capacité
+   ou une implémentation, contre ~5 draws pour les six DXIL refusés) ; puis les six DXIL compute refusés
+   (`E_INVALIDARG`, cause connue : vague 64 contre device vague 32) ; puis décision chiffrée sur les slots
+   `0x1c8` / `0x218` (semaines). **Re-baseliner après chaque correction** : la géométrie qui revient ralentit
+   la frame, et c'est la mesure qui devient honnête.
 2. **Maths des footprints et des boîtes de copie** : utilitaire pur, testé seul, sans effet à l'exécution —
    peut avancer en parallèle du 1. Sert aux uploads partiels comme à `GTA6_RT_SCALE`.
 3. **Plages sales et suppression du hachage de contenu** (les anciens points 1 et 3 du plan sont un seul
@@ -303,23 +347,22 @@ est rejoué ; on s'arrête quand la frame passe sous 33,3 ms, sans devoir parcou
 
 ### 6.2 quater Compteur d'émission posé, passe à jouer ensuite
 
-Le contrôle du 26/11 15:29 refuse ~4,9 % des draws. Deux causes se séparaient mal : une pipeline absente, ou
-un index de vue que l'hôte ne peut pas héberger et que l'émetteur **clamp** vers le slot null
-(`set_view_heap_limit`). Le clamp est un choix de l'hôte, pas un échec : le shader tourne et lit des nulls là
-où le titre voulait des ressources. Sans compteur, les deux causes donnent le même « drawing without it ».
+Le contrôle du 26/11 15:29 jette ~341 draws par frame. La carte des motifs du moteur (6.1 bis) en attribue
+**~336 aux étapes du builder ray tracing et ~5 aux pipelines refusées** — aucune à un descripteur. Le compteur
+d'index clamés reste utile pour une autre question (combien de shaders lient des vues hors de la borne hôte,
+donc ce que le titre aurait voulu lire), mais il n'explique pas les jets. Ce qui suit documente l'outil.
 
-Trois lignes se partagent l'explication (26/11) :
+Trois lignes décrivent le clamp (26/11) :
 
 | Ligne | Ce qu'elle dit |
 |---|---|
-| `host view heaps hold 1000000 views; view indices are clamped to the null slot at the end from the first shader on` | la borne choisie par l'hôte (`descriptor/host.rs::probe_view_limit`, une fois par processus) |
+| `host view heaps hold 1000000 views; view indices are clamped to the null slot at the end from the first shader on` | la borne choisie par l'hôte (`descriptor/host.rs::probe_view_limit`, une fois par processus, `views - 1` envoyé à l'émetteur) |
 | `a translated shader clamps view indices to the host's null slot` | **nouvelle** — une fois par shader concerné, les 4 premières puis 1 sur 256, avec `views=`, `samplers=`, `shaders_so_far=` |
 | `the title goes without this pipeline` | déjà présente — un refus, donc une pipeline absente |
 
-Les deux dernières séparent ce que le contrôle du 26/11 mélangeait : ~340 draws jetés par frame, dont
-**6 shader DXIL refusés** (`E_INVALIDARG`) et les slots `0x1c8`/`0x218` non implémentés. Si la liste des
-`shaders_so_far` recoupe celle des shader refusés, les draws jetés ne sont pas des liens nulls ; si elle sort
-d'autres noms, ces draws dessinent sans leurs ressources.
+Le croisement qui reste à jouer sur la prochaine passe : **vérifier que les shaders clamés ne sont pas les
+shaders refusés**. Si les noms derrière `shaders_so_far` sortent des six hashes connues, le titre lie bien des
+vues que l'hôte ne peut pas héberger — un écart de rendu, pas un draw jeté.
 
 Les compteurs d'émission (`CLAMPS` / `SAMPLER_CLAMPS` dans `emit/shader.rs`) s'incrémentent
 **au point où l'instruction `dx.op.binary` UMin est écrite**, pas au moment de lire l'index : un index sous la
@@ -331,6 +374,10 @@ les deux cas joués. Deux bornes à lire avant de conclure :
   des samplers.
 - Le compteur est global au processus ; si deux threads traduisent en parallèle, l'attribuation par shader est
   approchée. Le nom (`stage:hash`) reste juste, le delta peut déborder de quelques unités.
+- Le `UMin(index, 2047)` des samplers est **identité pour tout index dans la borne** : le restreindre à
+  `index > bound` ne changerait le rendu d'aucun handle légitime, et ne rattraperait que les index hors borne
+  — ceux que le titre lit dans une table non remplie. Un tel garde-fou se juge donc sur les index lus à
+  l'exécution, pas sur le nombre de clamp écrits.
 
 `GTA6_CLAMP_REPORT=<dossier>` écrit le détail par shader au moment du premier seuil. Le portes du crate au
 moment de cette note : **215 tests Shader + 216 Graphics, 0 échec**, `cargo fmt --check` propre,
