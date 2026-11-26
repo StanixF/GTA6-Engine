@@ -255,12 +255,35 @@ sur ~341, soit **98,5 %**. Les six refus n'en font que ~5. Aucun motif de la car
 lien null ou un clamp — la voie « index clampé → draw jeté » n'apparaît nulle part dans le compte du moteur, et
 le mot « dropped » de la ligne de frame est littéralement `without a host pipeline`.
 
-Ce qui change le geste : le titre appelle **~336 étapes du builder de structures par frame** alors que l'hôte
-n'a pas de ray tracing (`rtDynamicShadows=true` dans `settings.xml`). Chaque appel est traduit, exécuté, puis
-jeté — c'est du CPU payé pour rien, et c'est un candidat direct du poste « 52 000 appels/frame, 704 ms »
-(6.2), bien plus gros que les six pipelines. Deux voies, à chiffrer avant de choisir : **répondre au titre que
-le ray tracing n'existe pas** (pour qu'il cesse d'émettre les étapes) ou **implémenter l'étape**. La première
-coûte une séance ; la seconde est le chantier #18.
+**Et ces appels ne coûtent pas ce qu'on croyait (lu dans le code, mesuré 26/11 17:31).** `draw.rs:2349-2378` :
+un dispatch dont la pipeline est marquée `builder` sort **avant toute traduction et toute soumission** —
+`is_builder` lit un champ, `builder_runs()` teste un `OnceLock` sur `GTA6_BVH_BUILDER` et rend faux, puis
+`DROPPED.fetch_add(1)` et `return`. Le build livré ne paie donc qu'un test et un compteur par étape. Ce que
+coûte réellement la branche, c'est le **build de diagnostic** : sous `feature = "diagnostics"` chaque jet fait
+`note_why(String::to_owned())` (allocation + verrou `DROPS`) **et** `list_dropped_roots` (formatage d'une ligne
+avec tous les arguments racines, écriture dans le capture-log). ~350 jets/frame × ces deux travaux =
+l'observateur paie pour l'observé, dans toutes les passes `GTA6_FRAME_LOG=1`.
+
+**Le test XML est joué, et il est négatif (26/11 17:31, run `20261126-173149-rt-off`, binaire `f1d13de6…`,
+mêmes `saves`, mêmes touches, fenêtre t=194-238 s alignée sur le contrôle t=216-252 s) :**
+
+| | Contrôle (`rtDynamicShadows=true`) | RT-off (`false`) |
+| --- | --- | --- |
+| Frame médiane | 373,0 → 409,8 ms | 356,2 → **373,4** ms |
+| Draws/frame | 5 048 → 5 576 | 5 306 → 5 367 |
+| Jets/frame | 357 → 389 | **346 → 394** |
+| Motif `ray-tracing structure builder` | 352,7 → 575,7 | **345,7 (toujours là)** |
+
+La clé n'est pas lue : `settings.xml` est resté `value="false"` après le run (le titre ne l'a pas réécrit) et
+les jets du builder n'ont pas bougé. **Le ray tracing fantôme est donc un trou visuel (ombres dynamiques
+absentes), pas un goulot CPU.** La voie « dire au hôte que le RT n'existe pas » ne rapporte rien en frame ; la
+seule voie qui rend l'image est d'implémenter le builder (task #18, `GTA6_BVH_BUILDER=1` existe déjà comme
+porte). Réglage remis à `true`, fichier identique octet pour octet à la sauvegarde
+`settings.xml.bak-20261126-1740-pre-rt-off`.
+
+Reste à régler chez moi, petit et réel : **borner le rapport des jets dans le build de diagnostic** (les noms
+de motifs sont suffisants ; `list_dropped_roots` ne devrait tourner que sur les N premiers par fenêtre, pas
+~350 fois par frame) — sinon toute mesure prise avec `GTA6_FRAME_LOG=1` reste contaminée par son instrument.
 
 **Ce qui n'est pas mesuré, et doit être dit :** aucun lien chiffré n'établit encore que les ≥ 2 048 échecs de
 création produisent les 327 draws jetés par frame — un PSO créé une fois est lié des centaines de fois, c'est
