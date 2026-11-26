@@ -349,24 +349,30 @@ Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacu
 
 ### 6.2 ter Ordre d'exécution validé
 
-1. **Les draws jetés (6.1 bis)** — réordonné le 26/11 après lecture de la carte des motifs du moteur :
-   d'abord les **~336 étapes du builder de structures ray tracing jetées par frame** (une décision de capacité
-   ou une implémentation, contre ~5 draws pour les six DXIL refusés) ; puis les six DXIL compute refusés
-   (`E_INVALIDARG`, cause connue : vague 64 contre device vague 32) ; puis décision chiffrée sur les slots
-   `0x1c8` / `0x218` (semaines). **Re-baseliner après chaque correction** : la géométrie qui revient ralentit
-   la frame, et c'est la mesure qui devient honnête.
-2. **Maths des footprints et des boîtes de copie** : utilitaire pur, testé seul, sans effet à l'exécution —
-   peut avancer en parallèle du 1. Sert aux uploads partiels comme à `GTA6_RT_SCALE`.
-3. **Plages sales et suppression du hachage de contenu** (les anciens points 1 et 3 du plan sont un seul
-   chantier : le suivi de pages sales existe via write-watch, il n'est pas exploité).
-4. **Present zéro copie** : même device, poignée partagée, blit GPU pour les bandes noires, zéro `Map` —
-   répare au passage l'arrêt observé avec le mode 1080p déclaré (267 ms bloquées dans `present`).
-5. **Recouvrement des trois phases** de la frame (6.1).
-6. **Descripteurs et barrières** : réduire les 52 000 appels, puis paralléliser ce qui reste.
+**Réorienté le 26/11 au soir sur la charge GPU** (motif : 6.2 quinquies — la couche coûte ~4 ms quand la carte
+n'a rien à rendre, et la carte travaille 233,4 ms en scène ; aucune réorganisation des attentes ne fait
+disparaître ce travail).
 
-`GTA6_RT_SCALE` reste à `1` : le rendu interne réduit ne se justifie que si le point 1 de 6.2 bis montre
-que le temps carte est majoritairement du pixel. **Porte de sortie : après chaque étape, le même contrôle
-est rejoué ; on s'arrête quand la frame passe sous 33,3 ms, sans devoir parcourir les six.**
+1. **Pièce 2 de `GTA6_RT_SCALE` : les maths des footprints et des boîtes de copie**, puis la réduction de
+   résolution interne. C'est le levier le plus puissant et le moins risqué : diviser les texels approche une
+   division des 205 ms de listes « autres ». La pièce 1 est codée (`6050866`) mais reste à `1` tant que les
+   copies internes ne suivent pas la ressource hôte réduite.
+2. **Plages sales et suppression du hachage de contenu** : 111,8 – 162,5 Mo de copies par frame, et
+   `WHY_STALE` 20,8 – 36,4 ms d'attente. C'est de la bande passante rendue au rendu.
+3. **Fonctions coûteuses, chiffrées une par une** : volumétriques, réflexions (eau 512×256, SSR), ombres —
+   chaque poste se mesure seul (carte à son horloge, avant/après), jamais engrangé en bloc.
+4. **Recouvrement** (present non-drain, `GTA6_LATE_WAIT=3`, `GTA6_ASYNC_PRESENT`) : **rétrogradé** — nécessaire
+   pour que les gains 1-3 soient visibles et pour récupérer les 88 ms où la carte n'attend que nous, pas un
+   levier en soi. Les trois bras sont mesurés ci-dessous.
+5. **Descripteurs, barrières, enregistrement** : réduire les 42 356 appels (461,5 ms) puis paralléliser.
+6. **En attente explicite** : le builder ray tracing (~336 draws jetés/frame, **0 ms de CPU prouvées**, c'est du
+   visuel), les six DXIL refusés (vague 64 contre device 32) et les slots `0x1c8`/`0x218`. **Aucun nouveau
+   chantier de traduction ou de ray tracing tant que la charge GPU n'est pas mesurée par poste.**
+
+**Objectif révisé : d'abord 6-8 fps en jeu** en réduisant la charge carte (environ 125-166 ms, ce qui suppose
+les 205 ms de rendu réduits des deux tiers ou la résolution divisée), puis viser plus haut. **30 fps passent
+par la résolution et la simplification du rendu, pas par les synchronisations.** Porte de sortie inchangée :
+après chaque étape, le même contrôle est rejoué, et la mesure ne vaut que si l'empreinte `draws/frame` suit.
 
 ### 6.2 quater Compteur d'émission : posé, joué, et nouvelle baseline
 
@@ -444,7 +450,32 @@ disque** — écrasé à 16:21 puis 17:02, sans copie dans `cache\diag`. La cha�
 **repartir sur un contrôle frais** avec le binaire courant ; comparer à 359,5 ms / 4 973 draws du 15:29
 comparerait deux builds, pas deux réglages.
 
-### 6.2 quinquies Où le CPU dort vraiment : la ligne « usual frame »
+### 6.2 quinquies Le fait structurant : 4 ms de couche à 1 draw, 233 ms de carte à 5 300
+
+**Le fait qui structure le diagnostic depuis ce soir n'est pas le present : c'est l'écart menu/jeu, mesuré sur
+les mêmes runs.** Une frame à 1 draw, relevée dans le contrôle `20261126-172526-ctrl-clamp` à t=205 s :
+
+```
+20,0 fps, 50,0 ms/frame (3,9 preparing: copies 1,6 ms 3,4 MB, textures 1,7 ms 2,6 MB;
+      3,9 on the GPU; 0,2 copying back 0,0 MB), 1 draws/frame, dropped 0 …
+```
+
+| | Frame légère (1-8 draws, menus et chargement) | Frame de jeu (≈5 300 draws) |
+| --- | --- | --- |
+| Temps de frame | 33,3 – 57,3 ms (20-30 fps) | 294 – 410 ms (2,4-3,1 fps) |
+| Notre préparation CPU | **0,6 – 6,1 ms** | 130,8 – 198,0 ms |
+| Travail carte | **1,3 – 4,9 ms** | **233,4 ms** (205,5 en 209 listes « autres ») |
+| Copy-back | 0,0 – 0,2 ms | 31,1 – 58,3 ms |
+
+Donc : **quand la carte n'a rien à rendre, toute la couche hôte coûte quelques millisecondes** — le pipeline
+fonctionne, les portes asynchrones aussi. Les 33,3 ms des frames capées sont la limite du titre (30 fps), pas
+notre overhead. Ce qui rend la scène à 3 fps, c'est **le travail réel de la carte : 233 ms**, et aucune
+réorganisation des attentes ne les fait disparaître : une frame ne descend jamais sous le temps de travail de
+la carte, `max(168,3 ms de nos threads ; 233,4 ms de carte) = 233 ms` ≈ 4,3 fps. **Le recouvrement est donc
+secondaire** — il reste utile (il rend les 88 ms d'idle récupérables et rend lisibles les gains d'après), mais
+il n'est plus le levier. **La roadmap est réorientée sur la charge GPU** (6.2 ter réordonné).
+
+Le test du present est nonetheless joué, parce que tu l'as demandé et qu'il fallait un chiffre écrit.
 
 L'instrument existe déjà (`GTA6_FRAME_LOG=1`, module `framelog`), et une seule ligne répond à la question
 « compute-bound ou render-bound ? ». Deux runs du 26/11, même binaire `db2b44f6…`, mêmes `saves`, mêmes touches :
