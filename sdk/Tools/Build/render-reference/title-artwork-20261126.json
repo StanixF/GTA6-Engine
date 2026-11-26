@@ -1,0 +1,13 @@
+{
+  "reference": "title-artwork-20261126.png",
+  "sha256": "43410a668a05dfd50341ed71d6ad9b183fc6967369621a411ec75083056256da",
+  "width": 1920,
+  "height": 1080,
+  "captured_at": "2026-11-26T03:14:37+01:00",
+  "source_frame": "cache/perf-test/pipeline-capture-20261126/frame-1024.png",
+  "diagnostic_binary_sha256": "961dfb8f4714e86b69c9c4bd82cd973413713241961e556529062bf5c9e502b4",
+  "shipped_binary_sha256": "d3eaaa0fa8e260c5fb65ecea6ba598ddb7459ce95190058bd741f24b50a6f88e",
+  "capture": "GTA6_CAPTURE, frame 1024, diagnostics build, half-resolution RGB PNG",
+  "scope": "Static title artwork only. This is not a gameplay or complete visual regression gate.",
+  "compare_command": "python sdk/Tools/Build/compare-render.py sdk/Tools/Build/render-reference/title-artwork-20261126.png <candidate.png>"
+}
