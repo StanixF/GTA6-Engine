@@ -73,6 +73,13 @@ pub(crate) struct Staging {
     /// recorded again about a second later if the card has room by then
     /// ([`upload`]).
     waiting: std::sync::atomic::AtomicU64,
+    /// The subresources the staging buffer holds changed bytes for
+    /// (`GTA6_TEXTURE_PARTIAL`): set at the refresh that re-detiled them,
+    /// cleared where an upload's copy of them was recorded - the same
+    /// moments `dirty` is set and cleared, a subresource at a time. The
+    /// whole `dirty` stays for the whole paths; the upload copies every
+    /// subresource when it is set, and only the marked ones otherwise.
+    dirty_sub: Mutex<Vec<bool>>,
     /// The size of the buffer if it came from the pool of spare staging
     /// buffers and goes back to it ([`staging_buffer`]); 0: a buffer of its
     /// own, released when this is dropped.
@@ -156,6 +163,10 @@ struct Last {
     asked: u64,
     /// The frame a partly mapped texture was last read in.
     partial: Option<u64>,
+    /// A hash a subresource, of its tiled bytes as the watch's read stands
+    /// them (`GTA6_TEXTURE_PARTIAL`). All of them present: the partial path
+    /// may run; any missing: the whole path runs, as before.
+    hashes: Vec<Option<blake3::Hash>>,
 }
 
 #[cfg(feature = "diagnostics")]
@@ -902,8 +913,16 @@ pub(crate) fn upload(list: &HostList, resource: This, texture: &ID3D12Resource) 
     // The host texture has the staging buffer's contents: only the check
     // at submission is left, and what it finds changed the next list that
     // samples the texture uploads (a frame late where every list of the
-    // frame was recorded before that check).
-    if staging.uploaded.load(Relaxed) && !staging.dirty.load(Relaxed) {
+    // frame was recorded before that check). With the partial path's marks
+    // (`GTA6_TEXTURE_PARTIAL`), the upload is the marked subresources only;
+    // a whole `dirty` uploads everything, as before.
+    let bits: Vec<bool> = staging
+        .dirty_sub
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let full = staging.dirty.load(Relaxed);
+    if staging.uploaded.load(Relaxed) && !full && bits.iter().all(|&b| !b) {
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexSkipped, 1);
         list.defer_texture(staging);
@@ -917,6 +936,9 @@ pub(crate) fn upload(list: &HostList, resource: This, texture: &ID3D12Resource) 
     // The staging buffer lives as long as `staging`, which the deferred
     // refresh below holds until the list is reset.
     for (i, footprint) in staging.footprints.iter().enumerate() {
+        if !full && !bits.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         #[cfg(feature = "diagnostics")]
         {
             let f = footprint.Footprint;
@@ -972,6 +994,7 @@ pub(crate) fn upload(list: &HostList, resource: This, texture: &ID3D12Resource) 
             if staging.ready.load(Relaxed) {
                 staging.uploaded.store(true, Relaxed);
                 staging.dirty.store(false, Relaxed);
+                staging.clear_dirty_sub();
             } else {
                 // The copy still runs, but a later submission must refresh
                 // and upload again rather than treating stale bytes as final.
@@ -1219,6 +1242,108 @@ impl Staging {
     /// refresh detiles anew, whether the memory changed or not.
     fn forget(&self) {
         *self.last.lock().unwrap_or_else(|e| e.into_inner()) = Last::default();
+        self.dirty_sub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// Whether the partial refresh may run (`GTA6_TEXTURE_PARTIAL=1`; off
+    /// by default: the whole paths stay the delivered behaviour).
+    fn partial() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GTA6_TEXTURE_PARTIAL").is_some_and(|v| v == "1"))
+    }
+
+    /// Each subresource's byte span in the texture's watched memory, in
+    /// subresource order, read from the console layout the way
+    /// [`Staging::held_levels`] reads it: the tail block first (all the
+    /// tail's mips share it, so their spans repeat and they dirty
+    /// together), the other levels from the smallest up, level 0 last.
+    /// `None`: the layout does not tile the slice into disjoint spans this
+    /// reading can vouch for, and the whole path must stay.
+    fn subresource_extents(&self) -> Option<Vec<(u64, u64)>> {
+        let slice = self.layout.slice_size;
+        let mut extents = Vec::with_capacity(self.footprints.len());
+        for i in 0..self.footprints.len() {
+            let (mip, s) = (i as u32 % self.mips, i as u32 / self.mips);
+            let m = self.layout.mips.get(mip as usize)?;
+            let span = if mip >= self.layout.first_tail_mip {
+                0..self.layout.alignment.min(slice)
+            } else {
+                let end = if mip == 0 {
+                    slice
+                } else {
+                    self.layout.mips.get(mip as usize - 1)?.offset
+                };
+                m.offset..end
+            };
+            if span.start >= span.end || span.end > slice {
+                return None;
+            }
+            extents.push((
+                u64::from(s) * slice + span.start,
+                u64::from(s) * slice + span.end,
+            ));
+        }
+        // The spans must not overlap once the tail's repeats are collapsed:
+        // a layout this reading cannot name gets the whole path, never a
+        // texture half-copied from a guessed span.
+        let mut spans = extents.clone();
+        spans.sort_unstable();
+        spans.dedup();
+        for pair in spans.windows(2) {
+            if pair[0].1 > pair[1].0 {
+                return None;
+            }
+        }
+        Some(extents)
+    }
+
+    /// Marks subresource `i` as holding changed staging bytes.
+    fn mark_dirty_sub(&self, i: usize) {
+        let mut bits = self.dirty_sub.lock().unwrap_or_else(|e| e.into_inner());
+        if bits.len() <= i {
+            bits.resize(i + 1, false);
+        }
+        bits[i] = true;
+    }
+
+    /// Marks every subresource as unchanged.
+    fn clear_dirty_sub(&self) {
+        self.dirty_sub
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .fill(false);
+    }
+
+    /// Detiles subresource `i` of `tiled` - the texture's whole memory, as
+    /// the watch's read stands it - into its place in the staging buffer.
+    /// The whole [`Staging::detile`] is this same loop over every
+    /// subresource; this is its one turn, the held-level check already
+    /// made by the caller.
+    fn detile_from(&self, tiled: &[u8], i: usize) -> bool {
+        let (mip, slice) = (i as u32 % self.mips, i as u32 / self.mips);
+        let placed = &self.footprints[i];
+        let f = placed.Footprint;
+        let pitch = f.RowPitch as usize;
+        let len = pitch * self.rows[i] as usize * f.Depth as usize;
+        let at = placed.Offset as usize;
+        if at.checked_add(len).is_none_or(|end| end > tiled.len()) {
+            return false;
+        }
+        // SAFETY: the subresource's part of the mapped staging buffer.
+        let linear = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), len) };
+        self.layout
+            .detile(
+                tiled,
+                mip,
+                slice,
+                linear,
+                pitch,
+                pitch * self.rows[i] as usize,
+            )
+            .is_ok()
     }
 
     /// The title memory the texture is read from: address and bytes.
@@ -1581,6 +1706,7 @@ impl Staging {
     }
 
     fn refresh_timed(&self) -> usize {
+        use std::sync::atomic::Ordering::Relaxed;
         let size = self.layout.size as usize;
         let start = self.memory as usize;
         let mut last = waited(0, || self.last.lock().unwrap_or_else(|e| e.into_inner()));
@@ -1591,6 +1717,68 @@ impl Staging {
                 return 0;
             }
             last.asked = now;
+            // Plages sales (`GTA6_TEXTURE_PARTIAL=1`): the watch names the
+            // pages the title wrote, and only the subresources under them
+            // are hashed, detiled and (by the upload) copied. The per-
+            // subresource hashes fill at the whole path's detiles; until
+            // they are all there, or the layout does not name disjoint
+            // spans, the whole path runs, as before.
+            if Self::partial()
+                && !self.footprints.is_empty()
+                && last.hashes.len() == self.footprints.len()
+                && last.hashes.iter().all(|h| h.is_some())
+                && let Some(extents) = self.subresource_extents()
+            {
+                let pages: Vec<usize> = written.iter().map(|&(p, _)| p).collect();
+                let ranges = crate::footprint::page_ranges(&pages, crate::watch::PAGE as u64);
+                let dirty = crate::footprint::dirty_subresources(&ranges, &extents);
+                if dirty.is_empty() {
+                    return 0;
+                }
+                // The whole read stays: the detile reads every mip's place
+                // in the texture's memory, and only the volume after it is
+                // cut by this path (hash, detile, upload per subresource).
+                let due = with_read(size, |read| {
+                    crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false);
+                    #[cfg(feature = "diagnostics")]
+                    crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+                    let mut due = 0usize;
+                    for &i in &dirty {
+                        let (from, to) = extents[i as usize];
+                        let (a, b) = (from as usize, to as usize);
+                        let (mip, _) = (i % self.mips, i / self.mips);
+                        if self.on_demand
+                            && mip < 32
+                            && self.detiled.load(Relaxed) & (1 << mip) == 0
+                        {
+                            // Not the title's: the staging buffer holds
+                            // zeros for it and the upload copies into no
+                            // memory. Nothing to refresh.
+                            continue;
+                        }
+                        let hash = blake3::hash(&read[a..b]);
+                        if last.hashes[i as usize] == Some(hash) {
+                            continue;
+                        }
+                        if self.detile_from(read, i as usize) {
+                            last.hashes[i as usize] = Some(hash);
+                            self.mark_dirty_sub(i as usize);
+                            #[cfg(feature = "diagnostics")]
+                            crate::copystat::add(crate::copystat::C::TexChanged, (b - a) as u64);
+                            due += b - a;
+                        } else {
+                            // The staging buffer's part for this
+                            // subresource is unknown: the whole path
+                            // re-detiles everything next time.
+                            last.hashes.clear();
+                            self.dirty.store(true, Relaxed);
+                            return due;
+                        }
+                    }
+                    due
+                });
+                return due;
+            }
             // Read through the copy, which stands unmapped pages: memory of
             // big pools is too slow to ask page by page.
             let changed = with_read(size, |read| {
@@ -1602,6 +1790,16 @@ impl Staging {
                 };
                 if !commit_detile(last, hash, || self.detile(read)) {
                     return false;
+                }
+                if Self::partial()
+                    && let Some(extents) = self.subresource_extents()
+                {
+                    // The per-subresource hashes the partial path goes by,
+                    // taken from the same bytes this detile came from.
+                    last.hashes = extents
+                        .iter()
+                        .map(|&(a, b)| Some(blake3::hash(&read[a as usize..b as usize])))
+                        .collect();
                 }
                 #[cfg(feature = "diagnostics")]
                 {
@@ -2219,6 +2417,7 @@ fn staging(resource: This, texture: &ID3D12Resource) -> Option<Arc<Staging>> {
         detiled: std::sync::atomic::AtomicU32::new(0),
         judged: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
         waiting: std::sync::atomic::AtomicU64::new(0),
+        dirty_sub: Mutex::new(Vec::new()),
         pooled,
         gpu,
     });
@@ -2321,6 +2520,7 @@ mod change_tests {
             hash: Some(hash),
             asked: 42,
             partial: Some(10),
+            hashes: Vec::new(),
         };
         let mut calls = 0;
         assert!(!commit_partial_detile(
