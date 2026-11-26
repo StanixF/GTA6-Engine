@@ -47,3 +47,27 @@ de toucher au code, il faut mesurer le coût de chaque étape du detile GPU par 
 ligne par session : le chemin est rarement pris, donc le surcoût vient de ce qui l'entoure) et comparer au detile
 CPU sur la même texture. Le detile GPU reste hors par défaut ; la piste « source GPU-résidente » ne suffit plus
 comme explication unique.
+
+## Lecture du chemin : où la facture est payée (code, 26/11, 12:50)
+
+`texture.rs:2114-2184` : dès que `GTA6_GPU_DETILE=1`, **toute** texture non `on_demand` entre dans la branche
+GPU. Ce qui y est payé, par texture :
+
+1. `host.detile_pass()` (2118) — recherche du passe compute.
+2. `crate::shadow::owned(memory, layout.size)` (2125) — **copie CPU de la source tiled** dans un shadow privé.
+3. boucle 2138-2158 sur `footprints` = `MipLevels × DepthOrArraySize` : `layout.plan_detile(...)` puis
+   `detile::plan_buffer(&host.device, &plan)` — **une ressource D3D12 allouée par sous-ressource**, donc
+   typiquement 13 buffers pour une 4K à 13 mips, et davantage pour un array.
+4. `GTA6_GPU_DETILE_SETUP_TEST` vaut 4 par défaut, donc la boucle va au bout et les `parts` sont **conservés** :
+   les trois runs ON mesurés ci-dessus jouent bien le chemin complet, pas un bouchon.
+
+Conséquence : le ×7,6 du stade textures avec l'attente supprimée (415,7 ms contre 54,7 ms) ne peut pas venir du
+compute — le stage 13 ne signale qu'un seul candidat par session. Il vient de ce que chaque texture paie
+désormais une copie shadow **plus** une rafale d'allocations de buffers de plan ; le chemin CPU continue par ailleurs de remplir le staging. C'est un coût d'infrastructure par texture, pas un coût GPU.
+
+## Discriminant lancé
+
+Une chaîne séparée (`cache\perf-test\chain-stage-20261126.ps1`) rejoue `GTA6_GPU_DETILE=1` avec
+`GTA6_GPU_DETILE_SETUP_TEST=2` (rien après le passe) puis `=3` (source shadow, sans plans) sur la même
+fenêtre. Si `texturesMs` retombe vers ~55 ms en stage 2 ou 3, la facture est attribuée aux plans ou au shadow,
+et le correctif est un cache de plans + une réutilisation de buffer — pas le compute.
