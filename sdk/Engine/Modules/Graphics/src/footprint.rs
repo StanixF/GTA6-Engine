@@ -176,9 +176,25 @@ fn push(
     }
 }
 
+/// The subresources a dirty byte range set touches: `extents` holds each
+/// subresource's byte span in the watched memory, in subresource order.
+/// Subresources that read the same bytes - the mip tail's shared block -
+/// repeat the same span and dirty together. Ascending indices; a span of no
+/// bytes is never dirty.
+pub(crate) fn dirty_subresources(ranges: &[(u64, u64)], extents: &[(u64, u64)]) -> Vec<u32> {
+    let dirty = merge_ranges(ranges);
+    let mut out = Vec::new();
+    for (i, &(start, end)) in extents.iter().enumerate() {
+        if start < end && dirty.iter().any(|&(a, b)| a < end && start < b) {
+            out.push(i as u32);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Plane, dirty_boxes, merge_ranges, page_ranges};
+    use super::{Plane, dirty_boxes, dirty_subresources, merge_ranges, page_ranges};
 
     fn plane(offset: u64, row_pitch: u64, rows: u32, depth: u32, block_height: u32) -> Plane {
         Plane {
@@ -329,5 +345,38 @@ mod tests {
     fn no_dirty_bytes_no_boxes() {
         let p = plane(0, 15_360, 2160, 1, 1);
         assert_eq!(dirty_boxes(&[], &p), Vec::<[u32; 6]>::new());
+    }
+
+    #[test]
+    fn only_the_subresources_under_the_dirty_pages() {
+        // Three subresources side by side in the watched memory, the third
+        // degenerate (no bytes): the dirty page touches the second only.
+        let extents = [(0, 1000), (1000, 2000), (2000, 2000)];
+        assert_eq!(dirty_subresources(&[(0, 500)], &extents), vec![0]);
+        assert_eq!(dirty_subresources(&[(1500, 1600)], &extents), vec![1]);
+        assert_eq!(
+            dirty_subresources(&[(2000, 3000)], &extents),
+            Vec::<u32>::new()
+        );
+    }
+
+    #[test]
+    fn subresources_sharing_bytes_dirty_together() {
+        // The mip tail's mips read the same first block; a page inside it
+        // names all of them, and none outside.
+        let extents = [(0, 65_536), (0, 65_536), (65_536, 1 << 20)];
+        assert_eq!(
+            dirty_subresources(&[(1000, 2000)], &extents),
+            vec![0, 1],
+            "the two tail mips, not the level beside them"
+        );
+        assert_eq!(dirty_subresources(&[(65_536, 70_000)], &extents), vec![2]);
+    }
+
+    #[test]
+    fn a_range_across_two_subresources_names_both() {
+        let extents = [(0, 1000), (1000, 2000)];
+        assert_eq!(dirty_subresources(&[(900, 1100)], &extents), vec![0, 1]);
+        assert_eq!(dirty_subresources(&[], &extents), Vec::<u32>::new());
     }
 }
