@@ -54,7 +54,6 @@ fn skip_title_sleep(milliseconds: u32) -> bool {
 pub extern "system" fn Sleep(milliseconds: u32) {
     if milliseconds == 0 || !skip_title_sleep(milliseconds) {
         host::sleep(milliseconds);
-        return;
     }
     // The yield itself measured 9.23 ms/frame in the uncapped profile. Return
     // immediately in this diagnostic path; normal title-main sleeps still wait.

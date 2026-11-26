@@ -839,6 +839,52 @@ mod tests {
         assert_eq!(presentation_edge_guard(192, true), 0.0);
     }
 
+    /// The 16:9 title on a 21:9 screen: the default covers the screen and
+    /// cuts the overflow from the top; bars remain available; stretch fills
+    /// without keeping the proportions.
+    #[test]
+    fn presentation_fill_covers_the_screen() {
+        use PresentFill::{Bars, Center, Cover, Stretch};
+        // Cover: the width fits, the height reaches past the top edge.
+        assert_eq!(
+            present_viewport_for(Cover, 3840, 2160, 3440, 1440),
+            (0, -495, 3440, 1935)
+        );
+        // A narrower output than the source's shape: the height fits, the
+        // width reaches past both sides.
+        assert_eq!(
+            present_viewport_for(Cover, 3840, 2160, 1000, 1000),
+            (-389, 0, 1778, 1000)
+        );
+        // Center splits the same overflow evenly.
+        assert_eq!(
+            present_viewport_for(Center, 3840, 2160, 3440, 1440),
+            (0, -247, 3440, 1935)
+        );
+        // Bars keeps the centred fit of the aspect test above.
+        assert_eq!(
+            present_viewport_for(Bars, 3840, 2160, 3440, 1440),
+            (440, 0, 2560, 1440)
+        );
+        // Stretch fills the output exactly.
+        assert_eq!(
+            present_viewport_for(Stretch, 3840, 2160, 3440, 1440),
+            (0, 0, 3440, 1440)
+        );
+        // Same size: every mode is the identity.
+        for fill in [Cover, Center, Bars, Stretch] {
+            assert_eq!(
+                present_viewport_for(fill, 3440, 1440, 3440, 1440),
+                (0, 0, 3440, 1440)
+            );
+        }
+        // Degenerate sources fall back to the whole output.
+        assert_eq!(
+            present_viewport_for(Cover, 0, 1080, 3440, 1440),
+            (0, 0, 3440, 1440)
+        );
+    }
+
     #[test]
     fn presentation_views_name_typed_formats() {
         assert_eq!(
@@ -9045,6 +9091,72 @@ fn present_viewport(
     (x as i32, y as i32, width as u32, height as u32)
 }
 
+/// How the source covers the output. The title is a console build and
+/// renders 16:9 only (a Series X has no 21:9 output), while the host screen
+/// may be 21:9: fitting it leaves bars at the sides. The default covers the
+/// screen and cuts the overflow from the top (the bottom, where the
+/// subtitles and the map sit, stays). `GTA6_PRESENT_FILL=bars` keeps the
+/// centred fit, `center` splits the cut evenly, `stretch` fills without
+/// cutting but deforms the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum PresentFill {
+    #[default]
+    Cover,
+    Center,
+    Bars,
+    Stretch,
+}
+
+fn present_fill() -> PresentFill {
+    static FILL: std::sync::OnceLock<PresentFill> = std::sync::OnceLock::new();
+    *FILL.get_or_init(
+        || match std::env::var("GTA6_PRESENT_FILL").ok().as_deref() {
+            Some("bars") => PresentFill::Bars,
+            Some("center") => PresentFill::Center,
+            Some("stretch") => PresentFill::Stretch,
+            _ => PresentFill::Cover,
+        },
+    )
+}
+
+/// The viewport that places the source inside the output, by the fill mode.
+/// Covering viewports reach past the output's top edge; D3D12 clips both
+/// the viewport and the scissor to the target's bounds while rasterising.
+fn present_viewport_for(
+    fill: PresentFill,
+    source_width: u32,
+    source_height: u32,
+    output_width: u32,
+    output_height: u32,
+) -> (i32, i32, u32, u32) {
+    if source_width == 0 || source_height == 0 || output_width == 0 || output_height == 0 {
+        return (0, 0, output_width, output_height);
+    }
+    match fill {
+        PresentFill::Bars => {
+            present_viewport(source_width, source_height, output_width, output_height)
+        }
+        PresentFill::Stretch => (0, 0, output_width, output_height),
+        PresentFill::Cover | PresentFill::Center => {
+            let (sw, sh) = (u64::from(source_width), u64::from(source_height));
+            let (ow, oh) = (u64::from(output_width), u64::from(output_height));
+            // Scale so both axes cover: the larger axis fits exactly, the
+            // other reaches past the output.
+            let (width, height) = if ow * sh >= oh * sw {
+                (ow, ((sh * ow + sw / 2) / sw).max(oh))
+            } else {
+                (((sw * oh + sh / 2) / sh).max(ow), oh)
+            };
+            let x = (ow as i64 - width as i64) / 2;
+            let y = match fill {
+                PresentFill::Center => (oh as i64 - height as i64) / 2,
+                _ => oh as i64 - height as i64,
+            };
+            (x as i32, y as i32, width as u32, height as u32)
+        }
+    }
+}
+
 fn client_size(hwnd: HWND) -> Option<(u32, u32)> {
     let mut rect = RECT::default();
     // SAFETY: a live window and our sized rectangle.
@@ -9532,9 +9644,19 @@ impl Host {
             }
             let source_gpu = p.pass.view(&self.device, texture, source_format);
             let target = self.rtv(Some(&back), None);
-            let (x, y, view_width, view_height) =
-                present_viewport(source_width, source_height, p.width, p.height);
-            let pillarbox = x != 0 || y != 0 || view_width != p.width || view_height != p.height;
+            let (x, y, view_width, view_height) = present_viewport_for(
+                present_fill(),
+                source_width,
+                source_height,
+                p.width,
+                p.height,
+            );
+            // Clear only what the drawn quad does not itself cover: a
+            // covering viewport reaches past every edge of the output.
+            let pillarbox = x > 0
+                || y > 0
+                || x + (view_width as i32) < p.width as i32
+                || y + (view_height as i32) < p.height as i32;
             copy.reset();
             // A present sent ahead may run after the title releases its
             // resource object. Keep the host texture until this list resets.
@@ -10117,7 +10239,7 @@ fn fullscreen() -> bool {
 }
 
 /// The primary monitor's real bounds, including any taskbar area.
-fn screen_rect() -> RECT {
+pub(crate) fn screen_rect() -> RECT {
     // SAFETY: queries the primary monitor and writes a sized MONITORINFO.
     unsafe {
         let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);

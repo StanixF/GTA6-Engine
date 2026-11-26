@@ -514,8 +514,8 @@ mod tests {
         let null = std::ptr::null_mut();
         let hwnd = CreateWindowExA(
             0,
-            b"STATIC\0".as_ptr(),
-            b"ansi\0".as_ptr(),
+            c"STATIC".as_ptr().cast(),
+            c"ansi".as_ptr().cast(),
             0,
             0,
             0,

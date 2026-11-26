@@ -221,9 +221,9 @@ const _: () = assert!(size_of::<Mode>() == 32);
 
 /// The size of the display the console reports: `GTA6_DISPLAY_MODE=WxH`
 /// if set (as a console reports the television it is plugged into: a
-/// Series X on a 1080p set lists a 1080p mode), else 3840x2160.
-/// shortcut: not yet the host display's own size by default; make it so
-/// once a title is seen to render for the mode it is given.
+/// Series X on a 1080p set lists a 1080p mode), else the host screen's
+/// own size, so the title renders for the real display — a full screen
+/// with neither bars nor stretching.
 fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
@@ -233,7 +233,15 @@ fn display_size() -> (u32, u32) {
         });
         let size = match asked {
             Some((w, h)) if (640..=7680).contains(&w) && (360..=4320).contains(&h) => (w, h),
-            _ => (3840, 2160),
+            _ => {
+                let screen = crate::host::screen_rect();
+                let (w, h) = (screen.right.max(0) as u32, screen.bottom.max(0) as u32);
+                if (640..=7680).contains(&w) && (360..=4320).contains(&h) {
+                    (w, h)
+                } else {
+                    (3840, 2160)
+                }
+            }
         };
         tracing::info!(
             width = size.0,
@@ -250,7 +258,7 @@ fn display_size() -> (u32, u32) {
 /// a title paces by them.
 extern "system" fn modes(
     _: This,
-    _format: u32,
+    format: u32,
     _flags: u32,
     count: *mut u32,
     out: *mut Mode,
@@ -268,15 +276,24 @@ extern "system" fn modes(
     }
     *count = 1;
     let (width, height) = display_size();
+    // A real mode list answers with the format that was asked: a title
+    // enumerating for its present format finds nothing if the mode comes
+    // back unspecified, and falls back to its own default.
     let mode = Mode {
         width,
         height,
         refresh: [60, 1],
-        format: 0,
+        format,
         scanlines: 1, // progressive
         scaling: 0,
         flags: 0,
     };
+    tracing::info!(
+        width,
+        height,
+        asked_format = format,
+        "display mode listed to the title"
+    );
     // SAFETY: checked non-null; room for `count` >= 1 modes.
     unsafe { out.write(mode) };
     S_OK
