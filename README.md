@@ -374,6 +374,37 @@ les 205 ms de rendu réduits des deux tiers ou la résolution divisée), puis vi
 par la résolution et la simplification du rendu, pas par les synchronisations.** Porte de sortie inchangée :
 après chaque étape, le même contrôle est rejoué, et la mesure ne vaut que si l'empreinte `draws/frame` suit.
 
+**L'exposition des copies, recensée (26/11 18:34, `20261126-183405-census-copies`, binaire `c06c3c67…`,
+porte `GTA6_COPY_CENSUS=1`, éteinte par défaut et sans effet quand elle l'est).** Sur la session :
+
+| | |
+| --- | --- |
+| Copies dont la destination est une cible que le facteur 2 réduirait | **4 premières à 14 Mo chacune, frame 2303 à 2305 — soit ~2 par frame** |
+| Cibles distinctes | **1 : 2560×1440** |
+| Ligne au 4 096ᵉ jet | jamais parue → **moins de 4 096 copies de ce type sur toute la session** |
+| Part du volume de copies | 2 × 14 = **28 Mo sur 159,3 Mo/frame = 17,6 %** |
+
+**Le chiffre du pitch, remis à sa place.** 15 360 octets n'est pas une annonce fausse pour du 1920 : c'est la
+ligne **correcte d'une ressource de 3840** RGBA8 (3840 × 4), et 7 680 celle d'une ressource de 1920. À
+`GTA6_RT_SCALE=1`, aujourd'hui, **aucune copie n'est sur-dimensionnée** : rien n'est réduit, donc rien ne se
+trompe, et les 111-162 Mo/frame sont exacts. Le défaut était **conditionnel à l'allumage**, et il n'était pas
+du sur-copie mais de l'**écriture hors allocation** : sur la cible 2560×1440 réduite à 1280×720, le `footprint`
+du titre demande des lignes de 10 240 octets et une image de 7 372 800 octets, là où la ressource hôte fait
+5 120 et 3 686 400 — la ligne suivante est écrite deux fois plus loin que la place, et **la moitié des lignes
+tombe au-delà de la fin de l'allocation** (3,5 MiB hors limites), ce qui est une corruption ou un device
+removed, pas une image floue. C'est ce que la pièce 2 corrige, et le recensement dit où : **les deux copies
+d'une seule cible, 28 Mo par frame, 17,6 % du volume.**
+
+**Branchement posé (26/11, `list.rs`, `rtscale.rs`).** `copy_texture_region` lit désormais le diviseur de la
+ressource hôte de destination (`rtscale::of`), divise le coin de destination (`x/scale`, `y/scale`) et replace
+la boîte du titre sur la grille hôte par `rtscale::copy_box` — bornée, jamais vide, jamais hors ressource ; une
+upload de texels du titre vers une cible réduite est annoncée une fois (`lands cropped on a shrunk target`)
+parce que le buffer du titre contient la grille du titre : seule la région qui tient est écrite. `read_back`
+recalcule ses lignes depuis la texture hôte (`rtscale::row_pitch`) au lieu du footprint du titre, sinon chaque
+ligne suivante est écrite au double de la place disponible. Les valeurs de `GTA6_RT_SCALE` acceptent les deux
+écritures : multiplicateur (`0,5`, `0,25`) ou diviseur (`2`, `3`, `4`), et `GTA6_RT_SCALE_WIDTH`/`_HEIGHT`
+posent un plafond en texels. Les noms sont enregistrés par `run-direct-diag.ps1`.
+
 ### 6.2 quater Compteur d'émission : posé, joué, et nouvelle baseline
 
 Le contrôle du 26/11 15:29 jette ~341 draws par frame. La carte des motifs du moteur (6.1 bis) en attribue
