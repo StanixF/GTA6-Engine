@@ -373,8 +373,9 @@ disparaître ce travail).
    résolution interne. C'est le levier le plus puissant et le moins risqué : diviser les texels approche une
    division des 205 ms de listes « autres ». La pièce 1 est codée (`6050866`) mais reste à `1` tant que les
    copies internes ne suivent pas la ressource hôte réduite.
-2. **Plages sales et suppression du hachage de contenu** : 111,8 – 162,5 Mo de copies par frame, et
-   `WHY_STALE` 20,8 – 36,4 ms d'attente. C'est de la bande passante rendue au rendu.
+2. **Plages sales et suppression du hachage de contenu** — **RÉFUTÉ par la mesure du 26/11 minuit**
+   (6.2 sexies) : les textures ne sont jamais réécrites par le CPU du titre ; le levier de bande passante qui
+   reste est la relecture des plages que le write-watch sait inchangées (7,8 Go/frame).
 3. **Fonctions coûteuses, chiffrées une par une** : volumétriques, réflexions (eau 512×256, SSR), ombres —
    chaque poste se mesure seul (carte à son horloge, avant/après), jamais engrangé en bloc.
 4. **Recouvrement** (present non-drain, `GTA6_LATE_WAIT=3`, `GTA6_ASYNC_PRESENT`) : **rétrogradé** — nécessaire
@@ -602,6 +603,60 @@ elle ne mesure rien.
    texels par draw** (pièce 2 de `GTA6_RT_SCALE`, puis les fonctions coûteuses chiffrées une par une), et le
    recouvrement ne sert qu'à ce que ces gains-là soient visibles au lieu d'être mangés par les 96 ms où la carte
    n'attend que nous.
+
+
+### 6.2 sexies Les phases 2 et 3 mesurées : la carte répond, la machine mémoire prend le relais (26/11, minuit)
+
+**Phase 2 — réglages coûteux, mesurés en bloc faute de temps (l'utilisateur a validé).** Le harnais huit bras
+(`chain-features-20261126.ps1`) a été arrêté après le contrôle ; un run combiné a porté les sept leviers
+d'un coup (`20261126-234808-ft-all`, 240 s ; binaire `729587a…` avant merge, réglages écrits puis
+**restaurés depuis `settings.xml.bak-20261126-pre-features` après mesure**) :
+
+| Poste (frame usuelle en jeu) | `20261126-233922-ft-control` (réglages du titre) | `20261126-234808-ft-all` (7 leviers baissés) |
+| --- | --- | --- |
+| Frame | 346 ms (moyenne de 45) | **309 ms** (moyenne de 7-10) |
+| Listes « autres » de la carte, à son horloge | **205,0 ms en 225** | **76,7 ms en 144** |
+| Draws | 6 995 | 922 (autre scène — résidu de chargement) |
+| Remapping | 24 appels 1,8 ms | **692 appels 210,0 ms** |
+| Copies (préparation) | 69,3 ms / 112,3 Mo | 70,7 ms / 120,6 Mo |
+| Copy-back | 34,7 ms / 46,2 Mo | 47,9 ms / 53,4 Mo |
+| Disque (workers) | 4 lectures | **324 lectures, 1 229 ms de travail, 13 919 page faults** |
+| Enregistrement | 595,4 ms / 50 028 appels | 410,3 ms / 11 585 appels |
+
+**La carte répond : les réglages baissent son travail des deux tiers (205 → 77 ms).** Mais la frame ne gagne que
+37 ms parce que le goulot se déplace dans la machine mémoire : remapping ×30 (210 ms/frame dans les scènes qui
+streament), copies 120 Mo, copy-back 53 Mo, streaming disque. **Caveat honnête : les deux scènes diffèrent**
+(922 contre 6 995 draws) ; la direction est nette, le chiffre exact par poste attendra des scènes comparables.
+Nota : le bras `ft-volumetrics` du harnais était un no-op (`volumetricsRaymarchResolutionUnclamped` vaut déjà
+`true` dans settings.xml) ; `fsrQuality=4` reste interdit (5.4).
+
+**Phase 3 — plages sales sur les textures : RÉFUTÉE par la mesure.** Le câblage existe et tourne
+(`GTA6_TEXTURE_PARTIAL=1`, `footprint.rs` + `texture.rs`, 41a1382 fusionné dans main `729587a`). Le copystat
+du run avec la porte allumée (`20261126-235827-p3-partial`, 300 s, facteur 1, réglages du titre, frame usuelle
+334 ms) dit :
+
+```
+copies per frame: 28992 refreshes 21285.5 MB, 0 skipped 0.0 MB; 2258 watches 30.20 ms,
+  7884.9 MB checked, 7779.2 MB unchanged; textures 0.0 MB watched and changed,
+  130.2 MB hashed, 0.0 MB of them changed
+```
+
+**Les textures déjà uploadées ne sont jamais réécrites par le CPU du titre** — 0,0 Mo « watched and changed »
+sur 7,9 Go vérifiés par frame. Les 28 992 refreshes/frame ne sont pas des pages sales : ce sont les plages des
+gros buffers du titre **re-déclarées par la plupart des listes d'une soumission** (21 285 Mo annoncés, le
+`batch` les déduplique en 7,9 Go vérifiés — dont 7 779 Mo inchangés). Le volume de copies réel (115 Mo/frame)
+vient du chemin de streaming (detile), pas de pages sales CPU. **Le levier « plages sales sur textures » est
+mort pour ce titre** ; le câblage reste (défaut OFF, sans coût), le write-watch garde ses usages ailleurs.
+
+**Ordre révisé (remplace les points 2-3 de 6.2 ter).** Le mur est désormais mesuré côté CPU mémoire :
+1. **Le remapping** : 210 ms/frame dans les scènes qui streament (692 appels à 0,3 ms) — 24 appels dans les
+   autres. Chercher d'abord **où** (quel chemin appelle le remap) et si les appels se groupe ou se diffèrent.
+2. **Le batch de refresh** : 21 Go de plages re-déclarées par frame, 7,9 Go re-vérifiés dont 7 779 Mo
+   inchangés — la machinerie send-and-hash relit chaque frame des octets que le write-watch sait inchangés.
+   Sauter la relecture quand le noyau a répondu « inchangé » est le levier de bande passante qui remplace les
+   plages sales.
+3. **Les réglages coûteux** : mesurés en bloc (−37 ms de frame, −128 ms de carte). Le chiffrage poste par poste
+   du tableau 6.2 ter reste à faire, dans des scènes comparables, quand le reste est posé.
 
 
 ### 6.3 Cause identifiée sur les textures
