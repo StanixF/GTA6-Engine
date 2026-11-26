@@ -159,26 +159,42 @@ copie, qui supprime déjà l'une des trois phases.
 
 Cible chiffrée : **≤ 150 Mo/frame**, soit 12,5 ms de bus — et un débit hôte qui cesse d'être à 2 Go/s.
 
-### 6.1 bis Les six pipelines compute refusés (cause des draws jetés)
+### 6.1 bis Les draws jetés : deux causes séparées, mesurées
 
-Les draws jetés ne sont **pas** un échauffement : trois runs distincts (13:36, 14:08, 15:29 UTC) refusent
-**exactement le même ensemble de six shaders compute**, à raison de ~1 jet par frame et par shader, et la
-frame en compte ~359 au total.
+Le contrôle `20261126-152907-ctrl-base` (fenêtre 240-350 s, 6 887 draws/frame) sépare ce que j'avais d'abord
+confondu. Sur **3 156 shaders traduits** dans la session, **six seulement** sont refusés, et ils le sont
+**chacun 31 à 33 fois** (138 refus au total) — pas des dizaines par frame.
 
 ```
-compute 02384a60fda6f2d0   compute 2cc4c197ee29e291   compute 2da4beb386509b77
-compute 369cbe906ea72764   compute 5dc3b25986622949   compute 6f225b641c5b0708
+compute 02384a60fda6f2d0  user_data=1 samplers=0   refuse 32x
+compute 2cc4c197ee29e291  user_data=3 samplers=1   refuse 33x
+compute 2da4beb386509b77  user_data=2 samplers=2   refuse 31x
+compute 369cbe906ea72764  user_data=1 samplers=0   refuse 32x
+compute 5dc3b25986622949  user_data=3 samplers=6   refuse  6x
+compute 6f225b641c5b0708  user_data=3 samplers=6   refuse  6x
 ```
 
-Le motif est le même partout : `CreateComputePipelineState` répond **`E_INVALIDARG` (0x80070057)**. Ce ne
-sont donc pas des pipelines « pas encore prêts » mais des pipelines **jamais créés** : une géométrie et un
-calcul absents de chaque image, soit ~4,9 % des draws. Ensemble stable et petit → précisément préchargeable,
-une fois la cause du refus corrigée.
+`CreateComputePipelineState` répond **`E_INVALIDARG` (0x80070057)** alors que la traduction a réussi (un
+`shader translated` par hash) et que **zéro** « host root signature refused » n'apparaît : ce n'est donc ni
+l'absence de bytecode (le chemin `code()` aurait produit un blob vide et le log l'aurait montré), ni la
+signature de racine. Les six portent des `samplers` différents (0, 1, 2, 6) : ce n'est pas la table de
+sondage. Le suspect est le **conteneur DXIL lui-même** — une brique que le pilote refuse pour du compute.
+Le diagnostic est mince : vidange de l'`ID3D12InfoQueue` avec `GTA6_D3D12_DEBUG=1` sur une passe, plus
+l'en-tête du conteneur (modèle de shader, version de programme) pour ces six hashes. À jouer quand tu
+veux une passe de plus ; aucune n'a été lancée pour ce document.
 
-**Conséquence à assumer** : quand ces six shaders seront acceptés, les draws reviendront et **la frame va
-ralentir**. Ce ne sera pas une régression, ce sera la mesure qui devient honnête. Il faut donc corriger,
-re-baseliner, puis optimiser — sinon on optimise une image incomplète et les gains s'évaporent au retour
-de la géométrie. C'est pour cela que ce poste passe **en tête** de l'ordre d'exécution.
+**Le gros des ~340 draws jetés par frame n'est pas là.** Il vient de deux méthodes du device D3D12.X du
+titre, **slots `0x1c8` et `0x218`**, que la couche PC n'implémente pas : le contrôle compte **512 appels** au
+`0x218`, et le journal du moteur dit explicitement « the title goes without this pipeline ». Le paquet
+`mangrove` décrit ce que ces appels contiennent : une signature de racine, un bloc de 0x180 à 0x340 octets
+**en mémoire de carte (du code shader natif GFX10 précompilé)**, un bloc d'état de 0x118 à 0x1d8 octets,
+deux autres structures du titre — et **aucun conteneur DXBC**. Les écrire veut dire traduire des programmes
+GFX10 natifs et décoder ce bloc d'état : c'est un chantier, pas un correctif, et personne ne l'a fait sur PC.
+
+**Conséquence sur la méthode, inchangée :** quand ces pipelines seront acceptés, la géométrie reviendra et
+**la frame ralentira**. Ce ne sera pas une régression mais la mesure qui devient honnête — donc : corriger,
+re-baseliner, puis optimiser. Le petit poste (les six DXIL refusés) se traite en heures ; le gros (0x1c8 /
+0x218) se traite en semaines, et il doit être chiffré avant d'être commencé.
 
 ### 6.1 ter Ce que le contrôle ne disait pas (compteur cassé, corrigé)
 
@@ -233,7 +249,9 @@ Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacu
 
 ### 6.2 ter Ordre d'exécution validé
 
-1. **Les six pipelines compute refusés** (6.1 bis) : comprendre le `E_INVALIDARG`, les accepter, **re-baseliner**.
+1. **Les draws jetés (6.1 bis)** : d'abord les six DXIL compute refusés (`E_INVALIDARG`, diagnostic mince à
+   jouer), puis décision chiffrée sur les slots `0x1c8` / `0x218` (semaines). **Re-baseliner après chaque
+   correction** : la géométrie qui revient ralentit la frame, et c'est la mesure qui devient honnête.
 2. **Maths des footprints et des boîtes de copie** : utilitaire pur, testé seul, sans effet à l'exécution —
    peut avancer en parallèle du 1. Sert aux uploads partiels comme à `GTA6_RT_SCALE`.
 3. **Plages sales et suppression du hachage de contenu** (les anciens points 1 et 3 du plan sont un seul
