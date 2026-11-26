@@ -658,13 +658,29 @@ programme `s_endpgm`), avec `llvm-mc -triple=amdgcn -mcpu=gfx1030 --hex -disasse
 - Mnemoniques les plus frequents : `v_mul_f32_e32` (41 206), `v_fmac_f32_e32` (21 063), `v_fma_f32` (15 884),
   `s_waitcnt` (14 193), `v_add_f32_e32` (11 205), `s_code_end`, `v_mov_b32_e32` — ce sont des programmes de
   calcul reels, pas des utilitaires de 20 octets.
-- **74 % des blocs contiennent du cross-lane verif** : `v_readfirstlane_b32` (977), `v_readlane_b32` (601),
-  `v_mov_b32_dpp` (467), `v_subrev_f32_dpp` (243), `v_add_f32_dpp` (148), `v_permlanex16_b32` (40). 39 %
-  touchent aussi au LDS ou a `s_barrier`.
+- Tri en trois categories, sur **400 blocs** (565 404 instructions, zero avertissement) :
 
-**Ce que ca decide :** le scenario pessimiste que tu decrivais est celui observe (74 % > 30 %). Traduire ces
-programmes ne peut pas etre une reecriture mecanique 1-pour-1 : chaque operation wave64 devient une sequence
-en deux moities de 32 voies avec echange par LDS, sur une carte qui est plafonnee a 32. Le chiffrage #18 est
-donc a poser en **mois**, avec perte de performance attendue — et il ne peut pas etre sur le chemin des
-30 FPS. Le point utile reste de savoir **combien de draws dependent de ces 20 807 programmes**, ce que la
-passe de diagnostic (dump brut de la description + compteur d'index hors plage) doit etablir.
+| Categorie | Definition | Blocs | Part |
+| --- | --- | --- | --- |
+| A cross-lane cher | contient `*_dpp`, `v_permlane*`, `ballot`, `ccrop`, `swapperm` | 108 | **27,0 %** |
+| B lecture de voie seule | `v_readfirstlane` / `v_readlane`, rien de plus cher | 179 | **44,8 %** |
+| C LDS ou barriere seulement | `ds_*`, `s_barrier`, sans cross-lane | 2 | **0,5 %** |
+| D arithmetique et mouvement purs | ni A ni B ni C | 111 | **27,8 %** |
+
+  Detaille en A : `v_mov_b32_dpp` (1 026), `v_subrev_f32_dpp` (523), `v_add_f32_dpp` (391), `v_or_b32_dpp` (112),
+  `v_min/v_max_u32_dpp` (76 chacun), `v_permlanex16_b32` (68). En B : `v_readfirstlane_b32` (1 681),
+  `v_readlane_b32` (1 165). Les acces LDS et `s_waitcnt` sont sortis du comptage cross-lane : ils ont un
+  equivalent natif en HLSL (memoire de groupe, barriere) et ne sont pas un mur.
+
+  Deux reserves de methode : le tri est **presence ou absence** d'une categorie dans le bloc, pas sa densite —
+  un seul `v_mov_b32_dpp` classe en A ; et le croisement avec les draws reellement jetes (les 327 par frame)
+  **n'est pas faisable hors ligne**, il demande le dump brut de la description, qui lie un bloc a un draw.
+
+  **Ce que ca decide :** mon « 74 % cross-lane » etait faux — il melangeait les acces LDS (legaux et natifs sur
+NVIDIA) avec le vrai cross-lane. Le chiffre propre est **27,0 % de blocs avec du cross-lane cher**, 44,8 % ou
+le seul operation inter-voies est `readfirstlane`/`readlane` (extraction de valeur uniforme, emulable a bon
+marche), et **72,6 % des blocs n'ont aucune operation bloquante**. Le gros du travail est donc un transpileur
+mecanique avec une bibliotheque d'intrinseques emules pour le residu DPP/permlane — un chantier d'ingenierie,
+pas mois par shader. Reste a connaitre **la part de ces 20 807 programmes qui participe reellement aux draws
+jetes** : c'est le croisement que seule la passe de diagnostic (dump brut de la description) peut donner, et
+c'est ce qui dira si #18 vaut des semaines ou ne merite pas d'etre commence.

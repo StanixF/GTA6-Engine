@@ -14,7 +14,13 @@ communiquant par LDS, et le cout change d'ordre de grandeur.
 import argparse, collections, glob, io, os, random, subprocess
 
 END = b"\x00\x00\x81\xbf"  # s_endpgm (0xBF810000) en petit boutien
-LANES = ("v_permlane", "_dpp", "v_readlane", "v_readfirstlane", "ballot", "ccrop", "swapperm")
+# Trois categories separees : le cross-lane cher (dpp, permlane, ballot, ccrop) casse la
+# traduction wave64 -> wave32 ; la simple lecture de voie (readfirstlane, readlane) est une
+# extraction de valeur uniforme, emulable ; les acces LDS et les barrieres ont un equivalent
+# HLSL natif (memoire de groupe, barriere) et ne sont PAS du cross-lane.
+HARD = ("v_permlane", "_dpp", "ballot", "ccrop", "swapperm")
+LANE_READ = ("v_readfirstlane", "v_readlane")
+LDS = ("ds_", "s_barrier")
 
 
 def disassemble(path):
@@ -44,19 +50,26 @@ def main():
     random.seed(a.seed)
     sample = random.sample(files, min(a.sample, len(files)))
     ops = collections.Counter()
-    cross = lds = 0
+    cls = collections.Counter()
     for f in sample:
         _, ins = disassemble(f)
         ops.update(ins)
-        if any(any(s in m for s in LANES) for m in ins):
-            cross += 1
-        if any(m.startswith("ds_") or m == "s_barrier" for m in ins):
-            lds += 1
+        hard = any(any(s in m for s in HARD) for m in ins)
+        lane = any(any(s in m for s in LANE_READ) for m in ins)
+        lds = any(m.startswith("ds_") or m == "s_barrier" for m in ins)
+        if hard:
+            cls["A cross-lane cher"] += 1
+        elif lane:
+            cls["B lecture de voie seule"] += 1
+        elif lds:
+            cls["C LDS ou barriere seulement"] += 1
+        else:
+            cls["D arithmetique pure"] += 1
     print("echantillon:", len(sample), "| instructions decodees:", sum(ops.values()))
-    print("avec cross-lane:", cross, "(%.0f%%)" % (100 * cross / max(len(sample), 1)))
-    print("avec LDS ou s_barrier:", lds, "(%.0f%%)" % (100 * lds / max(len(sample), 1)))
+    for k in sorted(cls):
+        print("%-30s %4d  %5.1f%%" % (k, cls[k], 100 * cls[k] / max(len(sample), 1)))
     print("top mnemoniques:", ops.most_common(14))
-    print("cross-lane detaille:", [(k, v) for k, v in ops.most_common(500) if any(s in k for s in LANES)][:10])
+    print("cross-lane cher detaille:", [(k, v) for k, v in ops.most_common(600) if any(s in k for s in HARD)][:10])
 
 
 if __name__ == "__main__":
