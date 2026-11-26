@@ -345,7 +345,7 @@ Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacu
 que le temps carte est majoritairement du pixel. **Porte de sortie : après chaque étape, le même contrôle
 est rejoué ; on s'arrête quand la frame passe sous 33,3 ms, sans devoir parcourir les six.**
 
-### 6.2 quater Compteur d'émission posé, passe à jouer ensuite
+### 6.2 quater Compteur d'émission : posé, joué, et nouvelle baseline
 
 Le contrôle du 26/11 15:29 jette ~341 draws par frame. La carte des motifs du moteur (6.1 bis) en attribue
 **~336 aux étapes du builder ray tracing et ~5 aux pipelines refusées** — aucune à un descripteur. Le compteur
@@ -360,9 +360,30 @@ Trois lignes décrivent le clamp (26/11) :
 | `a translated shader clamps view indices to the host's null slot` | **nouvelle** — une fois par shader concerné, les 4 premières puis 1 sur 256, avec `views=`, `samplers=`, `shaders_so_far=` |
 | `the title goes without this pipeline` | déjà présente — un refus, donc une pipeline absente |
 
-Le croisement qui reste à jouer sur la prochaine passe : **vérifier que les shaders clamés ne sont pas les
-shaders refusés**. Si les noms derrière `shaders_so_far` sortent des six hashes connues, le titre lie bien des
-vues que l'hôte ne peut pas héberger — un écart de rendu, pas un draw jeté.
+**Le croisement est joué (passe `20261126-172526-ctrl-clamp`, 17:25, binaire `f1d13de6…`, fenêtre 240-360 s
+depuis le lancement, 3 lignes de frame) :**
+
+| Rendu | Valeur |
+| --- | --- |
+| Lignes de clamp journalisées | 16 (`views=29` par traduction au démarrage, `samplers=0`) |
+| Shaders distincts dans `cache\diag\clamp\shaders_with_clamped_views.json` | **3 072** (compute 1 090, pixel 1 130, mesh 625, vertex 227) |
+| Instructions de clamp écrites sur la session | **2 139 370** |
+| Les 8 hashes refusées dans cette liste | **8 sur 8** — `f133e35efed2a48a` 36 450, `6f225b641c5b0708` 2 750, `6b82bc7d22016cb5` 1 545, `5dc3b25986622949` 1 335, les quatre autres 137 à 545 |
+| Motif `ray-tracing structure builder` sur le même binaire | **352,7 / 385,3 / 575,7 draws/jet** |
+| Frame, préparation, copies, textures, attente carte, copy-back, draws | 2,4 fps / **409,8 ms** / 201,8 / 110,0 ms-162,5 Mo / 65,1 ms-158,3 Mo / 119,9 / 58,3 ms-70,9 Mo / **5 223** |
+
+Donc : **clamp et refus coexistent sans se recouvrir cause/effet** — les shader refusés écrivent des clamps
+comme les autres, et les ~340-570 draws jetés restent attribués au builder ray tracing, identifié sur le
+nouveau binaire comme sur l'ancien. **Cette passe est la baseline** : 2,4 fps / 409,8 ms, ~5 200 draws.
+
+Réserve à garder écrite : la liste des noms est sûre (un nom n'entre que si sa traduction a clampé), **les
+valeurs par nom ne le sont pas** — 2 139 370 / 3 072 ≈ 696 par shader contre 29 par traduction observées au
+démarrage, ce qui mélange soit plusieurs traductions d'un même shader, soit le débordement entre threads du
+compteur global. Si cette liste doit servir de décision, remplacer par un compteur par thread.
+
+Outil ajouté pour lire ces fenêtres : `sdk\Tools\perf\window-stats.js`, qui compte le temps **depuis
+`startedUtc` du run** — `analyze-ab.js` fenêtre depuis la première ligne de frame, ce qui rend « no frame lines »
+sur un run de 360 s demandé en 240-360.
 
 Les compteurs d'émission (`CLAMPS` / `SAMPLER_CLAMPS` dans `emit/shader.rs`) s'incrémentent
 **au point où l'instruction `dx.op.binary` UMin est écrite**, pas au moment de lire l'index : un index sous la
