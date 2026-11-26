@@ -56,19 +56,19 @@ try {
         } catch { }
         $row = [ordered]@{ seconds = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1) }
         if ($io) {
-            $row.ioReadMB = [Math]::Round($io.IOReadBytes / 1MB, 1)
-            $row.ioWriteMB = [Math]::Round($io.IOWriteBytes / 1MB, 1)
-            $row.faults = $io.PageFaults
+            $row.ioReadMB = [Math]::Round($io.IOReadBytesPersec / 1MB, 1)
+            $row.ioWriteMBps = $io.IOWriteBytesPersec
+            $row.softFaultsPerSec = $io.PageFaultsPersec`n            $row.hardFaultsPerSec = $io.PageReadsPersec
             $row.workingSetMB = [Math]::Round($io.WorkingSet / 1MB, 1)
         }
         try {
             $row.gpu = (& nvidia-smi --query-gpu=utilization.gpu,memory.used,power.draw,clocks.current.graphics --format=csv,noheader,nounits) -join ' '
         } catch { $row.gpu = '' }
-        if ($prev -and $io) {
-            $dt = $row.seconds - $prev.seconds
-            if ($dt -gt 0) {
-                $row.ioReadMBps = [Math]::Round(($row.ioReadMB - $prev.ioReadMB) / $dt, 2)
-                $row.faultsPerSec = [Math]::Round(($row.faults - $prev.faults) / $dt, 1)
+        if ($io) {
+            $row.ioReadMB = [Math]::Round($io.IOReadBytes / 1MB, 1)
+            if ($prev -and $null -ne $prev.ioReadMB) {
+                $dt = $row.seconds - $prev.seconds
+                if ($dt -gt 0) { $row.ioReadMBdelta = [Math]::Round(($row.ioReadMB - $prev.ioReadMB) / $dt, 2) }
             }
         }
         $samples.Add([pscustomobject]$row) | Out-Null
@@ -117,7 +117,7 @@ if ($first) {
         if ($d -ge 240 -and $d -le 350) { $psosMid++ }
     }
 }
-$io = @($samples | Where-Object { $null -ne $_.ioReadMBps -and $_.seconds -ge 240 } | Select-Object -Last 25)
+$io = @($samples | Where-Object { $null -ne $_.ioReadMB -and $_.seconds -ge 240 } | Select-Object -Last 25)
 $report = [ordered]@{
     label           = $Label
     startedUtc      = $started.ToUniversalTime().ToString('o')
@@ -141,8 +141,8 @@ $report = [ordered]@{
     after120s       = [ordered]@{ frameLines = $late; hostPipelinesMade = $psosLate }
     frameTail       = $tail
     diskAndFaults   = [ordered]@{
-        ioReadMBpsLate   = @($io | ForEach-Object { $_.ioReadMBps })
-        faultsPerSecLate = @($io | ForEach-Object { $_.faultsPerSec })
+        ioReadMBpsLate   = @($io | ForEach-Object { $_.ioReadMBdelta })
+        faultsPerSecLate = @($io | ForEach-Object { $_.softFaultsPerSec })`n        hardFaultsPerSecLate = @($io | ForEach-Object { $_.hardFaultsPerSec })
         workingSetMBLate = @($samples | Select-Object -Last 3 | ForEach-Object { $_.workingSetMB })
         gpuLate          = @($samples | Select-Object -Last 3 | ForEach-Object { $_.gpu })
     }

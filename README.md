@@ -1,22 +1,69 @@
 # GTA VI — port local Xbox Series X
 
-Ce dossier contient un port local expérimental de GTA VI pour Windows, à partir de la copie Xbox Series X de l'utilisateur. Ce n'est ni un produit officiel Rockstar ni un jeu terminé : le titre démarre et affiche ses menus, mais les performances en jeu et plusieurs chemins d'émulation restent en cours de travail.
+**Document daté du 26 novembre 2026.** Chaque mesure porte sa date et son périmètre.
+Les éléments non vérifiés sont marqués `À COMPLÉTER` et ne doivent pas être présentés comme acquis.
 
-Le paquet de jeu valide est `content\Game`. Il contient 109 fichiers, 224 001 114 630 octets (208,62 Gio), dont `game_scarlett_master.exe`. Les imports de l'exécutable et des quatre DLL effectivement chargées par le titre sont résolus sans import manquant. Aucun autre repack n'est intégré.
+Port local expérimental de GTA VI pour Windows, à partir de la copie Xbox Series X de
+l'utilisateur. Ce n'est ni un produit officiel Rockstar ni un jeu terminé : le titre démarre
+et affiche ses menus, mais les performances en jeu et plusieurs chemins d'émulation restent
+en cours de travail.
 
-## Lancer le jeu
+**Aucun objectif de 30 ou 60 FPS en jeu n'est démontré à ce jour.** Voir §6.
+
+---
+
+## 1. Paquet de jeu
+
+Le paquet valide est `content\Game`.
+
+- 109 fichiers, 224 001 114 630 octets (208,62 Gio), dont `game_scarlett_master.exe`.
+- Imports de l'exécutable et des quatre DLL effectivement chargées : résolus, aucun import manquant.
+- Aucun autre repack n'est intégré.
+- Lu directement depuis `D:\Grand Theft Auto VI\content\Game`. Une seconde installation n'est pas nécessaire.
+
+---
+
+## 2. Configuration de mesure
+
+Sans ce bloc, aucun chiffre de performance n'est reproductible. Relevé du 26 novembre 2026.
+
+| Élément | Valeur mesurée |
+| --- | --- |
+| GPU | NVIDIA GeForce RTX 2060 |
+| Lien PCIe | gen 3 / gen 3, largeur 16 / 16 (courant et maximum) — `nvidia-smi` |
+| Bande passante bus retenue | ~12 Go/s réels en PCIe 3.0 x16 |
+| CPU | 12 threads logiques |
+| Disques | 2 SSD SATA : OV SSD 1 To S600, FIKWOT FS810 2 To (~520 Mo/s) |
+| Disque du paquet | `D:` = FIKWOT FS810 2 To |
+| NVMe | aucun |
+| Working set processus | ~17 Go |
+| RAM totale | `À COMPLÉTER` — à relever, un working set de 17 Go sur 16 Go impliquerait du paging |
+| Écran principal | 3440×1440 natif (21:9), échelle Windows 125 % |
+| Overlays actifs au relevé | 5 processus NVIDIA Overlay, SpotifyXboxGamebarWebView |
+| Overlays absents | Discord, Steam, Afterburner, OBS |
+
+Le lien PCIe n'est pas bridé, et le volume n'explique qu'un quart du coût : sur 143,2 ms payées, le bus en vaut 23,5. Voir §6.1.
+
+---
+
+## 3. Lancer le jeu
 
 Double-cliquez sur le raccourci **GTA VI** du Bureau ou sur `GTA6.exe`.
 
 - `GTA6.exe` démarre directement le jeu, sans argument.
-- Le jeu s'ouvre en plein écran sans bordure sur le moniteur principal.
-- `GTA6.exe` porte l'icône officielle du jeu en sept tailles : 16, 24, 32, 48, 64, 128 et 256 pixels.
-- Le binaire est une application graphique Windows et le raccourci n'utilise aucun script ni wrapper `cmd`/PowerShell. Le contrôle de lancement direct n'a observé aucune fenêtre de console visible.
-- Dans cette copie source, les données du titre restent sous `saves` et les caches dérivés sous `cache`, à côté de `GTA6.exe`. En l'absence de variable d'environnement explicite, chaque dossier présent est utilisé individuellement ; pour tout dossier absent, le repli est `%LOCALAPPDATA%\GTA6\data` pour `saves` et `%LOCALAPPDATA%\GTA6\cache` pour `cache`. Les variables d'environnement explicites restent prioritaires.
+- Plein écran sans bordure sur le moniteur principal.
+- Icône officielle en sept tailles : 16, 24, 32, 48, 64, 128, 256 pixels.
+- Application graphique Windows, raccourci sans script ni wrapper `cmd`/PowerShell.
+  Le contrôle de lancement direct n'a observé aucune fenêtre de console visible.
 
-Dans cette copie source, le jeu est lu directement depuis `D:\Grand Theft Auto VI\content\Game`. Une seconde installation n'est pas nécessaire.
+Données et caches : dans cette copie source, `saves` et `cache` sont à côté de `GTA6.exe`.
+Chaque dossier présent est utilisé individuellement ; pour tout dossier absent, le repli est
+`%LOCALAPPDATA%\GTA6\data` pour `saves` et `%LOCALAPPDATA%\GTA6\cache` pour `cache`.
+Les variables d'environnement explicites restent prioritaires.
 
-## Launcher : installer et maintenir, pas jouer
+---
+
+## 4. Launcher : installer et maintenir, pas jouer
 
 `Launcher.exe` sert uniquement à :
 
@@ -27,11 +74,18 @@ Dans cette copie source, le jeu est lu directement depuis `D:\Grand Theft Auto V
 - créer ou rafraîchir le raccourci Bureau ;
 - effectuer la maintenance et les mises à jour du moteur.
 
-Le raccourci créé cible toujours le `GTA6.exe` installé, jamais le launcher. Le launcher ne lance pas le jeu.
+Le raccourci créé cible toujours le `GTA6.exe` installé, jamais le launcher.
+**Le launcher ne lance pas le jeu.**
 
-## Configuration
+---
 
-Le moteur cherche `GTA6.toml` dans son dossier de travail. Les variables d'environnement prennent le pas sur le fichier :
+## 5. Configuration
+
+Le moteur cherche `GTA6.toml` dans son dossier de travail. Les variables d'environnement
+prennent le pas sur le fichier. Sans `GTA6.toml`, le lancement direct cherche aussi
+`content\Game` à côté de `GTA6.exe`.
+
+### 5.1 Variables de chemin et d'affichage
 
 | Variable | Effet |
 | --- | --- |
@@ -41,23 +95,281 @@ Le moteur cherche `GTA6.toml` dans son dossier de travail. Les variables d'envir
 | `GTA6_DATA_DIR` | Dossier des sauvegardes du titre. |
 | `GTA6_FULLSCREEN` | `1` par défaut ; `0` pour une fenêtre de diagnostic. |
 
-Sans `GTA6.toml`, le lancement direct cherche aussi `content\Game` à côté de `GTA6.exe`.
+### 5.2 Variables de diagnostic
 
-## Diagnostics
+| Variable | Effet | Statut |
+| --- | --- | --- |
+| `GTA6_NO_FPS_LIMIT` | Lève la limite Xbox d'origine pour mesurer le plafond réel. Ne réécrit pas les réglages du titre. | Commutateur de mesure, pas un levier de performance. |
+| `GTA6_RT_SCALE` | `1` par défaut, aucun effet. `2` fabrique les grandes cibles du titre à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | **Expérimental — ne pas activer.** Pièce 2 manquante, voir §8. |
 
-La limite Xbox d'origine reste active par défaut dans cette version. Pour mesurer le plafond réel sans modifier les sauvegardes, lancer une version diagnostics avec :
+`GTA6_RT_SCALE` est présent dans le source au commit 6050866 mais **pas dans le binaire publié**.
+Tant que la pièce 2 n'est pas livrée, les copies internes du titre tombent à côté des pixels.
+Détail du chantier : `render-scale.md`.
 
-```powershell
-$env:GTA6_NO_FPS_LIMIT = '1'
-$env:GTA6_FULLSCREEN = '1'
-.\GTA6.exe
+### 5.3 Profilage
+
+Les profils CPU, traces de render targets et captures de frames nécessitent une compilation
+avec la feature `diagnostics`. Pilotage : `GTA6_PROFILE`, `GTA6_PROFILE_AFTER`,
+`GTA6_PROFILE_FOR`, `GTA6_PROFILE_EVERY`, `GTA6_PROFILE_OUT`, `GTA6_PROFILE_HZ`,
+`GTA6_PROFILE_MAX_THREADS`, `GTA6_PROFILE_BUDGET`.
+
+### 5.4 Contrôle canonique
+
+`cache\perf-test\run-direct-diag.ps1` est l'instrument de mesure de référence. Il produit un
+JSON : temps GPU par frame, Mo/frame par poste, temps de hachage, horodatages.
+
+Métadonnées obligatoires dans chaque JSON :
+
+- empreinte des réglages du titre ;
+- hash du binaire mesuré ;
+- identifiant de scène et position caméra ;
+- date, commit source.
+
+Compteurs manquants à ajouter : **PSO créées par frame** (priorité, sans lui l'étape 3 du
+roadmap n'est pas attribuable), I/O disque et hard page faults par frame.
+
+**Règle de comparaison :** deux contrôles ne sont comparables que si scène, réglages et
+binaire sont identiques. Un test `fsrQuality=4` a déjà été rendu inexploitable par un
+changement de scène.
+
+---
+
+## 6. Performances et limites connues
+
+### 6.1 Le plafond n'est pas le bus : c'est l'overhead hôte
+
+Le calcul du bus reste vrai, mais il ne décrit pas ce qui est observé. Contrôle
+`20261126-152907-ctrl-base` (binaire `78836729d38d`, empreinte de réglages `daa9e438994f`,
+fenêtre 240-350 s, 6 887 draws/frame) :
+
+- Volume réellement transféré : 127,1 Mo (copies) + 154,8 Mo (textures) = **281,9 Mo/frame**.
+- Temps réellement payé : 84,3 ms + 58,9 ms = **143,2 ms**.
+- Débit effectif : **~1,97 Go/s**, là où le lien PCIe 3.0 x16 vaut ~12 Go/s.
+- **Plancher théorique du bus : 23,5 ms. Coût observé : 143,2 ms. Écart imputable à l'hôte : 119,7 ms.**
+
+Autrement dit : réduire le volume aide, mais **rendre la copie efficace aide davantage**. Un débit de
+~2 Go/s est la signature d'une copie vers une mémoire write-combined ou d'un aller-retour de pages, pas
+d'un bus saturé. Le lien, lui, est vérifié bon : `gen 3 / gen 3`, `largeur 16 / 16`.
+
+La frame est de plus **séquentielle** : 188,9 ms de préparation + 146,8 ms d'attente carte + 51,1 ms de
+copy-back = **386,8 ms pour une frame de 391,6 ms**, soit 4,8 ms de recouvrement. Aucun des trois postes
+n'avance pendant les autres. Recouvrir la préparation et l'exécution carte ferait tendre la frame vers
+`max(phases)` au lieu de `somme(phases)` : c'est un chantier structurel, à inscrire après le present zéro
+copie, qui supprime déjà l'une des trois phases.
+
+Cible chiffrée : **≤ 150 Mo/frame**, soit 12,5 ms de bus — et un débit hôte qui cesse d'être à 2 Go/s.
+
+### 6.1 bis Les six pipelines compute refusés (cause des draws jetés)
+
+Les draws jetés ne sont **pas** un échauffement : trois runs distincts (13:36, 14:08, 15:29 UTC) refusent
+**exactement le même ensemble de six shaders compute**, à raison de ~1 jet par frame et par shader, et la
+frame en compte ~359 au total.
+
+```
+compute 02384a60fda6f2d0   compute 2cc4c197ee29e291   compute 2da4beb386509b77
+compute 369cbe906ea72764   compute 5dc3b25986622949   compute 6f225b641c5b0708
 ```
 
-Pour revenir au mode normal, fermer le jeu, effacer `GTA6_NO_FPS_LIMIT`, puis relancer. `GTA6_NO_FPS_LIMIT` est un commutateur de diagnostic : il ne réécrit pas les réglages du titre.
+Le motif est le même partout : `CreateComputePipelineState` répond **`E_INVALIDARG` (0x80070057)**. Ce ne
+sont donc pas des pipelines « pas encore prêts » mais des pipelines **jamais créés** : une géométrie et un
+calcul absents de chaque image, soit ~4,9 % des draws. Ensemble stable et petit → précisément préchargeable,
+une fois la cause du refus corrigée.
 
-Les profils CPU, traces de render targets et captures de frames nécessitent une compilation avec la feature `diagnostics`. Le profil interne se pilote avec `GTA6_PROFILE`, `GTA6_PROFILE_AFTER`, `GTA6_PROFILE_FOR`, `GTA6_PROFILE_EVERY`, `GTA6_PROFILE_OUT`, `GTA6_PROFILE_HZ`, `GTA6_PROFILE_MAX_THREADS` et `GTA6_PROFILE_BUDGET`.
+**Conséquence à assumer** : quand ces six shaders seront acceptés, les draws reviendront et **la frame va
+ralentir**. Ce ne sera pas une régression, ce sera la mesure qui devient honnête. Il faut donc corriger,
+re-baseliner, puis optimiser — sinon on optimise une image incomplète et les gains s'évaporent au retour
+de la géométrie. C'est pour cela que ce poste passe **en tête** de l'ordre d'exécution.
 
-## Compiler et vérifier
+### 6.1 ter Ce que le contrôle ne disait pas (compteur cassé, corrigé)
+
+Le JSON de `152907-ctrl-base` affichait « disque 0,0 MB/s, défauts de page 0/s » : **faux**. Les propriétés
+interrogées via CIM n'étaient pas les bonnes (`IOReadBytes` au lieu de `IOReadBytesPersec`, `PageFaults` au
+lieu de `PageFaultsPersec`), donc la requête ne remontait rien et le delta tombait à zéro. L'outil est
+corrigé et lit désormais `IOReadBytesPersec`, `IOWriteBytesPersec`, `PageFaultsPersec` **et**
+`PageReadsPersec` (défauts durs).
+
+Le compteur interne du moteur, lui, disait la vérité pendant ce temps : **1 009 à 3 365 défauts de page par
+frame** selon les runs, 2 293 watches pour 34,68 ms et **8 384,2 MB vérifiés par frame**, 29 408 rafraîchis
+ements pour 22 418,3 MB, 29,70 ms de déplacements. La conclusion « pas de pagination » ne tenait donc que
+pour la RAM (63,9 Go vus, 45 Go libres, working set 16 052 Mo) : le processus ne page pas vers le disque,
+mais il **fait défiler des pages à chaque frame**, ce qui est une autre facture — probablement celle des 2 Go/s.
+
+
+### 6.2 Décomposition mesurée
+
+Contrôle de référence `20261126-152907-ctrl-base` (26/11, 15:29 UTC, scène 6 887 draws) :
+
+| Poste | Mesure | Ce que ça dit |
+| --- | --- | --- |
+| Copies | 84,3 ms / 127,1 Mo | ~1,5 Go/s |
+| Textures (transfert + hachage) | 58,9 ms / 154,8 Mo | ~2,6 Go/s |
+| Sous-total deux postes | **143,2 ms / 281,9 Mo** | ~1,97 Go/s pour 23,5 ms de bus |
+| Attente carte | 146,8 ms | ce n'est pas le temps carte : voir 6.4 |
+| Copy-back | 51,4 ms / 63,8 Mo | ~1,24 Go/s pour 5,3 ms de bus |
+| Préparation | 188,9 ms | **temps mural** ; le processus cumule 1 861 ms utilisateur + 317 ms noyau sur tous les threads, donc le parallélisme existant vaut ~5,5× |
+| Enregistrement | ~52 000 appels/frame, ~704 ms sur les threads | à réduire avant de répartir |
+| Frame gameplay | 391,6 ms (2,6 FPS) | somme de trois phases qui ne se recouvrent pas |
+| Creux relevé | 5 231,6 ms pour une image | reste à attribuer : I/O, PSO ou streaming (6.1 ter) |
+| Menus | ~30 FPS, limite Xbox active | hors jeu |
+
+Répartir 704 ms sur 12 threads donne ~58 ms par thread au mieux : **au-dessus du budget de 33,3 ms**.
+Paralléliser ne suffit pas, il faut réduire le nombre d'appels.
+
+### 6.2 bis Décompositions encore dues
+
+Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacun avec l'outil
+`sdk\Tools\perf\control.ps1` :
+
+1. **Le temps carte par timestamps**, pas l'attente : 146,8 ms d'attente ne dit pas si la carte travaille
+   146,8 ms ou 60. L'écart est la bulle, et c'est ce chiffre qui décidera si le rendu interne réduit a un
+   jour un sens.
+2. **Les 58,9 ms de textures, coupés entre blake3 et memcpy** : si le hachage fait ~40 ms, le remplacer
+   par une clé (identifiant de ressource, génération, plages sales) est un minuscule diff pour 40 ms. Le
+   chemin actuel fait trois passes : carte → buffer cacheable → hachage → heap d'upload.
+3. **Les 51,1 ms de copy-back, coupés entre attente / map / memcpy / conversion** : 63,8 Mo, c'est 5,3 ms
+   de bus. Le reste est du point d'arrêt ou de la conversion CPU.
+4. **La nature des défauts de page** : mous ou durs. Le moteur en compte 1 009 à 3 365 par frame ; tant
+   que `PageReadsPersec` n'est pas lu, on ne sait pas si cela touche le disque.
+
+### 6.2 ter Ordre d'exécution validé
+
+1. **Les six pipelines compute refusés** (6.1 bis) : comprendre le `E_INVALIDARG`, les accepter, **re-baseliner**.
+2. **Maths des footprints et des boîtes de copie** : utilitaire pur, testé seul, sans effet à l'exécution —
+   peut avancer en parallèle du 1. Sert aux uploads partiels comme à `GTA6_RT_SCALE`.
+3. **Plages sales et suppression du hachage de contenu** (les anciens points 1 et 3 du plan sont un seul
+   chantier : le suivi de pages sales existe via write-watch, il n'est pas exploité).
+4. **Present zéro copie** : même device, poignée partagée, blit GPU pour les bandes noires, zéro `Map` —
+   répare au passage l'arrêt observé avec le mode 1080p déclaré (267 ms bloquées dans `present`).
+5. **Recouvrement des trois phases** de la frame (6.1).
+6. **Descripteurs et barrières** : réduire les 52 000 appels, puis paralléliser ce qui reste.
+
+`GTA6_RT_SCALE` reste à `1` : le rendu interne réduit ne se justifie que si le point 1 de 6.2 bis montre
+que le temps carte est majoritairement du pixel. **Porte de sortie : après chaque étape, le même contrôle
+est rejoué ; on s'arrête quand la frame passe sous 33,3 ms, sans devoir parcourir les six.**
+
+### 6.3 Cause identifiée sur les textures
+
+Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
+déjà : aucune page écrite depuis la fois précédente → aucun travail.
+
+Le défaut est la **granularité** : dès qu'une page a changé, la texture entière est copiée et
+hachée. 152 Mo re-traités pour 3 pages modifiées. Ce n'est pas un problème d'algorithme.
+
+### 6.4 Ce qui n'est pas un goulot
+
+- **Le lien PCIe** : gen 3 x16 confirmé, rien à déplacer dans la machine.
+- **Le disque en régime établi** : 345 Mo/frame relus à ~520 Mo/s feraient ~660 ms/frame, or
+  on mesure ~344 ms. Les données viennent de la RAM (17 Go de working set). Un NVMe
+  (60–120 €) ne toucherait pas ce poste.
+  **Réserve :** cet argument ne couvre pas les creux à 5 231 ms pendant le chargement et le
+  streaming. Les compteurs d'I/O disque et de hard page faults restent à ajouter avant de
+  conclure sur ces creux.
+- **La mémoire unifiée** : ouvrir la RAM du PC comme mémoire de la carte (`INPLACE=2`) a été
+  mesuré perdant — attente carte de 139 à 394 ms, la carte relit tout par PCIe. Ce qui marche :
+  envoyer une fois, garder sur la carte, ne renvoyer que les pages écrites.
+
+### 6.5 Mesures hors gameplay
+
+Un profil diagnostics allégé, interrompu par son délai maximal après 25,0 secondes, a
+présenté 3 319 images, soit une moyenne de 132,8 FPS ; échantillons instantanés de 92,7 à
+144 FPS. Scène et flags : `À COMPLÉTER`.
+
+**Ce n'est ni une session de gameplay ni une preuve de 30 ou 60 FPS stables.** Cette mesure
+établit seulement que le chemin de présentation n'est pas intrinsèquement lent.
+
+### 6.6 Affichage
+
+Résolution native 3440×1440 (21:9), échelle Windows 125 %. Le processus est Per-Monitor V2
+avant la création de la fenêtre : backbuffer de 3440×1440 pixels physiques, sans
+rééchantillonnage DWM. La sortie interne du titre reste en 3840×2160 (16:9), présentée sans
+étirement dans un viewport centré de 2560×1440 à `(440,0)`, avec 440 pixels physiques noirs
+de chaque côté.
+
+### 6.7 Réglages du titre — état courant
+
+Modifiés le 26 novembre 2026 à 15:18 dans `saves\7952987A\storage\settings\settings.xml` :
+
+| Réglage | Avant | Après |
+| --- | --- | --- |
+| `vrsEnabled` | false | true |
+| `lodScale` | 1,0 | 0,8 |
+| `ssroSampleCount` | 2 | 1 |
+
+`asyncComputeEnabled` était déjà à true. Sauvegarde :
+`settings.xml.bak-20261126-1518-pre-gpu-levers`.
+
+**Les mesures antérieures et postérieures au 26 novembre 15:18 ne sont pas comparables.**
+Nouvelle empreinte des réglages : `À COMPLÉTER`.
+
+### 6.8 Budget
+
+30 FPS = 33,3 ms par image. 60 FPS = 16,7 ms par image.
+**Aucun des deux objectifs n'est actuellement démontré en jeu.**
+
+---
+
+## 7. Bugs connus ouverts
+
+| ID | Description | État |
+| --- | --- | --- |
+| BUG-01 | Suppression de périphérique sur la suite graphique **WARP en parallèle**. N'apparaît pas en série sur WARP, ni en parallèle sur GPU réel ; les tests de présentation WARP isolés passent. | **Course suspectée** sur durée de vie de ressource, heap de descripteurs ou fence. Le GPU réel la masque par timing. Ce n'est pas un défaut du pilote logiciel. À reproduire avec debug layer et validation GPU. |
+| BUG-02 | Session 1080p meurt à ~55 s. Le titre accepte le mode (`display mode reported to the title width=1920 height=1080`), puis frame de 296 ms dont **267 ms bloquées dans present**, suivie de `title did not finish suspending in time`. | Ouvert. Soupçons : readback CPU dans le chemin de présentation, staging dimensionné en 4K, handshake de suspension déclenché à tort sur changement de mode. À instruire avec l'étape 2. |
+| BUG-03 | Attente résiduelle côté thread principal autour de `title+0x569f0`. | À isoler. **Ne pas neutraliser globalement** : les fences D3D12 dépendent aussi des attentes Windows. Classer par type d'objet et par raison d'attente. |
+| BUG-04 | Blocages importants aux phases de lancement et de chargement. | Ouvert. Compteurs I/O disque et hard page faults à ajouter avant attribution. |
+| BUG-05 | Stabilité longue session non démontrée. | Ouvert. BUG-01 en est un candidat direct. |
+| BUG-06 | Règle de sécurité `rtscale` sur passes à cibles mixtes : « rester sur la grille du titre ». Si elle applique un viewport 3840×2160 sur une cible 1920×1080, le rendu est recadré, sans avertissement de la debug layer. | À vérifier. Reformuler : toutes les cibles d'une passe réduites, ou aucune. |
+
+---
+
+## 8. Roadmap ordonnée
+
+L'ordre est fixé par les mesures, pas par l'intuition. **Ne pas réordonner sans nouveau chiffre.**
+
+| Étape | Contenu | Gain attendu | Porte de sortie |
+| --- | --- | --- | --- |
+| 0 | Contrôle mesuré sur scène fixe + compteur PSO/frame dans le JSON. | Aucun, mais sans lui rien n'est attribuable. | JSON avec métadonnées complètes. |
+| 1 | **Plages sales uniquement.** Fusionne « hachage partiel » et « upload unique + pages sales » : le write-watch existe déjà, il n'est pas exploité. Extraire et tester la maths de footprints de la pièce 2. | 116 ms → ~12 ms si les plages sales représentent 10 % du volume ; 345 Mo → ≤ 150 Mo/frame. | Volume et temps mesurés sur le même contrôle. |
+| 2 | **Present zéro copie.** Même device D3D12 pour titre et swapchain, ou handle partagé. Blit GPU pour les bandes noires. Zéro `Map`. | −30 à −60 ms ; corrige BUG-02 au passage. | Zéro octet descendant par frame ; session 1080p stable ≥ 10 min, VRAM plate, p99 present < 5 ms. |
+| 3 | **Cache PSO/shaders sur disque**, précompilé au chargement, jamais dans une frame. | Suppression des images à 5 231 ms. | PSO créées en frame = 0 en régime établi. |
+| 4 | **Réduire les ~52 000 appels** : tables de descripteurs cachées, barrières groupées. Paralléliser seulement ce qui reste. | 704 ms ne descend pas sous ~58 ms par la seule parallélisation. | Histogramme des appels par API avant/après. |
+| 5 | **Render scale coordonné** (pièces 1 et 2). | Conditionnel. | **Ne s'engage que si le contrôle prouve que le temps carte est majoritairement du pixel.** |
+
+**Porte de sortie globale :** même contrôle après chaque étape. On s'arrête dès que la frame
+passe sous 33,3 ms. Il n'est pas nécessaire d'aller au bout des cinq étapes.
+
+### 8.1 Pièges identifiés sur l'étape 1
+
+1. **Ne jamais hacher le heap d'upload.** Un `D3D12_HEAP_TYPE_UPLOAD` est write-combined :
+   les lectures y sont effondrées d'un ordre de grandeur ou plus. Compatible avec les
+   2,4 Go/s effectifs mesurés. Hacher la source en RAM cacheable, ou fusionner hachage et
+   copie en une seule passe.
+2. **Questionner l'utilité du hachage.** Le write-watch dit déjà quelles pages ont changé.
+   Si le blake3 sert de clé de dédup ou de cache, la clé peut être `(id ressource, génération)`
+   et le hachage de contenu disparaît. Ne pas optimiser un calcul supprimable.
+3. **Alignement des formats compressés.** Une page sale de 4 Ko ne tombe pas sur une
+   frontière de bloc 4×4 en BC1–BC7. Copies partielles alignées bloc, row pitch et depth pitch
+   recalculés. **C'est la maths de la pièce 2** : elle n'est pas seulement nécessaire au render
+   scale, elle est un prérequis des uploads partiels. L'extraire en utilitaire partagé testé,
+   ne pas la mettre en attente.
+
+### 8.2 État du render scale
+
+Commit 6050866 : `sdk/Engine/Modules/Graphics/src/rtscale.rs`, branchement dans `resource.rs`
+et `draw.rs`. Masques, ombres et UI sous 1920×1080 non touchés. Aucun effet à `scale=1`.
+5 tests ajoutés, ayant corrigé trois erreurs de calcul.
+
+**Pièce 2 manquante :** dans `list.rs::copy_texture_region`, coordonnées, boîte source et
+footprints viennent de la description que le titre croit avoir. Sur cible réduite, ils doivent
+être recalculés depuis la ressource hôte.
+
+**Risque non couvert par la pièce 1 :** diviser viewports et scissors ne divise pas les
+dimensions de dispatch ni les index de pixels calculés par le titre. Un compute écrivant dans
+une UAV réduite avec un dispatch pleine taille ne produit pas d'erreur D3D12 : les écritures
+hors bornes sont jetées, les lectures renvoient zéro. Image fausse sans crash.
+
+---
+
+## 9. Compiler et vérifier
 
 Depuis la racine du dossier :
 
@@ -68,47 +380,144 @@ Depuis la racine du dossier :
 .\sdk\Tools\Build\test-apply-icon.ps1
 ```
 
-`build-for-install.ps1` compile le moteur release et prépare le paquet sans l'écraser. `package.ps1` vérifie d'abord les quatre artefacts, puis publie les fichiers gérés de façon transactionnelle et conserve l'ancienne version dans `sdk\Build\publication-backups`.
+`build-for-install.ps1` compile le moteur release et prépare le paquet sans l'écraser.
+`package.ps1` vérifie d'abord les quatre artefacts, puis publie les fichiers gérés de façon
+transactionnelle et conserve l'ancienne version dans `sdk\Build\publication-backups`.
 
-Tests du crate principal :
+Tests, par périmètre :
 
 ```powershell
+# Crate principal seul
 cd sdk\Engine
 cargo test -p gta6 --locked --offline
+
+# Workspace avec diagnostics — périmètre du commit 6050866
+cargo test --features diagnostics
+
+# Portes de style et de lint
+cargo fmt --all -- --check
+cargo clippy --all-targets --features diagnostics -- -D warnings
 ```
 
-## État mesuré
+| Périmètre | Résultat | Date / commit |
+| --- | --- | --- |
+| `cargo test --features diagnostics` | 226 verts, 0 échec, 6 ignorés | 26 nov. 2026, commit 6050866 |
+| Crate principal | 2 tests verts | livraison du correctif DPI |
+| Présentation sur WARP isolée | 8 tests verts | idem |
+| Graphique GPU réel en parallèle | 204 tests verts | idem |
+| Graphique WARP en série | suite complète verte | idem |
+| Plateforme | 109 tests verts, **non rejoués** | validation historique du plein écran |
 
-Vérification du paquet publié le 26 novembre 2026 :
+---
 
-- `GTA6.exe` : SHA-256 `d3eaaa0fa8e260c5fb65ecea6ba598ddb7459ce95190058bd741f24b50a6f88e`.
-- Sous-système PE : `2` (application graphique Windows).
-- Icône incorporée : SHA-256 `999ef27eb71fab2b4dfc743e1aaa686069179d740f0aead08881298e5abbae5e`.
-- Manifeste : quatre artefacts vérifiés, x64, tailles et empreintes contrôlées.
-- Plein écran : sonde physique du 26 novembre 2026, fenêtre popup en premier plan sur `0,0 → 3440,1440`, client `3440×1440`, couverture exacte du moniteur, aucune minimisation, conscience DPI Per-Monitor V2 (`2`).
-- Ratio 16:9 : la capture physique `3440×1440` mesure exactement 440 colonnes noires à gauche et 440 à droite, soit une image centrale de `2560×1440`. La sonde retourne `verified: true`.
-- Aucune fenêtre visible de `cmd`, PowerShell ou `conhost` après le lancement direct lors de la validation du mode sans console.
-- Empreinte des réglages du titre avant/après la sonde physique : `558c63ca0073281e52487c52238be017ced26837d62e49f896f00acf537a4d22`, inchangée.
-- Tests relancés pour cette livraison : deux tests du crate principal, huit tests de présentation sur WARP et 204 tests graphiques sur le GPU réel en parallèle passent. La sonde et sa capture sont conservées dans `cache\perf-test\aspect-runtime-probe-20261125.json` et `cache\perf-test\aspect-runtime-3440x1440-20261125.png`.
-- `cargo fmt --all -- --check`, le Clippy strict du crate graphique et le Clippy strict du crate principal sans ses dépendances passent.
-- Les 109 tests de plateforme avaient déjà passé lors de la validation historique du plein écran ; ils n'ont pas été rejoués pour ce correctif DPI.
-- La suite graphique complète passe aussi sur WARP en série. Sur WARP en parallèle, le pilote logiciel a reproduit une suppression de périphérique ; ce défaut n'apparaît pas dans la suite parallèle sur le GPU réel et les tests de présentation WARP isolés passent.
-- Revue indépendante du correctif DPI et du calcul du viewport : verdict `PASS`, aucun blocage dans le périmètre relu.
+## 10. État du paquet publié
 
-## Performances et limites connues
+Vérification du 26 novembre 2026.
 
-- Les menus tournent autour de 30 FPS avec la limite Xbox active.
-- Le gameplay mesuré reste très instable : généralement 4 à 5 FPS, avec des chutes sous 1 FPS. Les traces ont aussi relevé 0,2 FPS, soit environ 5 231,6 ms pour une seule image.
-- Les phases de lancement et de chargement provoquent encore des blocages importants.
-- Le profil CPU incrimine surtout la préparation côté hôte, la traduction et le chargement des shaders, la création de pipelines, les transferts et hachages de textures, les copies mémoire, le copy-back et la synchronisation des descripteurs.
-- Le fonctionnement « uniquement GPU » n'est pas atteint. Déplacer textures, descripteurs et copies sur le GPU est un chantier prioritaire, pas une propriété déjà acquise.
-- Un profil diagnostics allégé, interrompu par son délai maximal après 25,0 secondes, a présenté 3 319 images, soit une moyenne calculée d'environ 132,8 FPS ; le journal contient aussi des échantillons instantanés de 92,7 à 144 FPS. Cela n'est ni une session de gameplay complète ni la preuve de 30 ou 60 FPS stables.
-- L'écran principal a une résolution native mesurée de 3440×1440 (21:9), avec une échelle Windows de 125 %. Le processus est désormais Per-Monitor V2 avant la création de la fenêtre : le backbuffer fait directement 3440×1440 pixels physiques, sans rééchantillonnage DWM. La sortie interne du titre reste en 3840×2160 (16:9) et est présentée sans étirement dans un viewport centré de 2560×1440 à `(440,0)`, avec 440 pixels physiques noirs de chaque côté.
-- Une attente résiduelle côté thread principal, autour de `title+0x569f0`, reste à isoler. Elle ne doit pas être neutralisée globalement : les fences D3D12 dépendent aussi des attentes Windows.
-- Le render scale coordonné, la réduction des transferts de textures, la compression/conversion et la stabilité longue session restent à livrer.
+> **Le binaire publié ne reflète pas le source courant.** Le `GTA6.exe` livré est un build
+> antérieur au commit 6050866. Le module `rtscale` existe dans le dépôt, il n'est pas compilé
+> dans ce binaire. Commit du build publié : `À COMPLÉTER`.
 
-Budget à respecter : 30 FPS = 33,3 ms par image ; 60 FPS = 16,7 ms par image. Aucun de ces deux objectifs n'est actuellement démontré en jeu.
+- `GTA6.exe` : SHA-256 `d3eaaa0fa8e260c5fb65ecea6ba598ddb7459ce95190058bd741f24b50a6f88e`
+- Sous-système PE : `2` (application graphique Windows)
+- Icône incorporée : SHA-256 `999ef27eb71fab2b4dfc743e1aaa686069179d740f0aead08881298e5abbae5e`
+- Manifeste : quatre artefacts vérifiés, x64, tailles et empreintes contrôlées
+- Plein écran : fenêtre popup en premier plan sur `0,0 → 3440,1440`, client `3440×1440`,
+  couverture exacte du moniteur, aucune minimisation, conscience DPI Per-Monitor V2 (`2`)
+- Ratio 16:9 : capture physique `3440×1440`, exactement 440 colonnes noires à gauche et
+  440 à droite, image centrale de `2560×1440`. Sonde : `verified: true`
+- Aucune fenêtre visible de `cmd`, PowerShell ou `conhost` après lancement direct
+- Empreinte des réglages avant/après la sonde physique :
+  `558c63ca0073281e52487c52238be017ced26837d62e49f896f00acf537a4d22`, inchangée.
+  **Cette empreinte est antérieure à la modification des réglages du 26 nov. 15:18 (§6.7).**
+- Artefacts : `cache\perf-test\aspect-runtime-probe-20261125.json` et
+  `cache\perf-test\aspect-runtime-3440x1440-20261125.png`
+- Revue indépendante du correctif DPI et du calcul du viewport : verdict `PASS`, aucun
+  blocage dans le périmètre relu. Relecteur, périmètre exact et date : `À COMPLÉTER`
 
-## Visuel
+---
 
-L'icône et la jaquette proviennent de l'illustration officielle publiée par Rockstar : [GTA VI — Artwork & Wallpapers](https://www.rockstargames.com/VI/media/artwork-wallpapers).
+## 11. Dette de validation
+
+| Élément | Nature | Ouvert depuis |
+| --- | --- | --- |
+| 109 tests plateforme non rejoués sur le correctif DPI | couverture incomplète | 26 nov. 2026 |
+| Binaire publié ≠ commit source | traçabilité | 26 nov. 2026 |
+| Artefacts de sonde nommés `20261125`, vérification datée du 26 | date de run vs date de vérification à expliciter, ou renommer | 26 nov. 2026 |
+| Contrôle JSON sans empreinte de réglages, hash binaire ni id de scène | comparabilité | 26 nov. 2026 |
+| Compteur PSO/frame absent | attribuabilité de l'étape 3 | 26 nov. 2026 |
+| Compteurs I/O disque et hard page faults absents | attribuabilité de BUG-04 | 26 nov. 2026 |
+| RAM totale non relevée | risque de paging non écarté | 26 nov. 2026 |
+| Scène et flags du profil 132,8 FPS non documentés | mesure non reproductible | 26 nov. 2026 |
+| Revue indépendante sans relecteur, périmètre ni date | non vérifiable | 26 nov. 2026 |
+| Attribution « temps carte » sans timestamps GPU confirmés | risque de diagnostic faux | 26 nov. 2026 |
+
+**Point de méthode :** aucune étape du roadmap ne doit être livrée sans contrôle avant/après.
+Attendre que « la méthode soit complète » pour mesurer garantit qu'aucune pièce ne sera
+attribuable.
+
+---
+
+## 12. Maintenance hôte
+
+Gestes manuels, sans code. À mesurer un par un, jamais simultanément.
+
+### 12.1 Overlays — fait le 26 nov., statut `À COMPLÉTER`
+
+Les processus se relancent : les tuer ne sert à rien.
+
+- NVIDIA App → Paramètres → Overlay en jeu → désactivé
+- Windows → Paramètres → Jeux → Xbox Game Bar → désactivée
+- Windows → Paramètres → Jeux → Captures → enregistrement en arrière-plan → désactivé
+
+### 12.2 Exclusions Defender — requires élévation
+
+Périmètre retenu : les données statiques déjà vérifiées par empreinte et les caches dérivés.
+**Pas d'exclusion de processus** : elle exempterait tout ce que `GTA6.exe` ouvre, y compris
+les sauvegardes et tout fichier écrit ultérieurement.
+
+```powershell
+# PowerShell administrateur
+Add-MpPreference -ExclusionPath 'D:\Grand Theft Auto VI\content\Game'
+Add-MpPreference -ExclusionPath 'D:\Grand Theft Auto VI\cache'
+```
+
+Effet : la protection temps réel est désactivée sur ces deux arbres. À valider en
+connaissance de cause.
+
+Mesure : contrôle → exclusion → contrôle. Si le delta est nul, retirer :
+
+```powershell
+Remove-MpPreference -ExclusionPath 'D:\Grand Theft Auto VI\content\Game'
+Remove-MpPreference -ExclusionPath 'D:\Grand Theft Auto VI\cache'
+```
+
+---
+
+## 13. Journal
+
+| Date | Événement |
+| --- | --- |
+| 25 nov. 2026 | Sonde aspect et capture `3440×1440`, artefacts conservés. |
+| 26 nov. 2026 | Correctif DPI Per-Monitor V2, vérification du paquet publié, revue viewport `PASS`. |
+| 26 nov. 2026 | Relevé PCIe gen3 x16, disques SATA, working set 17 Go, overlays actifs. |
+| 26 nov. 2026, 15:18 | Réglages du titre modifiés : `vrsEnabled`, `lodScale`, `ssroSampleCount`. Backup effectué. **Rupture de comparabilité des mesures.** |
+| 26 nov. 2026 | Commit 6050866 : module `rtscale`, pièce 1, flag inactif. Binaire non recompilé. |
+| 26 nov. 2026 | Identification de la cause textures : granularité texture entière, blake3 + write-watch déjà présents. Mesure 116 ms / ~277 Mo. |
+| 26 nov. 2026 | Réordonnancement du roadmap sur les mesures. Render scale rétrogradé en étape conditionnelle. |
+
+---
+
+## 14. Visuel et statut
+
+L'icône et la jaquette proviennent de l'illustration officielle publiée par Rockstar :
+[GTA VI — Artwork & Wallpapers](https://www.rockstargames.com/VI/media/artwork-wallpapers).
+
+Projet non affilié à Rockstar Games, sans accord ni licence de leur part. Ces éléments sont
+utilisés sans autorisation. Dépôt `StanixF/GTA6-Engine` à maintenir **privé** : aucune donnée
+de jeu, aucun binaire construit incorporant l'icône officielle ne doit être publié. Vérifier
+la visibilité du dépôt et l'absence d'artefacts binaires dans l'historique git.
+
+Ce document décrit un travail technique d'interopérabilité sur une copie détenue par
+l'utilisateur. Il ne constitue pas un avis juridique ; toute diffusion publique du projet
+demande une validation par un professionnel.
