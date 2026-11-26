@@ -252,13 +252,14 @@ fn display_size() -> (u32, u32) {
     })
 }
 
-/// The console's mode list: one 4K mode at 60 Hz (the title looks
-/// for a 120 Hz one to allow 120 Hz frame intervals).
-/// shortcut: fixed mode, not the host display's; report the host's rates if
-/// a title paces by them.
+/// The console's mode list: the host screen's size at 60 Hz, listed for the
+/// two scanout formats a title enumerates (SDR 8-bit and the 10-bit one the
+/// title presents with). A mode with the unspecified format 0 is not a mode
+/// a title accepts: asked for every format, a real list answers with each
+/// mode's own concrete format.
 extern "system" fn modes(
     _: This,
-    format: u32,
+    _format: u32,
     _flags: u32,
     count: *mut u32,
     out: *mut Mode,
@@ -268,18 +269,15 @@ extern "system" fn modes(
         return E_INVALIDARG;
     };
     if out.is_null() {
-        *count = 1;
+        *count = 2;
         return S_OK;
     }
-    if *count < 1 {
+    if *count < 2 {
         return MORE_DATA;
     }
-    *count = 1;
+    *count = 2;
     let (width, height) = display_size();
-    // A real mode list answers with the format that was asked: a title
-    // enumerating for its present format finds nothing if the mode comes
-    // back unspecified, and falls back to its own default.
-    let mode = Mode {
+    let mode = |format: u32| Mode {
         width,
         height,
         refresh: [60, 1],
@@ -288,14 +286,12 @@ extern "system" fn modes(
         scaling: 0,
         flags: 0,
     };
-    tracing::info!(
-        width,
-        height,
-        asked_format = format,
-        "display mode listed to the title"
-    );
-    // SAFETY: checked non-null; room for `count` >= 1 modes.
-    unsafe { out.write(mode) };
+    tracing::info!(width, height, "display mode listed to the title");
+    // SAFETY: checked non-null; room for `count` >= 2 modes.
+    unsafe {
+        out.write(mode(2)); // R8G8B8A8_UNORM
+        out.add(1).write(mode(28)); // R10G10B10A2_UNORM
+    }
     S_OK
 }
 
