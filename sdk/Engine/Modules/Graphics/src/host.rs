@@ -5,9 +5,10 @@
 //! (unless `GTA6_LATE_WAIT=1`, see [`late`]);
 //! overlap them with per-submission fences once more than clears run.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use windows::Win32::Foundation::WAIT_OBJECT_0;
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -65,6 +66,8 @@ pub(crate) struct Host {
     /// libraries cache PSOs, not the root-signature objects their host
     /// wrappers still need; identical translated bindings share one object.
     root_signatures: Mutex<std::collections::HashMap<Vec<u8>, ID3D12RootSignature>>,
+    /// Opt-in texture detile pipeline, created once for this device.
+    detile: OnceLock<Option<std::sync::Arc<crate::detile::Pass>>>,
 }
 
 // SAFETY: D3D12 devices, queues, fences and descriptor heaps are
@@ -781,6 +784,7 @@ fn create() -> windows::core::Result<Host> {
             presenter: Mutex::new(None),
             adapter,
             root_signatures: Mutex::new(std::collections::HashMap::new()),
+            detile: OnceLock::new(),
         })
     }
 }
@@ -1121,7 +1125,10 @@ mod tests {
                 ),
             ]);
         }
-        let _ = crate::capture::read_back(device, list, &source);
+        // Keep every read-back resource alive through execution. Releasing it
+        // while the submitted list still refers to it can remove the device.
+        let (source_readback, _) =
+            crate::capture::read_back(device, list, &source).expect("source readback");
         let (readback, footprint) =
             crate::capture::read_back(device, list, &target).expect("target readback");
         // SAFETY: all commands name live resources and the list is still open.
@@ -1157,6 +1164,7 @@ mod tests {
             }
             readback.Unmap(0, None);
         }
+        drop(source_readback);
     }
 
     #[test]
@@ -1251,6 +1259,8 @@ pub(crate) struct HostList {
     /// The list that runs those transitions just before this one, made
     /// when the list first has such transitions ([`lazy_prelude`]).
     prelude: OnceLock<Option<Prelude>>,
+    /// Texture compute already published into the current prelude.
+    detiles_recorded: AtomicBool,
     /// The pipelines the list binds, for reports of slow submissions.
     pipelines: Mutex<std::collections::BTreeSet<String>>,
     /// The work its indirect executions may still do (`indirect`): a
@@ -2309,6 +2319,7 @@ struct CardPlan {
 }
 
 /// One piece of submission-time work, in recorded order.
+#[derive(Clone)]
 enum Step {
     /// A copy into title memory (destination, source, bytes): the title's
     /// buffer copies, which later refreshes must see.
@@ -2320,9 +2331,9 @@ enum Step {
     /// intervenes.
     Refresh(std::sync::Arc<crate::shadow::Shadow>, usize, usize),
     /// Work that may write title memory.
-    Run(Box<dyn Fn() + Send>),
+    Run(std::sync::Arc<dyn Fn() + Send>),
     /// Work that writes host memory only.
-    Host(Box<dyn Fn() + Send>),
+    Host(std::sync::Arc<dyn Fn() + Send>),
     /// Shaders write a range (address, bytes) of a buffer's host copy.
     GpuWrite(std::sync::Arc<crate::shadow::Shadow>, usize, usize),
     /// Brings a texture's staging buffer up to date: once per submission,
@@ -2349,6 +2360,9 @@ struct Deferred {
     refreshed: std::collections::HashSet<(usize, usize, usize)>,
     /// Textures whose contents the list brings up to date.
     textures: std::collections::HashSet<usize>,
+    /// List-owned texture compute work, recorded in the prelude after the
+    /// submission-time source refresh and before the texture-copy list.
+    detiles: Vec<crate::detile::Work>,
     /// Bottom-of-pipe writes, done once the list has run: address, what,
     /// bytes.
     writes: Vec<(usize, crate::queue::Written, usize)>,
@@ -2440,17 +2454,21 @@ pub(crate) fn late() -> bool {
 fn late_stage() -> u8 {
     static STAGE: OnceLock<u8> = OnceLock::new();
     *STAGE.get_or_init(|| {
-        if std::env::var_os("GTA6_GPU_TIMING").is_some() {
-            return 0;
-        }
-        match std::env::var("GTA6_LATE_WAIT").as_deref() {
-            Ok("1") => 1,
-            Ok("2") => 2,
-            Ok("3") => 3,
-            // The relay alone: on top of stage 3.
-            Err(_) if crate::shadow::relay() => 3,
-            _ => 0,
-        }
+        let stage = if std::env::var_os("GTA6_GPU_TIMING").is_some() {
+            0
+        } else {
+            match std::env::var("GTA6_LATE_WAIT").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                Ok("3") => 3,
+                // The relay alone: on top of stage 3.
+                Err(_) if crate::shadow::relay() => 3,
+                _ => 0,
+            }
+        };
+        #[cfg(feature = "diagnostics")]
+        tracing::info!(stage, "late submission stage");
+        stage
     })
 }
 
@@ -4403,6 +4421,7 @@ impl Host {
                 states: Mutex::default(),
                 twins: Mutex::default(),
                 prelude,
+                detiles_recorded: AtomicBool::new(false),
                 pipelines: Mutex::default(),
                 budget: OnceLock::new(),
                 card_budget: OnceLock::new(),
@@ -6175,6 +6194,12 @@ impl Host {
         working(was_working);
     }
 
+    #[cfg(feature = "diagnostics")]
+    fn gpu_detile_async_test() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GTA6_GPU_DETILE_ASYNC_TEST").is_some_and(|v| v == "1"))
+    }
+
     /// [`Host::execute`], or with `late` the first half of
     /// [`Host::execute_late`]: the lists are prepared and sent, and what is
     /// to be done once they have run comes back with the submission lock
@@ -6184,6 +6209,39 @@ impl Host {
         runs: &[&HostList],
         late: bool,
     ) -> Option<(std::sync::MutexGuard<'a, u64>, Sent)> {
+        // Texture compute reads a CPU-mapped source and writes its staging
+        // buffer. A later submission may refresh either on the CPU, so these
+        // lists must finish before the next submission prepares them.
+        let gpu_texture = runs.iter().any(|list| {
+            list.deferred()
+                .copies
+                .iter()
+                .any(|step| matches!(step, Step::Texture(staging) if staging.uses_gpu_detile()))
+        });
+        let late = late && {
+            // Diagnostics-only isolation switch. It deliberately permits the
+            // unsafe overlap so a crash can be attributed to synchronous
+            // submission rather than to compute or resource preparation.
+            #[cfg(feature = "diagnostics")]
+            if Self::gpu_detile_async_test() {
+                true
+            } else {
+                !gpu_texture
+            }
+            #[cfg(not(feature = "diagnostics"))]
+            {
+                !gpu_texture
+            }
+        };
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::trace(18) {
+            tracing::warn!(
+                gpu_texture,
+                late,
+                lists = runs.len(),
+                "GPU detile stage 18: submission entered"
+            );
+        }
         #[cfg(feature = "diagnostics")]
         let called = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
@@ -6282,6 +6340,13 @@ impl Host {
             self.settle(&mut submitted, WHY_STALE);
             settled += settling.elapsed();
         }
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::trace(19) {
+            tracing::warn!(
+                lists = runs.len(),
+                "GPU detile stage 19: deferred preparation entered"
+            );
+        }
         for list in runs {
             list.run_deferred(&mut batch);
             firsts.push(lists.len());
@@ -6291,6 +6356,8 @@ impl Host {
             lists.push(list.list.cast().ok());
         }
         batch.flush();
+        #[cfg(feature = "diagnostics")]
+        let detile_work = runs.iter().any(|list| !list.deferred().detiles.is_empty());
         crate::watch::ask_once_end();
         // The snapshots of the ranges shaders may write, if they were left
         // for now (`crate::shadow::wide_back`): the refreshes are done, the
@@ -6321,16 +6388,60 @@ impl Host {
         let prepared = std::time::Instant::now();
         if late {
             *submitted += 1;
+            #[cfg(feature = "diagnostics")]
+            if detile_work && crate::detile::trace(15) {
+                tracing::warn!("GPU detile stage 15: submitting lists with compute");
+            }
             // SAFETY: closed lists; the fence is ours.
             let signalled = unsafe {
                 self.queue.ExecuteCommandLists(&lists);
                 self.queue.Signal(&self.fence, *submitted)
             };
             self.card_sent();
+            #[cfg(feature = "diagnostics")]
+            let signalled_ok = signalled.is_ok();
             if let Err(e) = signalled {
                 fail(format_args!(
                     "a submission sent ahead could not be followed by a signal ({e})"
                 ));
+            }
+            #[cfg(feature = "diagnostics")]
+            {
+                let mut verification_ready = false;
+                if detile_work && crate::detile::verify_test() {
+                    if !signalled_ok {
+                        crate::texture::discard_detile_verification();
+                    } else {
+                        // One diagnostic submission may wait here: the
+                        // write-back destination can be compared only after
+                        // this exact queue signal has completed.
+                        let registered =
+                            unsafe { self.fence.SetEventOnCompletion(*submitted, self.event) };
+                        match registered {
+                            Ok(()) => {
+                                let waited = unsafe { WaitForSingleObject(self.event, INFINITE) };
+                                verification_ready = waited == WAIT_OBJECT_0;
+                                if !verification_ready {
+                                    tracing::warn!(
+                                        result = waited.0,
+                                        "GPU detile verification wait failed"
+                                    );
+                                    crate::texture::discard_detile_verification();
+                                }
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    error = %e,
+                                    "GPU detile verification could not register its wait"
+                                );
+                                crate::texture::discard_detile_verification();
+                            }
+                        }
+                    }
+                }
+                if verification_ready {
+                    crate::texture::verify_detile();
+                }
             }
             let back = declared_writes(runs);
             let writes = runs
@@ -6367,6 +6478,12 @@ impl Host {
         #[cfg(not(feature = "diagnostics"))]
         let groups = [&lists[..]];
         submitting(2, runs.len());
+        #[cfg(feature = "diagnostics")]
+        if detile_work && crate::detile::trace(15) {
+            tracing::warn!("GPU detile stage 15: submitting lists with compute");
+        }
+        #[cfg(feature = "diagnostics")]
+        let mut verification_ready = detile_work && crate::detile::verify_test();
         for (i, group) in groups.iter().enumerate() {
             *submitted += 1;
             let started = std::time::Instant::now();
@@ -6381,11 +6498,27 @@ impl Host {
                 match waited {
                     Ok(()) => {
                         working(false);
-                        WaitForSingleObject(self.event, INFINITE);
-                        stood(started);
+                        let result = WaitForSingleObject(self.event, INFINITE);
+                        if result == WAIT_OBJECT_0 {
+                            stood(started);
+                        } else {
+                            tracing::warn!(result = result.0, "host submission wait failed");
+                            #[cfg(feature = "diagnostics")]
+                            if verification_ready {
+                                verification_ready = false;
+                                crate::texture::discard_detile_verification();
+                            }
+                        }
                         working(true);
                     }
-                    Err(e) => tracing::warn!(error = %e, "host submission not waited for"),
+                    Err(e) => {
+                        #[cfg(feature = "diagnostics")]
+                        if verification_ready {
+                            verification_ready = false;
+                            crate::texture::discard_detile_verification();
+                        }
+                        tracing::warn!(error = %e, "host submission not waited for");
+                    }
                 }
             }
             // With timing on each group is one of `runs` (and the compare
@@ -6421,6 +6554,10 @@ impl Host {
                 }
             }
             let _ = (i, started);
+        }
+        #[cfg(feature = "diagnostics")]
+        if verification_ready {
+            crate::texture::verify_detile();
         }
         let _ = &firsts;
         FINISHED.store(this_submission, Ordering::Release);
@@ -6909,6 +7046,7 @@ impl HostList {
         let started = std::time::Instant::now();
         self._alive.used();
         *self.deferred() = Deferred::default();
+        self.detiles_recorded.store(false, Ordering::Relaxed);
         self.states
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -7176,6 +7314,9 @@ impl HostList {
         const COPY_DEST: u32 = 0x400;
         const COPY_SOURCE: u32 = 0x800;
         let host_state = |state: u32| D3D12_RESOURCE_STATES(state as i32);
+        let deferred = self.deferred();
+        let detiles =
+            !deferred.detiles.is_empty() && !self.detiles_recorded.load(Ordering::Relaxed);
         let states = self.states.lock().unwrap_or_else(|e| e.into_inner());
         // The copies (depth texture, twin, whether into the twin); the
         // sides are then as this list leaves them.
@@ -7233,7 +7374,7 @@ impl HostList {
             (real != *first)
                 .then(|| transition(&copy.texture, host_state(real), host_state(*first)))
         }));
-        if barriers.is_empty() && syncs.is_empty() {
+        if barriers.is_empty() && syncs.is_empty() && !detiles {
             return None;
         }
         let Some((allocator, list)) = self
@@ -7257,9 +7398,17 @@ impl HostList {
                 if !barriers.is_empty() {
                     list.ResourceBarrier(&barriers);
                 }
+                if detiles {
+                    for work in &deferred.detiles {
+                        work.record(list);
+                    }
+                }
                 list.Close()
             })
         };
+        if detiles {
+            self.detiles_recorded.store(true, Ordering::Relaxed);
+        }
         if let Err(e) = recorded {
             fail(format_args!("a host state prelude did not record ({e})"));
         }
@@ -7328,6 +7477,7 @@ impl HostList {
                 && deferred.uploads.is_empty()
                 && deferred.kept.is_empty()
                 && deferred.textures.is_empty()
+                && deferred.detiles.is_empty()
                 && deferred.writes.is_empty()
                 && deferred.backs.is_empty())
             {
@@ -7545,15 +7695,18 @@ impl HostList {
             // list's last run (mesh dispatches: the largest group count
             // asked for, the groups asked in all; with the card's copy, as
             // the list's end copied them here): taken, then zeroed.
-            deferred.copies.push(Step::Host(Box::new(move || unsafe {
-                let words = at as *mut u32;
-                let (largest, all) = (words.add(1).read_volatile(), words.add(2).read_volatile());
-                MESH_GROUPS[0].fetch_max(u64::from(largest), Ordering::Relaxed);
-                MESH_GROUPS[1].fetch_add(u64::from(all), Ordering::Relaxed);
-                for k in 0..3 {
-                    words.add(k).write_volatile(0);
-                }
-            })));
+            deferred
+                .copies
+                .push(Step::Host(std::sync::Arc::new(move || unsafe {
+                    let words = at as *mut u32;
+                    let (largest, all) =
+                        (words.add(1).read_volatile(), words.add(2).read_volatile());
+                    MESH_GROUPS[0].fetch_max(u64::from(largest), Ordering::Relaxed);
+                    MESH_GROUPS[1].fetch_add(u64::from(all), Ordering::Relaxed);
+                    for k in 0..3 {
+                        words.add(k).write_volatile(0);
+                    }
+                })));
             drop(deferred);
             if let Some(card) = card {
                 self.zero_card_budget(card);
@@ -7730,13 +7883,17 @@ impl HostList {
     /// Runs `work` when the list is submitted, in order with its copies.
     /// `work` may write title memory (refreshes after it copy again).
     pub(crate) fn defer(&self, work: impl Fn() + Send + 'static) {
-        self.deferred().copies.push(Step::Run(Box::new(work)));
+        self.deferred()
+            .copies
+            .push(Step::Run(std::sync::Arc::new(work)));
         self.deferred().refreshed.clear();
     }
 
     /// As [`HostList::defer`], for work that writes only host memory.
     pub(crate) fn defer_host(&self, work: impl Fn() + Send + 'static) {
-        self.deferred().copies.push(Step::Host(Box::new(work)));
+        self.deferred()
+            .copies
+            .push(Step::Host(std::sync::Arc::new(work)));
     }
 
     /// Brings a texture's staging buffer up to date when the list is
@@ -7745,13 +7902,32 @@ impl HostList {
         self.deferred().copies.push(Step::Texture(staging));
     }
 
+    /// Keeps texture compute and its private descriptors alive until reset.
+    pub(crate) fn defer_detile(&self, work: crate::detile::Work) {
+        self.deferred().detiles.push(work);
+    }
+
+    /// Whether this list already has texture compute that will write this
+    /// staging buffer after its CPU-side preparation finishes.
+    pub(crate) fn has_recorded_detile_for(&self, resource: &ID3D12Resource) -> bool {
+        self.deferred()
+            .detiles
+            .iter()
+            .any(|work| work.writes_to(resource))
+    }
+
     /// Runs the list's submission-time steps; refreshes go into `batch`
     /// (the title's big buffers, a 174 MB one among them, are read by most
     /// lists of a submission, through many ranges).
     fn run_deferred(&self, batch: &mut Batch) {
         #[cfg(feature = "diagnostics")]
         use crate::copystat::{C, add};
-        for step in &self.deferred().copies {
+        // Texture preparation can defer compute on this same list. Clone the
+        // step references so the list mutex can be released while they run;
+        // the originals stay here until reset to keep captured GPU resources
+        // alive for the submitted command list.
+        let copies = self.deferred().copies.clone();
+        for step in &copies {
             let started = std::time::Instant::now();
             let copied = match step {
                 &Step::Copy(dst, src, len) => {
@@ -7822,8 +7998,20 @@ impl HostList {
                     continue;
                 }
                 Step::Texture(staging) => {
-                    if batch.texture_due(staging) {
-                        staging.refresh();
+                    #[cfg(feature = "diagnostics")]
+                    if crate::detile::trace(20) {
+                        tracing::warn!(
+                            gpu = staging.uses_gpu_detile(),
+                            "GPU detile stage 20: texture preparation entered"
+                        );
+                    }
+                    let due = batch.texture_due(staging);
+                    #[cfg(feature = "diagnostics")]
+                    if crate::detile::trace(21) {
+                        tracing::warn!(due, "GPU detile stage 21: texture due checked");
+                    }
+                    if due {
+                        staging.refresh(batch, self);
                     }
                     continue;
                 }
@@ -7908,7 +8096,7 @@ fn refresh_once() -> bool {
 /// physical-page memory is hashed whole each time it is checked. Checked
 /// once, it is checked again only after a step that writes title memory.
 #[derive(Default)]
-struct Batch {
+pub(crate) struct Batch {
     refreshes: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)>,
     /// Where each copy (by address) is in `refreshes`: the list that makes
     /// the heap's buffers ready adds some 4,100 copies, and searching them
@@ -7923,12 +8111,35 @@ struct Batch {
         std::collections::HashMap<usize, (std::sync::Arc<crate::shadow::Shadow>, usize, usize)>,
     /// Staging buffers (by address) refreshed since the last title write.
     textures: std::collections::HashSet<usize>,
+    /// Staging resources with compute recorded by any list prepared so far.
+    /// All lists are prepared before the first one executes.
+    detiles: std::collections::HashSet<usize>,
+    /// Private detile sources already committed to a dispatch in this
+    /// submission. Their mapped bytes are the snapshot that dispatch reads;
+    /// a later refresh must not overwrite it before the GPU runs.
+    frozen: std::collections::HashSet<usize>,
 }
 
 impl Batch {
+    pub(crate) fn has_pending_detile(&self, destination: usize) -> bool {
+        self.detiles.contains(&destination)
+    }
+
+    pub(crate) fn detile_recorded(&mut self, destination: usize) {
+        self.detiles.insert(destination);
+    }
+
     fn add(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, len: usize) {
         let end = address + len;
         let key = std::sync::Arc::as_ptr(shadow) as usize;
+        if self.frozen.contains(&key) {
+            #[cfg(feature = "diagnostics")]
+            {
+                crate::copystat::add(crate::copystat::C::Skipped, 1);
+                crate::copystat::add(crate::copystat::C::SkippedBytes, len as u64);
+            }
+            return;
+        }
         // Brought up to date in this submission already ([`refresh_once`];
         // nothing is in `current` without the switch).
         if let Some(&(_, from, to)) = self.current.get(&key)
@@ -7954,14 +8165,30 @@ impl Batch {
         }
     }
 
+    /// Keeps a detile dispatch's source snapshot unchanged for the rest of
+    /// this submission. Any refresh already queued for it is discarded: the
+    /// caller has just brought the source up to date and hashed those bytes.
+    pub(crate) fn freeze(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
+        let key = std::sync::Arc::as_ptr(shadow) as usize;
+        self.frozen.insert(key);
+        let Some(at) = self.index.remove(&key) else {
+            return;
+        };
+        self.refreshes.swap_remove(at);
+        if let Some(moved) = self.refreshes.get(at) {
+            self.index
+                .insert(std::sync::Arc::as_ptr(&moved.0) as usize, at);
+        }
+    }
+
     /// Before shaders are given a range of `shadow`'s copy: its pending
     /// refresh is done, the others stay pending.
-    fn flush_one(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) {
+    pub(crate) fn flush_one(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>) -> usize {
         let Some(at) = self
             .index
             .remove(&(std::sync::Arc::as_ptr(shadow) as usize))
         else {
-            return;
+            return 0;
         };
         let (shadow, from, to) = self.refreshes.swap_remove(at);
         // The last entry took its place.
@@ -7969,8 +8196,9 @@ impl Batch {
             self.index
                 .insert(std::sync::Arc::as_ptr(&moved.0) as usize, at);
         }
-        Self::update(&shadow, from, to);
+        let copied = Self::update(&shadow, from, to);
         Self::brought(&mut self.current, &shadow, from, to);
+        copied
     }
 
     /// With [`refresh_once`]: `[from, to)` of `shadow`'s copy was brought
@@ -7999,7 +8227,7 @@ impl Batch {
     }
 
     /// Brings `[from, to)` of a copy up to date, timed.
-    fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
+    fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) -> usize {
         let started = std::time::Instant::now();
         let copied = shadow.update(from, to - from);
         let us = started.elapsed().as_micros() as u64;
@@ -8007,6 +8235,7 @@ impl Batch {
         crate::copystat::range(from, to - from, us, 0);
         preparing(0, us);
         preparing(1, copied as u64);
+        copied
     }
 
     /// Whether `staging` is still to be refreshed in this submission (and
@@ -8078,7 +8307,9 @@ impl Batch {
                 .refreshes
                 .drain(..)
                 .map(|(shadow, from, to)| {
-                    Box::new(move || Self::update(&shadow, from, to)) as Box<dyn FnOnce() + Send>
+                    Box::new(move || {
+                        let _ = Self::update(&shadow, from, to);
+                    }) as Box<dyn FnOnce() + Send>
                 })
                 .collect();
             crate::shadow::wide_run(jobs);
@@ -9600,6 +9831,13 @@ impl Host {
         );
     }
 
+    /// The opt-in texture detile pipeline, or `None` after a setup failure.
+    pub(crate) fn detile_pass(&self) -> Option<std::sync::Arc<crate::detile::Pass>> {
+        self.detile
+            .get_or_init(|| crate::detile::make(&self.device).ok())
+            .clone()
+    }
+
     /// A buffer in system memory that the CPU maps (write-back, so reading
     /// it is fast too) and shaders read and write: for host copies of title
     /// memory that shaders write, which upload memory cannot be. Starts in
@@ -10027,6 +10265,16 @@ mod batch {
         assert!(!batch.texture_due(&a));
         assert!(!batch.texture_due(&a.clone()));
         assert!(!batch.texture_due(&b));
+    }
+
+    #[test]
+    fn gpu_detile_pending_is_scoped_to_its_destination_and_submission() {
+        let mut batch = Batch::default();
+        batch.detile_recorded(0x1000);
+        assert!(batch.has_pending_detile(0x1000));
+        assert!(!batch.has_pending_detile(0x2000));
+        let next = Batch::default();
+        assert!(!next.has_pending_detile(0x1000));
     }
 
     #[test]

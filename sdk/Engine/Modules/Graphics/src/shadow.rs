@@ -3214,6 +3214,21 @@ impl Shadow {
         }
     }
 
+    /// The mapped copy's bytes for a title-address range. Exact shadows used
+    /// by texture compute keep this mapping valid for their whole lifetime.
+    pub(crate) fn bytes(&self, address: u64, len: u64) -> Option<&[u8]> {
+        let from = address.checked_sub(self.start)?;
+        let to = from.checked_add(len)?;
+        if to > self.len || self.place.is_some() {
+            return None;
+        }
+        // SAFETY: `data` maps `len` bytes for this shadow's lifetime, and the
+        // checked range lies inside it. Callers serialize CPU-side updates.
+        Some(unsafe {
+            std::slice::from_raw_parts(self.data.cast::<u8>().add(from as usize), len as usize)
+        })
+    }
+
     /// Whether shaders of a submission not yet copied back may be writing
     /// the copy.
     pub(crate) fn writes_pending(&self) -> bool {
@@ -3438,6 +3453,27 @@ impl Shadow {
             return bytes;
         }
         self.update_free(from, to)
+    }
+
+    /// Forces a whole private copy to be read again, bypassing write-watch.
+    /// GPU texture sources use this periodically because title writes through
+    /// aliases can be invisible to both the guards and `GetWriteWatch`.
+    pub(crate) fn refresh_all(&self) -> usize {
+        if self.place.is_some() {
+            return 0;
+        }
+        let (from, to) = (self.start as usize, (self.start + self.len) as usize);
+        if from >= to {
+            return 0;
+        }
+        #[cfg(feature = "diagnostics")]
+        crate::copystat::add(crate::copystat::C::WholeBytes, (to - from) as u64);
+        #[cfg(feature = "diagnostics")]
+        let started = std::time::Instant::now();
+        let copied = self.copy(from, to);
+        #[cfg(feature = "diagnostics")]
+        crate::copystat::whole(from, to - from, started.elapsed().as_micros() as u64);
+        copied
     }
 
     /// [`Shadow::update`] of `[from, to)` (inside the buffer) where no
@@ -4333,6 +4369,21 @@ pub(crate) fn exact(address: u64, len: u64) -> Option<Arc<Shadow>> {
     map.insert((address, len), (shadow.clone(), now));
     EXACT_STATS[1].fetch_add(1, Ordering::Relaxed);
     Some(shadow)
+}
+
+/// A private source shadow owned by one texture staging buffer. Unlike
+/// [`exact`], this is deliberately not shared through the buffer-view cache:
+/// a title buffer view at the same address must get its own refreshed copy.
+pub(crate) fn owned(address: u64, len: u64) -> Option<Arc<Shadow>> {
+    if len == 0 {
+        return None;
+    }
+    // Texture sources are written by the CPU and only read by shaders, so
+    // an upload heap is sufficient; no GPU-writable shared heap is needed.
+    let (buffer, data) = host()?.upload_buffer(len.next_multiple_of(256))?;
+    crate::host::name(&buffer, || format!("texture source {address:#x}+{len:#x}"));
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    Some(Arc::new(Shadow::new(buffer, data, gpu, address, len)))
 }
 
 /// With the frame line: the buffer views that got a copy of their own

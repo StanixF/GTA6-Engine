@@ -22,10 +22,7 @@ pub fn run(
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let prepared = gta6_loader::prepare(&original)?;
     let hash = prepared.original_hash.to_hex();
-    match gta6_title::identify(&hash) {
-        Some(build) => println!("build          {} ({hash})", build.label),
-        None => println!("build          unknown ({hash})"),
-    }
+    println!("build          unknown ({hash})");
 
     let images = cfg.cache_subdir("images")?;
     gta6_platform::modules::d3d12x::use_shader_cache(cfg.cache_subdir("shaders")?);

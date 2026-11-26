@@ -288,8 +288,8 @@ fn jump_window(
 /// clamped in all; the passes that opened a window at a remembered step
 /// ([`jump_windows`]), and those of them no draw read from.
 #[cfg(feature = "diagnostics")]
-pub(crate) static WINDOW_WHY: [std::sync::atomic::AtomicU64; 12] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+pub(crate) static WINDOW_WHY: [std::sync::atomic::AtomicU64; 13] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 13];
 
 /// The line of [`WINDOW_WHY`], per frame over `frames` frames.
 #[cfg(feature = "diagnostics")]
@@ -299,13 +299,14 @@ pub(crate) fn window_line(frames: f64) {
         .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames.max(1.0))
         .collect();
     tracing::info!(
-        "indirect commands per frame by their clamp: {:.0} read from a window (no pass of ours); a pass of ours for {:.0}: {:.0} dispatches, {:.0} of more than one record, {:.0} with a count \
+        "indirect commands per frame by their clamp: {:.0} read from a window (no pass of ours); a pass of ours for {:.0}: {:.0} dispatches, {:.0} asking for several records, {:.0} passes clamping more than one record, {:.0} with a count \
          buffer, {:.0} whose shaders can store to buffers, {:.0} first on their list, {:.0} with no window on their argument buffer, {:.0} off the window's walk, {:.0} past the window's end; \
          {:.0} records clamped by those passes; {:.0} of the passes opened a window at a remembered step (GTA6_WINDOW_JUMP=1), {:.0} of those windows were read by no draw",
         n[0],
         n[1..9].iter().sum::<f64>(),
         n[1],
         n[2],
+        n[12],
         n[3],
         n[4],
         n[5],
@@ -650,6 +651,13 @@ impl State {
     pub(crate) fn reset(&mut self, pipeline: This) {
         *self = State::default();
         self.pipeline = pipeline as usize;
+    }
+
+    /// A title copy may run after the source refresh that filled the last
+    /// indirect window. Its next draw must miss the window and refresh the
+    /// changed arguments rather than read the old clamped scratch.
+    pub(crate) fn arguments_written(&mut self) {
+        self.window = None;
     }
 
     /// The title's topology; console-only ones become host lists (see
@@ -3494,6 +3502,9 @@ impl State {
                 #[cfg(feature = "diagnostics")]
                 if why_not < WINDOW_WHY.len() {
                     WINDOW_WHY[why_not].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if records > 1 {
+                        WINDOW_WHY[12].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    }
                     WINDOW_WHY[9]
                         .fetch_add(u64::from(records), std::sync::atomic::Ordering::Relaxed);
                     // One in 256 of the draws that miss their window, said:

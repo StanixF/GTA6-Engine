@@ -155,6 +155,13 @@ fn with_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::dra
     crate::profile::seen(crate::profile::Seen::Record);
 }
 
+/// A deferred title copy can follow the refresh that filled an indirect
+/// window. End that window so the next draw refreshes the changed arguments.
+#[cfg(windows)]
+fn arguments_written(this: This) {
+    with_state(this, |_, state| state.arguments_written());
+}
+
 /// The submission of `lists` has run: each gives its descriptor tables'
 /// slots back ([`crate::draw::State::tables_done`]). A list cut at waits
 /// keeps them: its state goes with its last part.
@@ -847,6 +854,9 @@ extern "system" fn copy_buffer_region(
         && let Some(from) = buffer_range(src, src_offset, len)
     {
         list.defer_copy(to, from, len as usize);
+        if len != 0 {
+            arguments_written(this);
+        }
     }
     #[cfg(not(windows))]
     let _ = (this, dst, dst_offset, src, src_offset, len);
@@ -935,7 +945,11 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
             crate::resource::buffer_bytes(dst),
             crate::resource::buffer_bytes(src),
         ) {
-            list.defer_copy(to, from, a.min(b) as usize);
+            let len = a.min(b) as usize;
+            list.defer_copy(to, from, len);
+            if len != 0 {
+                arguments_written(this);
+            }
         }
     }
     #[cfg(not(windows))]
@@ -1410,6 +1424,9 @@ extern "system" fn copy_memory(this: This, dst: u64, src: u64, len: u64, _flags:
                 unsafe { std::ptr::copy(src as *const u8, dst as *mut u8, len) };
             }
         });
+        if len != 0 {
+            arguments_written(this);
+        }
     }
     #[cfg(not(windows))]
     let _ = (this, dst, src, len);

@@ -1766,11 +1766,28 @@ mod tests {
                 same((start + 16) as *const u8, &[0xa5; 64]),
                 "the GPU's write is at the title's address"
             );
+            // Release the command objects before the buffer: the list can
+            // keep the placed buffer alive, and an opened heap prevents the
+            // title pages from being decommitted.
+            drop(rig);
             drop(placed);
             // Half of it decommitted: turned down, the host not asked.
+            // Driver cleanup of the last reference can outlive Release() on
+            // a busy software adapter, so retry briefly rather than make the
+            // suite depend on test scheduling.
+            let mut freed = 0;
+            let mut last_error = None;
+            for _ in 0..40 {
+                freed = mem::VirtualFree(base.add(2 * K64).cast(), K64, mem::MEM_DECOMMIT);
+                if freed != 0 {
+                    break;
+                }
+                last_error = Some(std::io::Error::last_os_error().raw_os_error());
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
             assert_ne!(
-                mem::VirtualFree(base.add(2 * K64).cast(), K64, mem::MEM_DECOMMIT),
-                0
+                freed, 0,
+                "decommit failed after 1 s with error {last_error:?}"
             );
             assert!(matches!(place_part(&device, start, len), Err(None)));
             mem::VirtualFree(base.cast(), 0, mem::MEM_RELEASE);

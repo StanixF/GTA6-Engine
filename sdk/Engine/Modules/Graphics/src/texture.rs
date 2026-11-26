@@ -19,8 +19,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::core::Interface;
 
-use crate::host::{HostList, host};
+use crate::host::{Batch, HostList, host};
 use crate::object::This;
 
 macro_rules! once {
@@ -54,6 +55,9 @@ pub(crate) struct Staging {
     /// of 1,120 textures in one frame of run 18.)
     dirty: std::sync::atomic::AtomicBool,
     uploaded: std::sync::atomic::AtomicBool,
+    /// Whether the latest submission-time refresh prepared bytes that this
+    /// list's copy may publish. A suppressed fallback leaves this false.
+    ready: std::sync::atomic::AtomicBool,
     /// When a list last recorded a use of it (`crate::host::moment`).
     used: std::sync::atomic::AtomicU64,
     /// Levels on demand (`crate::tiles`): the texture's host copy was made
@@ -73,6 +77,17 @@ pub(crate) struct Staging {
     /// buffers and goes back to it ([`staging_buffer`]); 0: a buffer of its
     /// own, released when this is dropped.
     pooled: u64,
+    /// Opt-in compute source and immutable per-subresource plans.
+    gpu: Option<GpuTexture>,
+}
+
+/// The GPU detile path's immutable geometry and queue-ordered destination
+/// state. Plans may be shared; each submission creates its own descriptors.
+struct GpuTexture {
+    source: Arc<crate::shadow::Shadow>,
+    parts: Vec<(Arc<crate::detile::GpuPlan>, u32)>,
+    /// 0: COMMON before the first dispatch; 1: COPY_SOURCE afterwards.
+    state: std::sync::atomic::AtomicU8,
 }
 
 /// A staging buffer nothing holds: the buffer and where it is mapped.
@@ -141,6 +156,94 @@ struct Last {
     asked: u64,
     /// The frame a partly mapped texture was last read in.
     partial: Option<u64>,
+}
+
+#[cfg(feature = "diagnostics")]
+struct PendingDetileVerification {
+    destination: usize,
+    address: u64,
+    source_hash: blake3::Hash,
+    expected: Vec<u8>,
+}
+
+#[cfg(feature = "diagnostics")]
+static PENDING_DETILE_VERIFICATION: std::sync::Mutex<Option<PendingDetileVerification>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(feature = "diagnostics")]
+static DETILE_VERIFICATION_CLAIMED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(feature = "diagnostics")]
+fn claim_detile_verification() -> bool {
+    use std::sync::atomic::Ordering;
+    !DETILE_VERIFICATION_CLAIMED.swap(true, Ordering::Relaxed)
+}
+
+/// Drops a scheduled comparison when its queue wait could not be proven.
+/// The raw destination pointer must never be reused by a later verification.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn discard_detile_verification() {
+    let _ = PENDING_DETILE_VERIFICATION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+}
+
+/// Checks the one diagnostic dispatch after its queue fence has completed.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn verify_detile() {
+    let pending = PENDING_DETILE_VERIFICATION
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let Some(pending) = pending else {
+        if crate::detile::trace(17) {
+            tracing::warn!("GPU detile stage 17: no output verification was scheduled");
+        }
+        return;
+    };
+    // SAFETY: the submitted texture step retains this mapped staging buffer
+    // until after submission and verification.
+    let actual = unsafe {
+        std::slice::from_raw_parts(pending.destination as *const u8, pending.expected.len())
+    };
+    let mismatches = actual
+        .iter()
+        .zip(&pending.expected)
+        .filter(|(a, b)| a != b)
+        .count();
+    if mismatches == 0 {
+        if crate::detile::trace(16) {
+            tracing::warn!(
+                address = format_args!("{:#x}", pending.address),
+                source_hash = %pending.source_hash,
+                bytes = actual.len(),
+                hash = %blake3::hash(actual),
+                "GPU detile stage 16: output verified against CPU detile"
+            );
+        }
+    } else {
+        let first = actual
+            .iter()
+            .zip(&pending.expected)
+            .position(|(a, b)| a != b)
+            .unwrap_or(0);
+        let from = first.saturating_sub(8).min(actual.len().saturating_sub(16));
+        let to = from + 16;
+        tracing::error!(
+            address = format_args!("{:#x}", pending.address),
+            source_hash = %pending.source_hash,
+            bytes = actual.len(),
+            mismatches,
+            first,
+            actual_window = ?actual.get(from..to),
+            expected_window = ?pending.expected.get(from..to),
+            expected_hash = %blake3::hash(&pending.expected),
+            actual_hash = %blake3::hash(actual),
+            "GPU detile stage 16: output differs from CPU detile"
+        );
+    }
 }
 
 /// The new hash when `bytes` differ from the last contents detiled. The
@@ -750,6 +853,26 @@ pub(crate) fn upload(list: &HostList, resource: This, texture: &ID3D12Resource) 
     };
     use std::sync::atomic::Ordering::Relaxed;
     staging.used.store(crate::host::moment(), Relaxed);
+    if crate::detile::compute_test()
+        && let Some(source) = staging.gpu.as_ref().map(|gpu| &gpu.source)
+    {
+        let (address, len) = staging.memory();
+        // This step stays before the texture step, so a title copy recorded
+        // earlier is visible and a later copy makes the texture due again.
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::source_refresh_test() {
+            list.defer_refresh(&source.clone(), address, len);
+            if crate::detile::trace(12) {
+                tracing::warn!(
+                    address = format_args!("{address:#x}"),
+                    len,
+                    "GPU detile stage 12: exact-source refresh scheduled"
+                );
+            }
+        }
+        #[cfg(not(feature = "diagnostics"))]
+        list.defer_refresh(&source.clone(), address, len);
+    }
     // Levels on demand: a view of the texture now starts at another
     // level, or another texture now starts inside its span, with no byte
     // of its memory changed. The levels are judged anew: detiled again at
@@ -846,8 +969,15 @@ pub(crate) fn upload(list: &HostList, resource: This, texture: &ID3D12Resource) 
     {
         let staging = staging.clone();
         list.defer_host(move || {
-            staging.uploaded.store(true, Relaxed);
-            staging.dirty.store(false, Relaxed);
+            if staging.ready.load(Relaxed) {
+                staging.uploaded.store(true, Relaxed);
+                staging.dirty.store(false, Relaxed);
+            } else {
+                // The copy still runs, but a later submission must refresh
+                // and upload again rather than treating stale bytes as final.
+                staging.uploaded.store(false, Relaxed);
+                staging.dirty.store(true, Relaxed);
+            }
         });
     }
     // Levels on demand (`crate::tiles`): after the check below, in the
@@ -1096,15 +1226,348 @@ impl Staging {
         (self.memory as usize, self.layout.size as usize)
     }
 
+    /// Whether this staging buffer can be read by recorded texture compute.
+    pub(crate) fn uses_gpu_detile(&self) -> bool {
+        self.gpu.is_some() && crate::detile::compute_test()
+    }
+
     /// Detiles the texture memory into the staging buffer if it changed
     /// since the last time (and is mapped at all).
-    pub(crate) fn refresh(&self) {
+    pub(crate) fn refresh(&self, batch: &mut Batch, list: &HostList) {
         use std::sync::atomic::Ordering::Relaxed;
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::trace(22) {
+            tracing::warn!(
+                gpu = self.uses_gpu_detile(),
+                "GPU detile stage 22: staging refresh entered"
+            );
+        }
         let started = std::time::Instant::now();
-        let read = self.refresh_now();
+        self.ready.store(false, Relaxed);
+        let read = if crate::detile::compute_test()
+            && let Some(gpu) = &self.gpu
+        {
+            self.refresh_gpu(batch, list, gpu)
+        } else {
+            Some(self.refresh_now())
+        };
+        let read = if let Some(read) = read {
+            self.ready.store(true, Relaxed);
+            read
+        } else {
+            self.uploaded.store(false, Relaxed);
+            self.dirty.store(true, Relaxed);
+            0
+        };
         let preparing = &crate::host::PREPARING;
         preparing[2].fetch_add(started.elapsed().as_micros() as u64, Relaxed);
         preparing[3].fetch_add(read as u64, Relaxed);
+    }
+
+    /// Refreshes the exact source shadow, hashes its mapped bytes, and records
+    /// tiled-to-linear compute for the list that will copy the staging buffer.
+    /// Unsupported or partially mapped contents keep the CPU path.
+    fn refresh_gpu(&self, batch: &mut Batch, list: &HostList, gpu: &GpuTexture) -> Option<usize> {
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::trace(23) {
+            tracing::warn!("GPU detile stage 23: GPU refresh function entered");
+        }
+        let size = self.layout.size as usize;
+        let address = self.memory as u64;
+        let destination = self.buffer.as_raw() as usize;
+        // Every list of a submission is prepared before any of them runs.
+        // The batch therefore owns the pending-compute set across lists; the
+        // list check also covers work already deferred by this list.
+        let blocked =
+            list.has_recorded_detile_for(&self.buffer) || batch.has_pending_detile(destination);
+        #[cfg(feature = "diagnostics")]
+        {
+            if crate::detile::trace(0) {
+                tracing::warn!(
+                    address = format_args!("{address:#x}"),
+                    size,
+                    destination = format_args!("{destination:#x}"),
+                    "GPU detile stage 0: compute refresh entered"
+                );
+            }
+            if blocked && crate::detile::trace(1) {
+                tracing::warn!(
+                    destination = format_args!("{destination:#x}"),
+                    "GPU detile stage 1: destination already has pending compute"
+                );
+            }
+        }
+        let fallback = || {
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::trace(14) {
+                tracing::warn!(
+                    address = format_args!("{address:#x}"),
+                    blocked,
+                    "GPU detile stage 14: CPU texture fallback"
+                );
+            }
+            if blocked {
+                self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+                None
+            } else {
+                Some(self.refresh_now())
+            }
+        };
+        if blocked {
+            // A dispatch already owns this destination. Do not refresh its
+            // source again or let the CPU fallback overwrite the destination
+            // before that dispatch runs; retry on the next submission.
+            return fallback();
+        }
+        if !crate::detile::compute_test() {
+            return fallback();
+        }
+        enum Prepared {
+            Fallback,
+            Hash(blake3::Hash),
+            #[cfg(feature = "diagnostics")]
+            Verify(blake3::Hash, Vec<u8>),
+        }
+        let prepared = 'prepare: {
+            // The commitment check, exact-shadow refresh and hash all read
+            // title memory. Keep remapping out until they are done, then drop
+            // this guard before a CPU fallback takes the same lock.
+            let mapped = if no_wait() {
+                crate::watch::title_memory_reading_now()
+            } else {
+                Some(crate::watch::title_memory_reading())
+            };
+            let reason = if mapped.is_none() {
+                Some(2)
+            } else if gpu.source.writes_pending() {
+                Some(3)
+            } else if !committed(self.memory, size) {
+                Some(4)
+            } else {
+                None
+            };
+            #[cfg(feature = "diagnostics")]
+            if let Some(reason) = reason
+                && crate::detile::trace(reason)
+            {
+                tracing::warn!(
+                    reason,
+                    "GPU detile stage 2-4: source preparation unavailable"
+                );
+            }
+            if reason.is_some() {
+                Prepared::Fallback
+            } else {
+                batch.flush_one(&gpu.source);
+                // Writes through another mapping can evade both page guards
+                // and GetWriteWatch. Match the CPU path's staggered periodic
+                // whole-source reread so such textures cannot stay stale.
+                if crate::detile::source_refresh_test()
+                    && crate::frame::current()
+                        .wrapping_add(address >> 16)
+                        .is_multiple_of(8)
+                {
+                    gpu.source.refresh_all();
+                }
+                let Some(bytes) = gpu.source.bytes(address, self.layout.size) else {
+                    #[cfg(feature = "diagnostics")]
+                    if crate::detile::trace(5) {
+                        tracing::warn!("GPU detile stage 5: source bytes unavailable");
+                    }
+                    break 'prepare Prepared::Fallback;
+                };
+                let hash = blake3::hash(bytes);
+                {
+                    let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+                    if last.hash == Some(hash) {
+                        #[cfg(feature = "diagnostics")]
+                        if crate::detile::trace(6) {
+                            tracing::warn!("GPU detile stage 6: source hash unchanged");
+                        }
+                        return Some(size);
+                    }
+                }
+                #[cfg(feature = "diagnostics")]
+                if crate::detile::verify_test()
+                    && gpu.parts.iter().any(|(plan, _)| plan.written.len() > 1)
+                    && claim_detile_verification()
+                    && let Some(expected) = self.expected_detile(bytes)
+                {
+                    break 'prepare Prepared::Verify(hash, expected);
+                }
+                Prepared::Hash(hash)
+            }
+        };
+        let (hash, verification) = match prepared {
+            Prepared::Fallback => return fallback(),
+            Prepared::Hash(hash) => {
+                #[cfg(feature = "diagnostics")]
+                {
+                    (hash, None)
+                }
+                #[cfg(not(feature = "diagnostics"))]
+                {
+                    (hash, ())
+                }
+            }
+            #[cfg(feature = "diagnostics")]
+            Prepared::Verify(hash, expected) => (hash, Some(expected)),
+        };
+        let Some(pass) = host().and_then(|host| host.detile_pass()) else {
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::trace(7) {
+                tracing::warn!("GPU detile stage 7: compute pass unavailable");
+            }
+            return fallback();
+        };
+        let previous = gpu.state.swap(1, std::sync::atomic::Ordering::Relaxed);
+        let state = if previous == 0 {
+            D3D12_RESOURCE_STATE_COMMON
+        } else {
+            D3D12_RESOURCE_STATE_COPY_SOURCE
+        };
+        let work = crate::detile::Work::new(
+            pass,
+            gpu.source.buffer.clone(),
+            self.buffer.clone(),
+            gpu.parts.clone(),
+            0,
+            D3D12_RESOURCE_STATE_GENERIC_READ,
+            state,
+        );
+        let Ok(work) = work else {
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::trace(8) {
+                tracing::warn!(
+                    parts = gpu.parts.len(),
+                    destination = format_args!("{destination:#x}"),
+                    "GPU detile stage 8: compute work rejected"
+                );
+            }
+            gpu.state
+                .store(previous, std::sync::atomic::Ordering::Relaxed);
+            return fallback();
+        };
+        #[cfg(feature = "diagnostics")]
+        if crate::detile::trace(9) {
+            tracing::warn!(
+                parts = gpu.parts.len(),
+                runs = gpu.parts.iter().map(|(plan, _)| plan.runs).sum::<u32>(),
+                "GPU detile stage 9: compute work prepared"
+            );
+        }
+        #[cfg(feature = "diagnostics")]
+        if !crate::detile::dispatch_test() {
+            if crate::detile::trace(10) {
+                tracing::warn!("GPU detile stage 10: dispatch disabled; using CPU fallback");
+            }
+            gpu.state
+                .store(previous, std::sync::atomic::Ordering::Relaxed);
+            return fallback();
+        }
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if !commit_detile(&mut last, hash, || {
+            self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+            true
+        }) {
+            gpu.state
+                .store(previous, std::sync::atomic::Ordering::Relaxed);
+            return Some(0);
+        }
+        drop(last);
+        // The deferred dispatch reads this mapped source. Later lists in the
+        // same submission must not refresh it after the hash was committed.
+        batch.freeze(&gpu.source);
+        #[cfg(feature = "diagnostics")]
+        if let Some(expected) = verification {
+            self.schedule_detile_verification(address, hash, expected, gpu);
+        }
+        list.defer_detile(work);
+        batch.detile_recorded(destination);
+        #[cfg(feature = "diagnostics")]
+        {
+            if crate::detile::trace(11) {
+                tracing::warn!(
+                    address = format_args!("{address:#x}"),
+                    size,
+                    "GPU detile stage 11: compute work deferred"
+                );
+            }
+            crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+            crate::copystat::add(crate::copystat::C::TexChanged, size as u64);
+        }
+        Some(size)
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn expected_detile(&self, tiled: &[u8]) -> Option<Vec<u8>> {
+        // The console layout can be larger than D3D12's copyable allocation
+        // (thick slices omit tail padding). Read only the mapped allocation.
+        let size = usize::try_from(self.bytes).ok()?;
+        // SAFETY: the mapped staging buffer is `self.bytes` bytes long.
+        let mut expected = unsafe { std::slice::from_raw_parts(self.data, size) }.to_vec();
+        let held = if self.on_demand {
+            let judged = self.judgement();
+            self.held_levels(judged)
+        } else {
+            u32::MAX
+        };
+        for (i, (footprint, &rows)) in self.footprints.iter().zip(&self.rows).enumerate() {
+            let (mip, slice) = (i as u32 % self.mips, i as u32 / self.mips);
+            let f = footprint.Footprint;
+            let pitch = f.RowPitch as usize;
+            let len = pitch * rows as usize * f.Depth as usize;
+            let start = footprint.Offset as usize;
+            let linear = expected.get_mut(start..start.checked_add(len)?)?;
+            if mip < 32 && held & (1 << mip) == 0 {
+                linear.fill(0);
+            } else {
+                self.layout
+                    .detile(tiled, mip, slice, linear, pitch, pitch * rows as usize)
+                    .ok()?;
+            }
+        }
+        Some(expected)
+    }
+
+    #[cfg(feature = "diagnostics")]
+    fn schedule_detile_verification(
+        &self,
+        address: u64,
+        source_hash: blake3::Hash,
+        expected: Vec<u8>,
+        gpu: &GpuTexture,
+    ) {
+        let mut pending = PENDING_DETILE_VERIFICATION
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if pending.is_some() {
+            return;
+        }
+        // Mark only the ranges the plan writes. Row padding and gaps belong
+        // to neither the CPU nor the GPU detile and must keep their old bytes.
+        // The sentinel still exposes a missing dispatch for all-zero texels.
+        for (plan, base) in &gpu.parts {
+            for &(offset, len) in &plan.written {
+                let Some(start) = (*base).checked_add(offset) else {
+                    return;
+                };
+                let Some(end) = start.checked_add(len) else {
+                    return;
+                };
+                if expected.get(start as usize..end as usize).is_none() {
+                    return;
+                }
+                // SAFETY: the checked range is inside this mapped buffer.
+                unsafe { std::ptr::write_bytes(self.data.add(start as usize), 0xcd, len as usize) };
+            }
+        }
+        *pending = Some(PendingDetileVerification {
+            destination: self.data as usize,
+            address,
+            source_hash,
+            expected,
+        });
     }
 
     /// Returns the bytes of title memory read.
@@ -1587,6 +2050,20 @@ pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
     there
 }
 
+/// Diagnostics-only isolation gate for the compute destination heap.
+#[cfg(feature = "diagnostics")]
+fn detile_shared_buffer() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GTA6_GPU_DETILE_SHARED_BUFFER_TEST").is_none_or(|v| v != "0")
+    })
+}
+
+#[cfg(not(feature = "diagnostics"))]
+const fn detile_shared_buffer() -> bool {
+    true
+}
+
 /// The staging state of a title texture, made on first use.
 fn staging(resource: This, texture: &ID3D12Resource) -> Option<Arc<Staging>> {
     // Asked before the table is locked: the sweep lets go of a staging
@@ -1634,7 +2111,85 @@ fn staging(resource: This, texture: &ID3D12Resource) -> Option<Arc<Staging>> {
             Some(&mut total),
         );
     }
-    let (buffer, data, pooled) = staging_buffer(host, total)?;
+    let gpu = if !on_demand && crate::detile::enabled() {
+        (|| {
+            #[cfg(feature = "diagnostics")]
+            tracing::debug!(?desc, "texture GPU detile setup started");
+            host.detile_pass()?;
+            #[cfg(feature = "diagnostics")]
+            tracing::debug!(?desc, "texture GPU detile pipeline ready");
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::setup_stage() < 2 {
+                return None;
+            }
+            let source = crate::shadow::owned(memory as u64, layout.size)?;
+            #[cfg(feature = "diagnostics")]
+            tracing::debug!(?desc, "texture GPU detile source ready");
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::setup_stage() < 3 {
+                // Retain only the private source. This distinguishes keeping
+                // the shadow alive from merely creating and dropping it.
+                return Some(GpuTexture {
+                    source,
+                    parts: Vec::new(),
+                    state: std::sync::atomic::AtomicU8::new(0),
+                });
+            }
+            let mut parts = Vec::with_capacity(footprints.len());
+            for (i, footprint) in footprints.iter().enumerate() {
+                #[cfg(feature = "diagnostics")]
+                if !crate::detile::plans_test() {
+                    break;
+                }
+                let pitch = footprint.Footprint.RowPitch as usize;
+                let plan = layout
+                    .plan_detile(
+                        i as u32 % u32::from(d.MipLevels),
+                        i as u32 / u32::from(d.MipLevels),
+                        pitch,
+                        pitch * rows[i] as usize,
+                    )
+                    .ok()?;
+                let offset = u32::try_from(footprint.Offset).ok()?;
+                parts.push((
+                    crate::detile::plan_buffer(&host.device, &plan).ok()?,
+                    offset,
+                ));
+            }
+            #[cfg(feature = "diagnostics")]
+            if crate::detile::setup_stage() < 4 {
+                // The temporary plans have been created and dropped. Keep
+                // only the source to isolate plan-buffer retention.
+                return Some(GpuTexture {
+                    source,
+                    parts: Vec::new(),
+                    state: std::sync::atomic::AtomicU8::new(0),
+                });
+            }
+            #[cfg(feature = "diagnostics")]
+            tracing::debug!(
+                ?desc,
+                total,
+                parts = parts.len(),
+                "texture GPU detile resources ready"
+            );
+            Some(GpuTexture {
+                source,
+                parts,
+                state: std::sync::atomic::AtomicU8::new(0),
+            })
+        })()
+    } else {
+        None
+    };
+    let (buffer, data, pooled) = if gpu.is_some() && detile_shared_buffer() {
+        let (buffer, data) = host.shared_buffer(total)?;
+        // SAFETY: the newly mapped buffer is private and `total` bytes long.
+        unsafe { std::ptr::write_bytes(data, 0, total as usize) };
+        (buffer, data, 0)
+    } else {
+        staging_buffer(host, total)?
+    };
     crate::host::name(&buffer, || {
         format!(
             "staging of {resource:?} {}x{}x{} f{}",
@@ -1658,12 +2213,14 @@ fn staging(resource: This, texture: &ID3D12Resource) -> Option<Arc<Staging>> {
         last: Mutex::default(),
         dirty: std::sync::atomic::AtomicBool::new(true),
         uploaded: std::sync::atomic::AtomicBool::new(false),
+        ready: std::sync::atomic::AtomicBool::new(false),
         used: std::sync::atomic::AtomicU64::new(crate::host::moment()),
         on_demand,
         detiled: std::sync::atomic::AtomicU32::new(0),
         judged: [const { std::sync::atomic::AtomicU64::new(0) }; 2],
         waiting: std::sync::atomic::AtomicU64::new(0),
         pooled,
+        gpu,
     });
     map.insert(resource as usize, s.clone());
     Some(s)
@@ -1764,7 +2321,6 @@ mod change_tests {
             hash: Some(hash),
             asked: 42,
             partial: Some(10),
-            ..Last::default()
         };
         let mut calls = 0;
         assert!(!commit_partial_detile(
