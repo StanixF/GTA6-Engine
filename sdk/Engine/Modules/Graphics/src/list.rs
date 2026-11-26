@@ -1039,6 +1039,9 @@ extern "system" fn copy_texture_region(
         let mut from = src;
         // Both sides are the same subresource of one host texture (set below).
         let mut same = false;
+        // A source texture of another grid than the destination (one side
+        // shrunk): set below, and it decides the box and the origin.
+        let mut cross_grid: Option<D3D12_BOX> = None;
         let _upload; // keeps the source alive while this call records it
         #[cfg(feature = "diagnostics")]
         let mut read = None;
@@ -1083,6 +1086,35 @@ extern "system" fn copy_texture_region(
                 ensure_state(list, src.resource, COPY_SOURCE);
             }
             from.resource = texture.as_raw().cast_const().cast();
+            // SAFETY: both are live resources.
+            let (sd, td) = unsafe { (texture.GetDesc(), to.GetDesc()) };
+            if sd.Width != td.Width || u64::from(sd.Height) != u64::from(td.Height) {
+                // A texture-to-texture copy asks for identical regions. With
+                // one side shrunk by `GTA6_RT_SCALE`, the title's whole-face
+                // copy is the invalid command the host refuses (`a host
+                // command list did not close, 0x80070057`, 26/11): it becomes
+                // the part of the source that matches the destination, from
+                // its origin.
+                cross_grid = Some(D3D12_BOX {
+                    left: 0,
+                    top: 0,
+                    right: td.Width as u32,
+                    bottom: td.Height,
+                    front: 0,
+                    back: 1,
+                });
+                static MISMATCH: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let n = MISMATCH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                if n == 1 || n.is_multiple_of(4096) {
+                    tracing::info!(
+                        copies = n,
+                        source = format_args!("{}x{}", sd.Width, sd.Height),
+                        destination = format_args!("{}x{}", td.Width, td.Height),
+                        "a copy between two grids is limited to the destination's region (GTA6_RT_SCALE)"
+                    );
+                }
+            }
         }
         // A depth texture shaders also write: what they wrote, first (the
         // source above too).
@@ -1134,6 +1166,10 @@ extern "system" fn copy_texture_region(
                 })
             }
         };
+        // Two grids: the copy starts at the destination's origin and takes the
+        // source's matching region, which is what `cross_grid` describes.
+        let placed = cross_grid.or(placed);
+        let (x, y) = if cross_grid.is_some() { (0, 0) } else { (x, y) };
         let host_box = placed.as_ref().map(|b| b as *const D3D12_BOX);
         #[cfg(feature = "diagnostics")]
         if scale > 1 && src.kind == FOOTPRINT {
