@@ -475,27 +475,49 @@ la carte, `max(168,3 ms de nos threads ; 233,4 ms de carte) = 233 ms` ≈ 4,3 fp
 secondaire** — il reste utile (il rend les 88 ms d'idle récupérables et rend lisibles les gains d'après), mais
 il n'est plus le levier. **La roadmap est réorientée sur la charge GPU** (6.2 ter réordonné).
 
-Le test du present est nonetheless joué, parce que tu l'as demandé et qu'il fallait un chiffre écrit.
+**Les trois bras du present sont joués (chaîne `chain-present-20261126.ps1`, 90 s de repos, un seul binaire
+`db2b44f6…`, mêmes `saves`, mêmes touches, juges = la ligne `usual frame` en régime établi).** Les deux bras
+mesurables ne jouent pas la même scène (5 763 contre 7 058 draws, **+22,5 %**), donc chaque poste est ramené
+par draw :
 
-L'instrument existe déjà (`GTA6_FRAME_LOG=1`, module `framelog`), et une seule ligne répond à la question
-« compute-bound ou render-bound ? ». Deux runs du 26/11, même binaire `db2b44f6…`, mêmes `saves`, mêmes touches :
-
-| Poste | `174311-drop-bound` (26/11 17:43) | `175328-ab-drop-on-1` (17:53) |
+| Poste (frame usuelle) | `180816-ap-stage2` (défaut, stage 2) | `181551-ap-stage3` (stage 3) |
 | --- | --- | --- |
-| Frame usuelle (moyenne de 16-17 non longues) | **326 ms** | **294 ms** |
-| Thread de rendu : temps **couru** | 5 ms (user 5, kernel 0) | 7 ms (user 6, kernel 1) |
-| — dans l'appel `present` | 322,8 ms (dont **lines and settling 315,4**, copy and show 7,4) | 291,2 ms (dont 282,4, copy and show 8,7) |
-| — pacing | 0,0 | 0,0 |
-| Thread de soumission : au travail | 168,3 ms (user 87,9, kernel 47,9) | 174,3 ms (user 97,4, kernel 46,9) |
-| — préparation / attente carte | 130,8 / 170,4 | 136,9 / 125,9 |
-| Carte : **idle** | **88,3 ms dont 80,7 derrière nous** | idem (ligne suivante du log) |
-| Carte : travail à son horloge | 205,5 ms en 209 listes « autres » + 17,1 en 6 (send-and-hash) + 10,8 en 7 (compare) | — |
-| Enregistrement, tous threads | 461,5 ms en 42 356 appels | — |
+| Frame | 325 ms | 314 ms |
+| Draws/frame | **5 763** | **7 058** |
+| Frame par draw | 56,4 µs | **44,5 µs** |
+| Thread de rendu couru | 12 ms | 7 ms |
+| Dans `present` | 322,1 (lines and settling **314,1**, copy and show 8,1) | 306,0 (lines and settling **300,2**, copy and show 5,9) |
+| Drain du present par draw | 54,5 µs | 42,5 µs |
+| Thread de soumission au travail | 189,2 (préparation 139,7, attente carte 138,1) | 307,9 (150,9, 134,1) |
+| Copies | 62,2 ms / 118,9 Mo | 67,4 ms / 112,4 Mo |
+| Copy-back | 35,9 ms / 54,53 Mo | 45,0 ms / 55,16 Mo |
+| **Travail carte à son horloge** | 196,9 + 18,7 + 10,8 = **226,4 ms** | 243,6 + 18,3 + 10,5 = **272,4 ms** |
+| **Travail carte par draw** | **39,3 µs** | **38,6 µs** |
+| Carte idle | **96,0 ms (86,0 derrière nous)** | **52,5 ms (45,2)** |
+| Enregistrement | 565,6 ms / 44 754 appels | 590,6 ms / 54 114 appels |
 
-Verdict sans ambiguïté : **le thread de rendu ne calcule pas, il dort.** Il court 5 à 7 ms par frame et passe
-**282 à 315 ms dans `present`, à « lines and settling »**. Le thread de soumission, lui, prépare 131-137 ms et
-attend la carte 126-170 ms. Et la carte est **idle 88 ms dont 81 « derrière nous »**. Les deux se regardent :
-lockstep d'une seule frame en vol, exactement ce que les compteurs Windows montraient (CPU ~45 %, GPU ~70 %).
+**Ce que ça dit, et ce que ça ne dit pas.**
+
+1. **Le coût carte par draw ne bouge pas : 39,3 contre 38,6 µs (−2 %).** Le stage 3 ne rend pas la carte plus
+   efficace — personne ne le lui demandait, mais c'est le chiffre qui fixe le plafond : à 5 700 draws, la carte
+   a 226 ms de travail, quelle que soit l'organisation des attentes.
+2. **Le present continue de drainer** : 314,1 puis 300,2 ms de « lines and settling », soit **97,5 % et 98,1 %**
+   du temps de present. La branche du stage 3 saute pourtant `settle_for_present` deux fois (`queue.rs:1402-1412`)
+   — donc **ce n'est pas le settle qui attend, c'est `release_held_now`** (`queue.rs:792`), exécuté par le thread
+   de rendu dans present. **Aucun réglage ne le retire ; seul un changement de code le peut**, et il n'est pas à
+   l'ordre (6.2 ter point 4).
+3. **La carte attend moins** : idle 96,0 → 52,5 ms par frame, et par draw 16,7 → 7,4 µs. Un ajustement à deux
+   points (`frame = fixe + k·draws`, k = 39,0 µs) donne un **coût fixe de ~100 ms au stage 2 contre ~39 ms au
+   stage 3**. C'est une lecture, pas une preuve : deux points, deux scènes différentes, et le coût fixe amorti
+   sur 22 % de draws de plus explique une partie du gain. **Le stage 3 n'est donc pas écrit comme une
+   amélioration acquise**, seulement comme « le drain du present n'est pas touché, l'idle carte oui ».
+4. **Le troisième bras n'a pas de mesure.** `ap-stage3-present` (stage 3 + `GTA6_ASYNC_PRESENT=1`) journalise
+   bien `presents go behind the queue's line and return at once` — la porte s'ouvre — mais le titre s'arrête à
+   **14 s** (`window closed: suspending the title`, 7 draws au total, jamais entré en jeu) alors que la chaîne
+   avait respecté ses 90 s. Dans la fenêtre documentée d'après-`taskkill`, l'imputabilité du commutateur n'est
+   pas établie. **Sujet clos sur ordre : ni `GTA6_ASYNC_PRESENT` ni `GTA6_LATE_WAIT` ne seront touchés avant
+   que la charge GPU soit chiffrée par poste.**
+
 
 **Borné, pas à borneur : le rapport des jets ne se mesure pas.** La passe de contrôle `172526-ctrl-clamp`
 (373,0 → 409,8 ms, oscillante parce que ses caches Shader/PSO se remplissaient encore) et la chaîne
@@ -512,28 +534,28 @@ elle ne mesure rien.
 
 | Porte | Défaut | Ce qu'elle fait |
 | --- | --- | --- |
-| `GTA6_LATE_WAIT` (stages 1-3, `host.rs:2449-2470`) | **3 quand le relay est actif** | les soumissions partent en « flights », réglées ensemble plus tard (`Host::settle`, `host.rs:6114-6135` : un seul `WaitForSingleObject` pour tout ce qui est en l'air) |
+| `GTA6_LATE_WAIT` (stages 1-3, `host.rs:2449-2470`) | **2 — gravé dans `Main\src\main.rs:244`** (mesuré : `late submission stage stage=2`) | les soumissions partent en « flights », réglées ensemble plus tard (`Host::settle`, `host.rs:6114-6135` : un seul `WaitForSingleObject` pour tout ce qui est en l'air) |
 | `GTA6_RELAY` (1-2, `relay_worker` `host.rs:3843`) | **2** | un thread atterrit les flights (fetch, compare, read-back, écritures de bas de pipe, fences) pendant que le thread de soumission prépare la suite |
 | `GTA6_ASYNC_SUBMIT=1` (`queue.rs:489-499`, `behind()`) | **1** | les listes sont préparées et envoyées par un thread `victory-submit` |
 | `GTA6_QUEUE2=1` | **1** | les fetchs de ce que les shaders ont écrit courent sur une file de copie |
-| `GTA6_ASYNC_PRESENT` (`queue.rs:108-140`, `present_behind()`) | **0 — jamais mesuré** | le present part **derrière** la file et **rend la main tout de suite** au lieu de drainer |
+| `GTA6_ASYNC_PRESENT` (`queue.rs:108-140`, `present_behind()`) | **0 — et il ne peut pas s'ouvrir au défaut** : la porte exige `late_free_present()`, donc `GTA6_LATE_WAIT=3` | le present part **derrière** la file et **rend la main tout de suite** au lieu de drainer |
 
-C'est ce dernier point qui correspond au chiffre : `late_free_present()` (`host.rs:2512-2514`) est vrai au
-stage 3, donc le chemin « le present est envoyé lui aussi, rien n'est réglé ici » (`queue.rs:1409-1412`) existe
-déjà — **mais `present` consomme encore 282-315 ms en « lines and settling »**, c'est-à-dire dans
-`release_held_now` et les attentes qui l'entourent (`queue.rs:1402-1408`). Le test qui décide est donc sans
-code : **`GTA6_ASYNC_PRESENT=1`** sur le binaire actuel, 360 s, une seule phase, avec 90 s de repos avant et
-après, et la ligne « usual frame » comme juge (cible : « in the present call » qui tombe sous ~50 ms).
+**Trois lectures corrigent ce qui était écrit ici avant la mesure.**
 
-**Le plafond, à dire avant de partir.** Recouvrement parfait = frame à `max(168,3 ms de nos threads ;
-233,4 ms de carte)` ≈ **233 ms**, soit **4,3 fps**. L'overlap vaut ~30 % (326 → 233 ms) et rien de plus : la
-carte travaille 205,5 ms dans les listes « autres » — le rendu réel du titre en 4K. **Les 33,3 ms de 30 fps ne
-viendront pas du recouvrement mais du nombre de texels**, donc la pièce 2 de `GTA6_RT_SCALE` (footprints et
-boîtes de copie) reste le seul chemin vers la cible, et le recouvrement est ce qui la rendra visible au lieu de
-la noyer. Ordre retenu : **1) `GTA6_ASYNC_PRESENT=1` mesuré ; 2) recouvrement documenté ; 3) pièce 2 de
-`GTA6_RT_SCALE` ; 4) plages sales** (20,8-36,4 ms de `WHY_STALE` = la mémoire du titre changeée sous les
-écritures des shaders, deuxième motif de sommeil). Ray tracing (#18) et traduction native : en attente, ils
-ajoutent de la charge dans une chaîne qui attend déjà.
+1. **Le stage 3 est nécessaire pour ouvrir `GTA6_ASYNC_PRESENT`** : à `GTA6_LATE_WAIT=2` (le défaut gravé),
+   `late_free_present()` est faux, la porte reste fermée et le commutateur ne fait rien — c'est ce qu'a donné le
+   run du 18:03 (`0` ligne « presents go behind », frame 363-373 ms, drain 351,2 ms).
+2. **Le drain n'est pas le settle.** Au stage 3, la branche du present saute `settle_for_present` deux fois et
+   le « lines and settling » tombe seulement de 314,1 à 300,2 ms — 97,5 % puis 98,1 % du temps de present.
+   **Ce qui attend est `release_held_now` (`queue.rs:792`), exécuté par le thread de rendu dans present** : seul
+   un changement de code le déplace, aucun réglage ne le fait. Le point est noté, pas ouvert (6.2 ter).
+3. **Le plafond vient du coût par draw, pas des attentes** : 39,3 et 38,6 µs de carte par draw aux deux bras.
+   À 5 763 draws, la carte a **226 ms** de travail — la frame ne descendra pas sous ce chiffre par
+   recouvrement : `max(189,2 ; 226,4) = 226 ms` ≈ **4,4 fps**. **Les 33,3 ms de 30 fps passent par le nombre de
+   texels par draw** (pièce 2 de `GTA6_RT_SCALE`, puis les fonctions coûteuses chiffrées une par une), et le
+   recouvrement ne sert qu'à ce que ces gains-là soient visibles au lieu d'être mangés par les 96 ms où la carte
+   n'attend que nous.
+
 
 ### 6.3 Cause identifiée sur les textures
 
