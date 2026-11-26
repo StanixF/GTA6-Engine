@@ -191,6 +191,127 @@ pub(crate) fn rect(
     (down(left), down(top), down(right), down(bottom))
 }
 
+/// Bytes per row of a placed footprint, for the host's width and not the
+/// title's (256-byte rows, `block` texels per `element` bytes). A copy told
+/// the title's pitch while landing in a shrunk resource writes past every
+/// row: at 3840 against a host 1920, 15 360 bytes where 7 680 exist.
+///
+/// Not wired yet: piece 2 lands this and [`copy_box`] into
+/// `list.rs::copy_texture_region` once the pitch question is settled (26/11).
+#[allow(dead_code)]
+pub(crate) fn row_pitch(width: u32, element: u32, block: u32) -> u64 {
+    let block = u64::from(block.max(1));
+    let row = (u64::from(width) / block) * u64::from(element.max(1));
+    row.max(1).next_multiple_of(256)
+}
+
+/// Where a copy box the title asked for lands in the shrunk host resource:
+/// the near corner floors, the far corner ceils (a region of title texels
+/// must cover at least one host texel), both clamped to the host's own grid.
+/// The depth range goes across untouched: the scale divides rows and columns,
+/// not array slices. `factor` 1 is the identity, and this is the maths piece 2
+/// of `GTA6_RT_SCALE` needs - stated and tested apart from the copy call,
+/// because a box copied beside the resource is invisible until it is seen.
+#[allow(dead_code)]
+pub(crate) fn copy_box(box_: [u32; 6], host_width: u32, host_height: u32, factor: u32) -> [u32; 6] {
+    let [left, top, right, bottom, front, back] = box_;
+    if factor <= 1 {
+        return box_;
+    }
+    let f = i64::from(factor);
+    let keep = |lo: u32, hi: u32, span: u32| -> (u32, u32) {
+        let mut lo = ((i64::from(lo) / f) as u32).min(span);
+        let mut hi = hi.div_ceil(factor).min(span);
+        if hi <= lo {
+            lo = lo.min(span.saturating_sub(1));
+            hi = (lo + 1).min(span);
+        }
+        (lo, hi)
+    };
+    let (left, right) = keep(left, right, host_width);
+    let (top, bottom) = keep(top, bottom, host_height);
+    [left, top, right, bottom, front, back]
+}
+
+#[cfg(test)]
+mod tests_copy_geometry {
+    use super::{copy_box, row_pitch};
+
+    #[test]
+    fn a_box_off_the_scale_is_the_title_s_own() {
+        assert_eq!(
+            copy_box([10, 20, 30, 40, 0, 1], 1920, 1080, 1),
+            [10, 20, 30, 40, 0, 1]
+        );
+    }
+
+    #[test]
+    fn a_whole_frame_shrinks_to_the_whole_host_target() {
+        assert_eq!(
+            copy_box([0, 0, 3840, 2160, 0, 1], 1920, 1080, 2),
+            [0, 0, 1920, 1080, 0, 1],
+            "the colour copy of a present-sized target"
+        );
+        assert_eq!(
+            copy_box([0, 0, 3840, 2160, 0, 1], 960, 540, 4),
+            [0, 0, 960, 540, 0, 1]
+        );
+    }
+
+    #[test]
+    fn a_part_of_the_frame_covers_at_least_what_it_touched() {
+        // 100..1100 columns: texels 100-1099 belong to host columns 50-549,
+        // and 50..551 (an odd far edge) still needs its last column.
+        assert_eq!(
+            copy_box([100, 50, 1100, 551, 0, 1], 1920, 1080, 2),
+            [50, 25, 550, 276, 0, 1]
+        );
+        assert_eq!(
+            &copy_box([0, 0, 7, 7, 0, 1], 1920, 1080, 4)[..4],
+            &[0, 0, 2, 2],
+            "seven texels at a quarter are two, not one: the far edge rounds up"
+        );
+    }
+
+    #[test]
+    fn a_single_texel_never_closes_a_copy() {
+        assert_eq!(
+            copy_box([101, 101, 102, 102, 0, 1], 1920, 1080, 4),
+            [25, 25, 26, 26, 0, 1]
+        );
+        assert_eq!(
+            copy_box([99, 99, 100, 100, 0, 1], 1920, 1080, 2)[2],
+            50,
+            "an empty far corner keeps one column"
+        );
+    }
+
+    #[test]
+    fn a_box_beyond_the_title_is_clamped_to_the_host_grid() {
+        assert_eq!(
+            copy_box([4000, 2200, 4100, 2300, 0, 1], 1920, 1080, 2),
+            [1919, 1079, 1920, 1080, 0, 1],
+            "clamped, never outside the resource"
+        );
+    }
+
+    #[test]
+    fn rows_follow_the_host_not_the_title() {
+        assert_eq!(row_pitch(1920, 4, 1), 7_680, "RGBA8 at half the width");
+        assert_eq!(
+            row_pitch(3840, 4, 1),
+            15_360,
+            "the title's own row - twice as far"
+        );
+        assert_eq!(row_pitch(1365, 4, 1), 5_632, "a ragged width rounds to 256");
+        assert_eq!(
+            row_pitch(256, 8, 4),
+            512,
+            "a 4x4 block format counts blocks"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{bound_factor, eligible, forget, note, of, rect, shrink, side, viewport};
