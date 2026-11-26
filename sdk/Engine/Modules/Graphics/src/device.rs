@@ -369,6 +369,13 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
         // SAFETY: the title's out pointer (a local of its own).
         unsafe { *out = std::ptr::null() };
     }
+    // `GTA6_PIPELINE_DUMP=<dir>`: read what these descriptions name, write the
+    // blocks that can be read, and count the distinct ones. The count is the
+    // question the 26/11 control could not answer from the log alone: 16,384
+    // calls are not 16,384 shaders.
+    if let Some(dir) = std::env::var_os("GTA6_PIPELINE_DUMP") {
+        dump_native_blocks(SLOT, calls, desc, std::path::Path::new(&dir));
+    }
     if calls <= 4 || calls.is_power_of_two() {
         // Sixteen 64-bit words at `at`, read through the kernel: neither
         // pointer is known to be mapped.
@@ -422,6 +429,87 @@ extern "system" fn unknown_pipeline<const SLOT: usize>(
     }
     E_NOTIMPL
 }
+
+/// Reads the sixteen words of a pipeline description, then treats them as the
+/// control's log showed them: a pointer followed by the length of what it
+/// names (`…, ptr, 0x1c, ptr, 0x14, ptr, 0x180, ptr, 0x118, …`). Each pair
+/// whose length sits in 16..=64 KiB is read through the kernel (neither
+/// pointer is known to be mapped), hashed with blake3, counted, and written
+/// once per distinct block.
+///
+/// A pair that will not read is counted as unreadable: a length beside a
+/// device address — which is what these blocks are, the console's precompiled
+/// native shader code — cannot be reached by a CPU read, and that is itself
+/// part of the cost of getting at the bytes.
+#[cfg(windows)]
+fn dump_native_blocks(slot: usize, calls: u32, description: *const u8, dir: &std::path::Path) {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEEN: std::sync::OnceLock<Mutex<BTreeMap<String, u32>>> = std::sync::OnceLock::new();
+    static COUNTS: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3]; // read, unreadable, written
+    if std::fs::create_dir_all(dir).is_err() {
+        tracing::warn!(directory = ?dir, "the pipeline dump directory could not be made");
+        return;
+    }
+    let mut bytes = [0u8; 128];
+    if !crate::host::read_into(description, &mut bytes) {
+        COUNTS[1].fetch_add(1, Ordering::Relaxed);
+        return;
+    }
+    let words: Vec<u64> = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|c| u64::from_le_bytes(*c))
+        .collect();
+    let seen = SEEN.get_or_init(Default::default);
+    for i in 0..words.len().saturating_sub(1) {
+        let at = words[i] as usize;
+        let len = words[i + 1];
+        if at <= 0x1_0000 || at >= 0x8000_0000_0000 || !(16..=0x1_0000).contains(&len) {
+            continue;
+        }
+        let len = len as usize;
+        let mut block = vec![0u8; len];
+        if !crate::host::read_into(at as *const u8, &mut block) {
+            COUNTS[1].fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        COUNTS[0].fetch_add(1, Ordering::Relaxed);
+        let hash = blake3::hash(&block).to_hex().to_string();
+        let fresh = {
+            let mut guard = seen.lock().unwrap_or_else(|e| e.into_inner());
+            let count = guard.entry(hash.clone()).or_insert(0);
+            *count += 1;
+            *count == 1
+        };
+        if fresh {
+            COUNTS[2].fetch_add(1, Ordering::Relaxed);
+            let file = dir.join(format!(
+                "slot{slot:03x}-{calls}-{i}-{len:#x}-{}.bin",
+                &hash[..12]
+            ));
+            let _ = std::fs::write(&file, &block);
+        }
+    }
+    if calls <= 4 || calls.is_power_of_two() {
+        let distinct = seen.lock().unwrap_or_else(|e| e.into_inner()).len();
+        tracing::warn!(
+            slot = format_args!("{slot:#x}"),
+            calls,
+            distinct,
+            read = COUNTS[0].load(Ordering::Relaxed),
+            unreadable = COUNTS[1].load(Ordering::Relaxed),
+            written = COUNTS[2].load(Ordering::Relaxed),
+            directory = ?dir,
+            "native pipeline blocks counted for the record"
+        );
+    }
+}
+
+#[cfg(not(windows))]
+fn dump_native_blocks(_: usize, _: u32, _: *const u8, _: &std::path::Path) {}
 
 /// IUnknown 3, object methods 4, device methods 76 (0x18-0x290), then the
 /// methods `ID3D12Device1` to `ID3D12Device8` add, in order: 3, 1, 3, 6, 9,

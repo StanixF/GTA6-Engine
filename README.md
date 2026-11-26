@@ -557,3 +557,35 @@ demande une validation par un professionnel.
 ## Regles de methode
 
 3. **Aucun diagnostic sans relire d'abord les limites connues** (`sdk\Docs\Engine\mangrove-README.md`, §Known limits) : la réponse y est souvent déjà.
+
+### 6.1 quater La passe de diagnostic a parle : c'est le wave lane count
+
+Passe `20261126-160118-diag-infoqueue`, binaire reconstruit `f7a40503e4f0…` (les chiffres de cette passe ne
+se comparent pas aux contrôles `78836729d38d` : code différent, couche de debug active, étiquetée diagnostic).
+L'`ID3D12InfoQueue` nomme la cause de chacun des sept refus, mot pour mot :
+
+```
+D3D12: ID3D12Device::CreateComputeShader: Shader wants wave lane count of 64 but maximum
+wave lane count for device is 32. To check for support, check device caps via CheckFeatureSupport().
+```
+
+Donc : **le DXIL traduit des sept compute demande des vagues de 64 voies — la taille des consoles GCN/RDNA —
+et la RTX 2060 répond 32.** Ce n'est ni le shader model (l'hôte répond **6.7**, `shader_model=103`), ni la
+signature de racine, ni un blob vide. La correction est identifiée : demander **wave32** à la traduction
+(la contrainte de taille de vague dans les propriétés DXIL / l'options de recompilation), et traiter le cas
+des programmes qui **dépendent** vraiment d'une vague de 64 — ces-là devront être réécrits en deux moitiés de
+32, et ce sont précisément les opérations cross-lane qui bornent le chantier des slots natifs (§6.1 bis).
+
+Ce que la passe montre aussi, et qui compte pour la methode :
+
+- **Mon lecteur de conteneur se trompe d'offsets.** Le blob sauvegarde (`GTA6_SHADER_SAVE`) commence par
+  `DXBC`, digest, puis `1`, **0xd144 (53 572 = la taille réelle)**, `6`, `0x38`, `0x48` : la taille declaree
+  est a `0x18`, pas a `0x20`. La ligne `container=…` du refus est donc fausse dans ses champs (version,
+  declared, parts) et doit etre re-basee sur le blob reel — le fichier sauvegarde en fournit un, testable.
+- **Le recensement des blocs natifs est inexploitable en I'etat** : la heuristique « mot = pointeur, mot
+  suivant = longueur » a accepte 105 862 lectures et ecrit 68 269 fichiers dans `cache\diaglocks`
+  (`distinct=41 338`). Ces nombres ne sont **pas** un nombre de shaders : ils disent que la description n'a
+  pas cette forme. Il faut la lire cote titre (les deux methodes sont appelees avec la meme structure :
+  `D3D12.X device version=0x20004`) avant d'en tirer un chiffrage.
+- La couche signale aussi, independamment : `CreateDescriptorHeap: NumDescriptors 2 097 152, but the limit for
+  shader visible view heaps is 1 000 000` — un tas de descripteurs demande au-dela du plafond de l'hote.
