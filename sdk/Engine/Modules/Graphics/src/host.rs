@@ -4327,6 +4327,36 @@ impl Host {
         })
     }
 
+    /// The highest shader model the host answers for this device, as its
+    /// number (60 to 67). A container built for a newer model is refused with
+    /// `E_INVALIDARG` and no other word, so a refused pipeline is logged
+    /// beside this answer.
+    pub(crate) fn shader_model(&self) -> u16 {
+        static MODEL: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+        *MODEL.get_or_init(|| {
+            let mut data = D3D12_FEATURE_DATA_SHADER_MODEL {
+                HighestShaderModel: D3D_SHADER_MODEL_6_7,
+            };
+            // SAFETY: the query writes its own structure of the given size.
+            let asked = unsafe {
+                self.device.CheckFeatureSupport(
+                    D3D12_FEATURE_SHADER_MODEL,
+                    (&raw mut data).cast(),
+                    size_of_val(&data) as u32,
+                )
+            };
+            let value = match asked {
+                Ok(()) => (data.HighestShaderModel.0 & 0xffff) as u16,
+                Err(e) => {
+                    tracing::warn!(error = %e, "the host would not answer the shader model");
+                    0
+                }
+            };
+            tracing::info!(shader_model = value, "the highest shader model of the host");
+            value
+        })
+    }
+
     /// Whether the host GPU supports the depth bounds test; logged once.
     pub(crate) fn depth_bounds(&self) -> bool {
         static BOUNDS: OnceLock<bool> = OnceLock::new();

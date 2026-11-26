@@ -159,42 +159,56 @@ copie, qui supprime déjà l'une des trois phases.
 
 Cible chiffrée : **≤ 150 Mo/frame**, soit 12,5 ms de bus — et un débit hôte qui cesse d'être à 2 Go/s.
 
-### 6.1 bis Les draws jetés : deux causes séparées, mesurées
+### 6.1 bis Les draws jetés : deux causes séparées, et l'arithmétique refaite
 
-Le contrôle `20261126-152907-ctrl-base` (fenêtre 240-350 s, 6 887 draws/frame) sépare ce que j'avais d'abord
-confondu. Sur **3 156 shaders traduits** dans la session, **six seulement** sont refusés, et ils le sont
-**chacun 31 à 33 fois** (138 refus au total) — pas des dizaines par frame.
+Sur le contrôle `20261126-152907-ctrl-base`, la fenêtre 240-350 s dure **23,0 s** avec une frame médiane de
+**377,7 ms**, soit **N ≈ 61 frames rejouées** (5 lignes de relevé de frame). Tout se recalcule sur ce N.
+
+| Compte | Valeur brute | Par frame (N = 61) |
+| --- | --- | --- |
+| Lignes de refus de création | 7 | **0,11** |
+| Lignes de compte de jets (même shader rappelé) | 138 | 2,26 |
+| Draws jetés (ligne de frame) | min 0, **médiane 327**, max 3 150 | — |
+| Appels du slot `0x218` | compteur ≥ **2 048** | ≥ 33 sur la session |
+| Appels du slot `0x1c8` | compteur ≥ **16 384** | ≥ 268 sur la session |
+
+Les compteurs des slots ne sont journalisés qu'aux puissances de deux : **2 048 et 16 384 sont des planchers**,
+pas des totaux. Les 3 156 lignes `shader translated` portent **3 156 hashes distincts** — c'est donc un nombre
+de shaders différents, pas d'appels : **pixel 1 171, compute 1 089, mesh 654, vertex 242**.
+
+**Cause 1, petite et bornée : sept shaders compute refusés**, pas six.
 
 ```
-compute 02384a60fda6f2d0  user_data=1 samplers=0   refuse 32x
-compute 2cc4c197ee29e291  user_data=3 samplers=1   refuse 33x
-compute 2da4beb386509b77  user_data=2 samplers=2   refuse 31x
-compute 369cbe906ea72764  user_data=1 samplers=0   refuse 32x
-compute 5dc3b25986622949  user_data=3 samplers=6   refuse  6x
-compute 6f225b641c5b0708  user_data=3 samplers=6   refuse  6x
+02384a60fda6f2d0   2cc4c197ee29e291   2da4beb386509b77   369cbe906ea72764
+5dc3b25986622949   6f225b641c5b0708   6b82bc7d22016cb5
 ```
 
-`CreateComputePipelineState` répond **`E_INVALIDARG` (0x80070057)** alors que la traduction a réussi (un
-`shader translated` par hash) et que **zéro** « host root signature refused » n'apparaît : ce n'est donc ni
-l'absence de bytecode (le chemin `code()` aurait produit un blob vide et le log l'aurait montré), ni la
-signature de racine. Les six portent des `samplers` différents (0, 1, 2, 6) : ce n'est pas la table de
-sondage. Le suspect est le **conteneur DXIL lui-même** — une brique que le pilote refuse pour du compute.
-Le diagnostic est mince : vidange de l'`ID3D12InfoQueue` avec `GTA6_D3D12_DEBUG=1` sur une passe, plus
-l'en-tête du conteneur (modèle de shader, version de programme) pour ces six hashes. À jouer quand tu
-veux une passe de plus ; aucune n'a été lancée pour ce document.
+Chacun est traduit une fois, créé une fois, et **refusé une fois** (`E_INVALIDARG`, 0x80070057) ; les 138
+lignes sont le compte de jets qui le rappelle frame après frame. Zéro « host root signature refused » : ni
+bytecode vide, ni signature de racine. La cause exacte reste **une hypothèse** tant que l'`ID3D12InfoQueue`
+n'a pas parlé. Le garde-fou demandé est posé : un **cache négatif** (`pipeline/host.rs::REFUSED`) empêche
+désormais de retenter ces créations chaque frame, et le refus est journalisé avec **la description du
+conteneur** (nouveau module `pipeline/dxilinfo.rs`, quatre tests : fourcc, digest, taille déclarée, nombre et
+offsets de parts, alignement 16 octets, premiers mots de la part DXIL) et **le shader model maximum répondu
+par l'hôte** (`Host::shader_model`). Le hors-ligne existe déjà : `GTA6_SHADER_SAVE=<dossier>` écrit chaque
+shader tel que le titre l'a donné (`.cdxil`) et tel que traduit (`.dxil`).
 
-**Le gros des ~340 draws jetés par frame n'est pas là.** Il vient de deux méthodes du device D3D12.X du
-titre, **slots `0x1c8` et `0x218`**, que la couche PC n'implémente pas : le contrôle compte **512 appels** au
-`0x218`, et le journal du moteur dit explicitement « the title goes without this pipeline ». Le paquet
-`mangrove` décrit ce que ces appels contiennent : une signature de racine, un bloc de 0x180 à 0x340 octets
-**en mémoire de carte (du code shader natif GFX10 précompilé)**, un bloc d'état de 0x118 à 0x1d8 octets,
-deux autres structures du titre — et **aucun conteneur DXBC**. Les écrire veut dire traduire des programmes
-GFX10 natifs et décoder ce bloc d'état : c'est un chantier, pas un correctif, et personne ne l'a fait sur PC.
+**Cause 2, la grosse : les deux méthodes du device D3D12.X, slots `0x1c8` et `0x218`.** La couche répond
+`E_NOTIMPL` et nullifie la sortie — « the title goes without this pipeline ». Les blocs pointés par ces
+descriptions mesurent, dans les lignes journalisées, **112, 152, 176, 188, 240, 320, 388, 396, 448 et 512
+octets** : des programmes de 100 à 200 instructions, le profil typique d'utilitaires (clears, copies,
+resolves, conversions, remplissages d'UAV) plutôt que de la géométrie.
 
-**Conséquence sur la méthode, inchangée :** quand ces pipelines seront acceptés, la géométrie reviendra et
-**la frame ralentira**. Ce ne sera pas une régression mais la mesure qui devient honnête — donc : corriger,
-re-baseliner, puis optimiser. Le petit poste (les six DXIL refusés) se traite en heures ; le gros (0x1c8 /
-0x218) se traite en semaines, et il doit être chiffré avant d'être commencé.
+**Ce qui n'est pas mesuré, et doit être dit :** aucun lien chiffré n'établit encore que les ≥ 2 048 échecs de
+création produisent les 327 draws jetés par frame — un PSO créé une fois est lié des centaines de fois, c'est
+plausible, ce n'est pas observé. Deux vérifications bornent la dépense avant tout chiffrage : **combien de
+blobs natifs distincts** (512 appels ne sont pas 512 shaders ; le comptage demande un relevé des blocs sous
+commutateur de diagnostic), et **ce que la voie mesh couvre déjà** — 654 shaders mesh sont traduits par le
+chemin ordinaire, donc une partie des pipelines du `0x218` existe peut-être ailleurs. L'interprétation CPU
+d'un shader est écartée d'office : elle ne tiendra jamais 33,3 ms.
+
+**Conséquence à assumer** : quand ces pipelines passeront, les draws reviendront et **la frame ralentira** —
+c'est de la correction visuelle, pas du gain. Donc : corriger, re-baseliner, puis optimiser.
 
 ### 6.1 ter Ce que le contrôle ne disait pas (compteur cassé, corrigé)
 
@@ -539,3 +553,7 @@ la visibilité du dépôt et l'absence d'artefacts binaires dans l'historique gi
 Ce document décrit un travail technique d'interopérabilité sur une copie détenue par
 l'utilisateur. Il ne constitue pas un avis juridique ; toute diffusion publique du projet
 demande une validation par un professionnel.
+
+## Regles de methode
+
+3. **Aucun diagnostic sans relire d'abord les limites connues** (`sdk\Docs\Engine\mangrove-README.md`, §Known limits) : la réponse y est souvent déjà.

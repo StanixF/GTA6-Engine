@@ -18,6 +18,34 @@ use windows::core::PCSTR;
 use super::{Shader, Translated};
 use crate::host::host;
 
+/// Host pipelines the driver refused, under the name the pipeline library
+/// knows their description by. A refusal is a property of the bytes handed
+/// over, not of a race: the same container is refused the same way in every
+/// run (measured on the seven compute shaders of the 26/11 control, refused
+/// identically in three runs). So a refused description is not asked for
+/// again, and the reason is logged once with what was given to the driver.
+///
+/// Answering without a pipeline is what the refusal already did; the cache
+/// only stops the same failing call from being made every frame.
+static REFUSED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn refused(name: &str) -> bool {
+    REFUSED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(name)
+}
+
+fn remember_refusal(name: &str) {
+    REFUSED
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name.to_string());
+}
+
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
 pub(crate) struct GraphicsState {
@@ -530,13 +558,19 @@ impl HostPipeline {
             )
         };
         if compute.is_some() {
+            let cs = code(0);
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 // SAFETY: a borrowed pointer the description never releases.
                 pRootSignature: unsafe { std::mem::transmute_copy(&root) },
-                CS: code(0),
+                CS: cs,
                 ..Default::default()
             };
-            let name = super::library::name("compute", &root_blob, &[&code_bytes(&code(0))], "");
+            let name = super::library::name("compute", &root_blob, &[&code_bytes(&cs)], "");
+            if refused(&name) {
+                // Asked for once, refused once: the driver refuses the same
+                // bytes the same way, so the frame does not pay for the try.
+                return None;
+            }
             let made = super::library::pipeline(
                 &name,
                 // SAFETY: the description points at live data.
@@ -547,8 +581,26 @@ impl HostPipeline {
             let pso = match made {
                 Ok(pso) => pso,
                 Err(e) => {
-                    tracing::warn!(error = %e, ?shaders, "host pipeline refused");
+                    // What was handed over, read from the container itself:
+                    // fourcc, digest, parts, offsets, alignment, the program
+                    // version the DXIL part declares, and the highest shader
+                    // model the host answered for this device.
+                    // SAFETY: `cs` names the bytes the description points at.
+                    let given = unsafe {
+                        std::slice::from_raw_parts(
+                            cs.pShaderBytecode.cast::<u8>(),
+                            cs.BytecodeLength,
+                        )
+                    };
+                    tracing::warn!(
+                        error = %e,
+                        ?shaders,
+                        shader_model = host.shader_model(),
+                        container = super::dxilinfo::read(given).describe(cs.BytecodeLength),
+                        "host pipeline refused"
+                    );
                     host.log_messages();
+                    remember_refusal(&name);
                     return None;
                 }
             };

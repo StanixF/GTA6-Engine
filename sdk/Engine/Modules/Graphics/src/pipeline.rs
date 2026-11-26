@@ -833,6 +833,7 @@ static FUNCTIONS: Table<24> = {
 };
 
 #[cfg(windows)]
+mod dxilinfo;
 pub(crate) mod host;
 #[cfg(windows)]
 mod library;
