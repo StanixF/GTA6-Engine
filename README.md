@@ -641,3 +641,30 @@ de passage, pas des tables de données ni du code. Ils ne départagent pas encor
 5. Un bloc de 0x180 **byteswappé** sauvé pour la vérification `llvm-mc`.
 
 Ni wave32, ni plages sales, ni present zéro copie pendant cette passe.
+
+### 6.1 septies Le recensement natif est jouable, et il est pessimiste
+
+Le paquet LLVM officiel Windows **ne contient pas la cible AMDGPU** (`clang -print-targets` : aarch64, arm,
+bpf, nvptx, riscv, wasm, x86 — pas `amdgcn`, pas de `llvm-mc` non plus). `llvm-objdump` refuse un fichier brut.
+La lecture des blocs se fait donc sous Linux (WSL, `llvm-mc` Debian 21.1.8, cibles `amdgcn` et `r600`
+présentes), et le script est dans le depot : `sdk/Tools/perf/gcn-census.py`.
+
+Resultat sur un echantillon de **200 blocs parmi 20 807** (blocs dumpes contenant la marque de fin de
+programme `s_endpgm`), avec `llvm-mc -triple=amdgcn -mcpu=gfx1030 --hex -disassemble` :
+
+- **300 678 instructions decodees, zero avertissement sur les 200 blocs** : ces blocs sont bien du GFX10
+  valide, en petit boutien natif (le bloc « mots inverses » ne se desassemble pas — c'etait mon hypothese
+  d'endianness, elle est fausse, et le bloc brut est le bon).
+- Mnemoniques les plus frequents : `v_mul_f32_e32` (41 206), `v_fmac_f32_e32` (21 063), `v_fma_f32` (15 884),
+  `s_waitcnt` (14 193), `v_add_f32_e32` (11 205), `s_code_end`, `v_mov_b32_e32` — ce sont des programmes de
+  calcul reels, pas des utilitaires de 20 octets.
+- **74 % des blocs contiennent du cross-lane verif** : `v_readfirstlane_b32` (977), `v_readlane_b32` (601),
+  `v_mov_b32_dpp` (467), `v_subrev_f32_dpp` (243), `v_add_f32_dpp` (148), `v_permlanex16_b32` (40). 39 %
+  touchent aussi au LDS ou a `s_barrier`.
+
+**Ce que ca decide :** le scenario pessimiste que tu decrivais est celui observe (74 % > 30 %). Traduire ces
+programmes ne peut pas etre une reecriture mecanique 1-pour-1 : chaque operation wave64 devient une sequence
+en deux moities de 32 voies avec echange par LDS, sur une carte qui est plafonnee a 32. Le chiffrage #18 est
+donc a poser en **mois**, avec perte de performance attendue — et il ne peut pas etre sur le chemin des
+30 FPS. Le point utile reste de savoir **combien de draws dependent de ces 20 807 programmes**, ce que la
+passe de diagnostic (dump brut de la description + compteur d'index hors plage) doit etablir.
