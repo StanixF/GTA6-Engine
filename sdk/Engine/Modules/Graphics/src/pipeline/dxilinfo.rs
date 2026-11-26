@@ -17,7 +17,7 @@
 //! driver refused is well-formed, how big it is and what it carries.
 
 /// The header's size, and where the offset table starts.
-pub(crate) const HEADER: usize = 36;
+pub(crate) const HEADER: usize = 32;
 /// A part's fourcc, word and size.
 const PART_HEADER: usize = 12;
 
@@ -104,12 +104,13 @@ pub(crate) fn read(bytes: &[u8]) -> Container {
         note(format!("fourcc {:?}", out.fourcc));
     }
     out.digest = bytes[4..20].iter().map(|b| format!("{b:02x}")).collect();
-    // Re-based on a real refused blob (26/11/2026, saved by GTA6_SHADER_SAVE):
-    // 0x14 is a spare word, 0x18 the version (1), 0x1c the whole size, 0x20 the
-    // part count, and the offset table starts at 0x24, right on the first part.
-    out.version = [word(bytes, 24).unwrap_or(0), 0];
-    out.declared = word(bytes, 28).unwrap_or(0);
-    out.parts = word(bytes, 32).unwrap_or(0);
+    // Read off a real refused blob (26/11/2026, saved by GTA6_SHADER_SAVE):
+    // 0x14 the version (1), 0x18 the whole size, 0x1c the part count, and the
+    // offset table at 0x20 — which lands the first part's fourcc exactly on
+    // the first entry. The 44 bytes this file first assumed were 12 too many.
+    out.version = [word(bytes, 20).unwrap_or(0), 0];
+    out.declared = word(bytes, 24).unwrap_or(0);
+    out.parts = word(bytes, 28).unwrap_or(0);
     if out.declared as usize != bytes.len() {
         note(format!(
             "declared {:#x} of {:#x} bytes",
@@ -201,11 +202,10 @@ mod tests {
         let mut b: Vec<u8> = Vec::new();
         b.extend_from_slice(b"DXBC");
         b.extend_from_slice(&[0xab; 16]);
-        u32s(&mut b, 0x647c_5828); // the spare word the real blob carries
-        u32s(&mut b, 1); // version
-        u32s(&mut b, declared); // the whole size, at 0x1c
-        u32s(&mut b, 2); // part count, at 0x20
-        u32s(&mut b, first as u32); // the table starts at 0x24
+        u32s(&mut b, 1); // version, at 0x14
+        u32s(&mut b, declared); // the whole size, at 0x18
+        u32s(&mut b, 2); // part count, at 0x1c
+        u32s(&mut b, first as u32); // the table starts at 0x20
         u32s(&mut b, second as u32);
         while b.len() < first {
             b.push(0);
@@ -320,6 +320,6 @@ mod tests {
         assert!(text.contains("DXIL/0x14"), "{text}");
         assert!(text.contains("dxil words 0x10006/0x4"), "{text}");
         assert!(text.contains("holds together"), "{text}");
-        assert_eq!(HEADER, 36);
+        assert_eq!(HEADER, 32);
     }
 }
