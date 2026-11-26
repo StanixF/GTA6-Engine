@@ -465,6 +465,12 @@ fn dump_native_blocks(slot: usize, calls: u32, description: *const u8, dir: &std
         .iter()
         .map(|c| u64::from_le_bytes(*c))
         .collect();
+    // The raw shape first, the reading after: the first call of each slot keeps
+    // its 128 description bytes on disk, undecoded, because guessing the pairs
+    // is what produced 68,269 unreadable files on the 26/11 pass.
+    if calls == 1 {
+        let _ = std::fs::write(dir.join(format!("description-{slot:#x}.bin")), bytes);
+    }
     let seen = SEEN.get_or_init(Default::default);
     for i in 0..words.len().saturating_sub(1) {
         let at = words[i] as usize;
@@ -479,6 +485,16 @@ fn dump_native_blocks(slot: usize, calls: u32, description: *const u8, dir: &std
             continue;
         }
         COUNTS[0].fetch_add(1, Ordering::Relaxed);
+        // One block, both byte orders, so the disassembly test does not depend
+        // on which reading of the console's words is right.
+        if calls == 1 && len >= 0x100 {
+            let _ = std::fs::write(dir.join(format!("first-raw-{len:#x}.bin")), &block);
+            let mut swapped = block.clone();
+            for each in swapped.as_chunks_mut::<4>().0 {
+                each.reverse();
+            }
+            let _ = std::fs::write(dir.join(format!("first-swapped-{len:#x}.bin")), &swapped);
+        }
         let hash = blake3::hash(&block).to_hex().to_string();
         let fresh = {
             let mut guard = seen.lock().unwrap_or_else(|e| e.into_inner());
