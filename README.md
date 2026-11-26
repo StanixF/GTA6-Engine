@@ -657,6 +657,39 @@ traduction ray tracing (0 ms CPU, visuel seul). **Il reste deux leviers mesurés
 2. **Le batch de refresh** : 7,9 Go re-vérifiés par frame dont 7 779 Mo que le write-watch dit inchangés —
    sauter la relecture des octets connus inchangés rend de la bande passante CPU, pas des ms de carte ; le
    gain de frame attendu dépend du poste « textures refresh » (44 - 46 ms/frame en régime établi).
+   **Complété par la lecture du code (27/11, 00:45)** : `Shadow::update` → `copy_stale`
+   (`shadow.rs:3419-3510`) ne copie déjà que les pages que le write-watch nomme écrites ; les 7,8 Go
+   « inchangés » ne coûtent pas de lecture, seulement les 30 ms/frame d'appels noyau (`2258 watches
+   30.20 ms`). Le levier est déjà en place ; il reste ~30 ms de syscalls, pas un goulot.
+
+### 6.2 septies Phase 4, première sonde : le present ne draine plus (27/11, 00:25)
+
+**Condition du report levée.** 6.2 quinquies avait clos les portes d'attente « avant que la charge GPU soit
+chiffrée par poste » — elle l'est (6.2 sexies : 205 ms de listes carte à 6 990 draws, 39 µs/draw). La sonde
+tourne donc avec `GTA6_LATE_WAIT=3` + `GTA6_ASYNC_PRESENT=1` (`20261127-002334-p4-overlap`, 360 s, binaire
+`729587a…`, réglages du titre par défaut) :
+
+| Poste (frame usuelle) | Contrôle (`233922-ft-control`, 6 990 draws) | Sonde (5 229 draws, scène plus légère) | Sonde, scènes légères (864-987 draws) |
+| --- | --- | --- | --- |
+| Frame | 346 ms | **314 ms** | **32 - 45 ms (22 - 30 fps)** |
+| Present, « lines and settling » | **332,0 ms** | **150,0 ms** | **0,0 ms** |
+| Submit thread au travail | 202,7 (préparer 156,3, attendre la carte 152,5) | 313,6 (préparer 142,2, attendre la carte 146,9) | 18 - 22 ms |
+| Listes carte, à son horloge | 205,0 ms en 225 | **207,0 ms en 208** | 4,7 ms en 6 |
+| Carte idle (derrière nous) | 108,5 (94,7) | 67,9 (51,2) | ~0 |
+| « presents go behind » | — | actif dès 23:23:37 | idem |
+
+**Ce que la sonde prouve.**
+1. **Le drain du present est mort** : 332 → 150 ms sur la frame lourde, **0 ms dans les scènes légères** —
+   les menus et le chargement tournent à 22-30 fps sur le binaire courant. La porte
+   `GTA6_ASYNC_PRESENT=1` (qui exige `GTA6_LATE_WAIT=3`) fait ce qu'elle annonce ; le titre ne s'est pas
+   arrêté (le crash du 18:03 n'était pas imputable au commutateur).
+2. **La frame lourde est maintenant lisible** : préparer (142,2) puis la carte (207,0) se recouvrent en
+   partie (carte idle 68), et le thread de soumission attend encore la carte 146,9 ms **en série dans sa
+   frame** — c'est le double-bufférisage des ressources de soumission (que la phase 4 vise) qui le retire.
+   Plafond de la scène à recouvrement parfait : **~210 ms ≈ 4,8 fps**.
+3. **Le 30 fps en scène lourde reste hors d'atteinte sans la résolution** : la carte seule porte 207 ms de
+   listes ; les diviser par six (pour 33 ms) demande la pièce 2 de `GTA6_RT_SCALE` — mise de côté sur ordre
+   (6.2 sexies). Le double-bufférisage, lui, vise les 314 → ~240 ms (+30 %).
 
 
 ### 6.3 Cause identifiée sur les textures
