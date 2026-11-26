@@ -71,27 +71,41 @@ Une chaîne séparée (`cache\perf-test\chain-stage-20261126.ps1`) rejoue `GTA6_
 `GTA6_GPU_DETILE_SETUP_TEST=2` (rien après le passe) puis `=3` (source shadow, sans plans) sur la même
 fenêtre. Si `texturesMs` retombe vers ~55 ms en stage 2 ou 3, la facture est attribuée aux plans ou au shadow,
 et le correctif est un cache de plans + une réutilisation de buffer — pas le compute.
-
 ## Discriminant de configuration (chaîne `ab3`, 26/11 13:51-13:04)
 
-Même binaire, mêmes touches, scène appariée (draws 4 755-5 093 contre 4 973 au contrôle, et volume de
-textures comparable : 142,2 Mo OFF contre 151,9/165 Mo) :
+Attention à la sémantique réelle des paliers, lue dans `detile.rs:131-139` (`setup_stage()` est borné à 1-4) et
+`texture.rs:2114-2180` : la condition est `setup_stage() < N`, donc `SETUP_TEST=2` **ne sort pas** avant la copie
+de source, il sort après ; `=3` construit les plans puis les jette ; `=4` (défaut) les conserve. Autrement dit
+mes runs « stage 2 » et « stage 3 » sont en réalité « source shadow sans plans » et « source shadow + plans jetés ».
+Cette correction annule l'idée que le surcoût viendrait de la simple lookup du passe.
 
-| Phase | commutateurs | fps | ms/frame | texturesMs | preparing | gpuMs |
+Même binaire `78836729…`, mêmes touches, scène appariée (draws 4 755-5 093 contre 4 973 au contrôle, volume de
+textures 142-165 Mo dans tous les cas) :
+
+| Phase | Ce que le chemin fait réellement | fps | ms/frame | texturesMs | preparing | gpuMs |
 |---|---|---|---|---|---|---|
-| OFF `133630-ab2-off` | detile 0 | 2,8 | 359,5 | 54,7 | 160,6 | 136,0 |
-| STAGE 2 `135126-ab3-stage2` | detile 1, setup 2 | 0,6 | 1 593,6 | **891,3** | 1 024,9 | 340,5 |
-| STAGE 3 `135738-ab3-stage3` | detile 1, setup 3 | 0,6 | 1 683,9 | **931,7** | 1 056,4 | 308,8 |
-| STAGE 4 (défaut) `132105` | detile 1, setup 4 | 0,4 | 2 372,8 | 598,4 | 872,8 | 285,4 |
-| STAGE 4 + sans attente `134243` | detile 1, async 1 | 0,6 | 1 794,8 | 415,7 | 606,8 | 130,2 |
+| OFF `133630` | detile CPU seul | 2,8 | 359,5 | 54,7 | 160,6 | 136,0 |
+| `135126` (SETUP 2) | passe + copie shadow de la source, plans abandonnés | 0,6 | 1 593,6 | 891,3 | 1 024,9 | 340,5 |
+| `135738` (SETUP 3) | + plans construits puis libérés | 0,6 | 1 683,9 | 931,7 | 1 056,4 | 308,8 |
+| `132105` (SETUP 4, défaut) | + plans conservés, detile GPU complet | 0,4 | 2 372,8 | 598,4 | 872,8 | 285,4 |
+| `134243` (SETUP 4 + `ASYNC_TEST=1`) | idem, attente de soumission supprimée | 0,6 | 1 794,8 | 415,7 | 606,8 | 130,2 |
 
-`GTA6_GPU_DETILE_SETUP_TEST=2` fait sortir de la branche **immédiatement après `host.detile_pass()`** :
-aucune copie shadow, aucun buffer de plan, aucun dispatch, et la texture reste traitée par le chemin CPU.
-Malgré ça le stade textures passe de 54,7 à 891,3 ms **à volume de textures quasi identique**. Le surcoût
-n'est donc ni le compute, ni les plans, ni la copie de source : il est dans l'échafaudage payé par texture
-pour entrer dans la branche. Le fait que stage 4 (chemin complet) mesure **moins** cher que stage 2/3 confirme
-que ce n'est pas le travail GPU qui coûte.
+Lecture des deltas :
 
-**Prochain geste, sans spéculation :** poser un chronomètre par texture dans la closure 2114-2184 (pass,
-shadow, plans, total) et compter les entrées par frame, avant la moindre ligne d'optimisation. Aucun gain de
-FPS n'est revendiqué ; le detile GPU reste hors par défaut.
+1. **Entrer dans la branche coûte ~+837 ms** (54,7 → 891,3) alors qu'aucun detile GPU n'est encore utilisé.
+   La cause lisible est `host.rs:6212-6231` : dès qu'une `Step::Texture` a `uses_gpu_detile()`, `late` devient
+   faux et la soumination n'est plus différée — le CPU attend la carte. Le run `ASYNC_TEST=1`, qui réautorise le
+   différé, rend 415,7 ms au lieu de 598,4 : **l'attente explique ~180 ms du chemin complet, mais pas le reste**.
+2. **Les plans ne coûtent que ~+40 ms** (891,3 → 931,7) : l'allocation par sous-ressource n'est pas le problème.
+3. **Le detile GPU complet fait gagner du CPU** (931,7 → 598,4 en texturesMs, malgré l'attente) : le calcul sur
+   carte remplace bien une partie du detile CPU. C'est le seul signal positif de la série.
+
+**Ce que ça change pour la suite, en chiffres :** la cible n'est pas « rendre le compute plus rapide » mais
+**supprimer l'obligation de synchroniser la soumination** — c'est-à-dire rendre la source du compute indépendante
+des rafraîchissements CPU (buffer GPU-résident au lieu du shadow copié par le CPU, `texture.rs:2125`), pour que
+`uses_gpu_detile()` n'interdise plus `late`. Tant que cette contrainte tient, le detile GPU reste perdant de
+~1 400 ms/frame, et il reste désactivé par défaut. Le nombre de textures concernées (une ligne de stage 13 par
+session) doit aussi être relevé : si le chemin ne traite qu'une texture, aucun gain d'échelle n'est possible.
+
+Aucun gain de FPS revendiqué dans ce document : toutes les mesures sont des régressions, et la vérification
+octet-à-octet n'a jamais été armée en jeu.
