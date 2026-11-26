@@ -621,9 +621,10 @@ pub(crate) fn is_skipped(this: This) -> bool {
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
-/// for want of a host pipeline (diagnostics).
+/// for want of a host pipeline (diagnostics). Returns whether the caller may
+/// still list detail for it (see [`note_why`]).
 #[cfg(all(windows, feature = "diagnostics"))]
-pub(crate) fn note_drop(this: This) {
+pub(crate) fn note_drop(this: This) -> bool {
     let why = if this.is_null() {
         Some("no pipeline set".to_owned())
     } else {
@@ -632,20 +633,60 @@ pub(crate) fn note_drop(this: This) {
             .map(|hash| format!("skipped shader {hash}"))
             .or_else(|| make::missing(&p.host))
     };
-    if let Some(why) = why {
-        note_why(why);
-    }
+    why.is_some_and(|why| note_why(&why))
 }
 
-/// Counts a draw or dispatch dropped for `why` (diagnostics).
+/// How many drops of one reason still get their detail listed, per window
+/// (the map restarts with every report, `take_drops`).
 #[cfg(all(windows, feature = "diagnostics"))]
-pub(crate) fn note_why(why: String) {
-    crate::capture::op(0, || format!("DROPPED {why}"));
+const DROP_DETAIL_MAX: u64 = 8;
+
+/// Counts a draw or dispatch dropped for `why` (diagnostics).
+///
+/// The counter stays exact. The return says whether this drop is still among
+/// the first [`DROP_DETAIL_MAX`] of its reason: callers hold their expensive
+/// work to that many — the root listing formats every argument and writes the
+/// capture log, and ~350 builder stages a frame were paying for their own
+/// report on every dispatch (26/11).
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) fn note_why(why: &str) -> bool {
     let mut drops = DROPS.lock().unwrap_or_else(|e| e.into_inner());
-    *drops
-        .get_or_insert_with(HashMap::new)
-        .entry(why)
-        .or_default() += 1;
+    let drops = drops.get_or_insert_with(HashMap::new);
+    let count = match drops.get_mut(why) {
+        Some(count) => {
+            *count += 1;
+            *count
+        }
+        // Allocates once per reason per window, not once per drop.
+        None => {
+            drops.insert(why.to_owned(), 1);
+            1
+        }
+    };
+    let detail = count <= DROP_DETAIL_MAX || detail_every_drop();
+    if detail {
+        crate::capture::op(0, || format!("DROPPED {why}"));
+    }
+    detail
+}
+
+/// `GTA6_DROP_DETAIL=1` restores the per-drop detail for every reason, so one
+/// binary answers the A/B of the bound instead of two builds (26/11).
+#[cfg(all(windows, feature = "diagnostics"))]
+fn detail_every_drop() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("GTA6_DROP_DETAIL").is_some_and(|value| value == "1"))
+}
+
+/// What [`note_why`] has counted for one reason, without taking the window
+/// (tests only: the report path takes the whole map).
+#[cfg(all(windows, feature = "diagnostics", test))]
+fn drops_count(why: &str) -> Option<u64> {
+    DROPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|drops| drops.get(why).copied())
 }
 
 /// The drops counted since the last call, most first (diagnostics).
@@ -971,6 +1012,36 @@ mod tests {
 
     use super::*;
     use crate::object::{S_OK, slot};
+
+    #[cfg(all(windows, feature = "diagnostics"))]
+    #[test]
+    fn a_drop_reason_counts_every_time_and_lists_only_the_first_eight() {
+        // The reason map is process-wide, so the key is unique to this run:
+        // another test thread may be counting its own reasons meanwhile.
+        // The switch caches process-wide in a OnceLock, so the bound cannot be
+        // toggled inside a running test process: with it set, every reason
+        // lists, and this test's premise is gone.
+        if std::env::var_os("GTA6_DROP_DETAIL").is_some_and(|value| value == "1") {
+            eprintln!("GTA6_DROP_DETAIL=1: every drop lists, the bound is not testable here");
+            return;
+        }
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock behind epoch")
+            .as_nanos();
+        let why = format!("test drop {nonce}");
+        let listed = (0..12).filter(|_| super::note_why(&why)).count() as u64;
+        assert_eq!(listed, super::DROP_DETAIL_MAX, "eight get their detail");
+        assert!(
+            !super::note_why(&why),
+            "a ninth pass of the same reason lists nothing"
+        );
+        assert_eq!(
+            super::drops_count(&why),
+            Some(super::DROP_DETAIL_MAX + 5),
+            "while the counter stayed exact through the thirteen"
+        );
+    }
 
     fn shaders(p: This) -> Vec<(&'static str, Vec<u8>)> {
         pipeline(p)

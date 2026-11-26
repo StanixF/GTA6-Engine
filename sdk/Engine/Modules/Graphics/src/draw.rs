@@ -2359,18 +2359,20 @@ impl State {
         if crate::pipeline::walk_held(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_why(
-                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)".to_owned(),
+                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)",
             );
             return;
         }
         // The ray-tracing structure builder's stages run all or none.
         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            // Counted every time, listed a few: this branch ran ~350 times a
+            // frame, and the listing formats every root argument and writes
+            // the capture log each time it is asked (26/11).
             #[cfg(feature = "diagnostics")]
-            {
-                crate::pipeline::note_why(
-                    "a stage of the ray-tracing structure builder, which is off".to_owned(),
-                );
+            if crate::pipeline::note_why(
+                "a stage of the ray-tracing structure builder, which is off",
+            ) {
                 self.list_dropped_roots([x, y, z]);
             }
             return;
@@ -2382,8 +2384,7 @@ impl State {
             );
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
-            {
-                crate::pipeline::note_drop(self.pipeline as This);
+            if crate::pipeline::note_drop(self.pipeline as This) {
                 self.list_dropped_roots([x, y, z]);
             }
             return;
@@ -3317,7 +3318,7 @@ impl State {
         if crate::pipeline::walk_held(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_why(
-                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)".to_owned(),
+                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)",
             );
             return false;
         }
@@ -3326,7 +3327,7 @@ impl State {
         const DISPATCH: u32 = 2;
         const MESH: u32 = 10;
         #[cfg(feature = "diagnostics")]
-        let why = |what: &str| crate::pipeline::note_why(format!("indirect kind {kind}: {what}"));
+        let why = |what: &str| crate::pipeline::note_why(&format!("indirect kind {kind}: {what}"));
         #[cfg(not(feature = "diagnostics"))]
         let why = |_: &str| {};
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
