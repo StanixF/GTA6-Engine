@@ -27,3 +27,23 @@ Avec `GTA6_GPU_DETILE_VERIFY_TEST=1`, aucune ligne « GPU detile stage 16: outpu
 ## Non mesuré
 
 Le regroupement des passes de hachage carte (`GTA6_CARD_REHASH_RUNS`), la session longue, et le détile asynchrone en jeu. Aucune amélioration de FPS n'est revendiquée ici.
+
+## Deuxième chaîne, même jour (contrôle frais + recouvrement asynchrone)
+
+Le premier contrôle OFF (13:03, 451,8 ms, 1 296 draws) jouait une scène dérivée. Un contrôle rejoué juste avant
+la phase asynchrone, sur le même binaire `78836729…`, mêmes touches, même sauvegarde (`20261126-133630-ab2-off`) :
+**2,8 fps / 359,5 ms, textures 54,7 ms, preparing 160,6 ms, 4 973 draws** — ce qui recoupe le contrôle du matin
+(3,0 fps / 335,7 ms / 51,4 ms / 4 996 draws) et confirme que la scène de référence est bien retrouvée.
+
+Phase `GTA6_GPU_DETILE=1` **avec** `GTA6_GPU_DETILE_ASYNC_TEST=1` (`20261126-134243-ab2-detile-async`) :
+**0,6 fps / 1 794,8 ms, textures 415,7 ms, preparing 606,8 ms, 24 draws/frame**, zéro retrait de device, aucun
+plantage. Ce commutateur n'est pas un detile asynchrone sûr : `host.rs` dit qu'il « permet délibérément le
+recouvrement dangereux » pour attribuer un crash à la soumission. Il supprime donc l'attente de fence, et le
+stade textures reste **7,6 fois plus cher** que le OFF.
+
+**Conclusion corrigée :** ce n'est pas l'attente qui coûte, c'est le travail de detile lui-même (plans, refresh de
+source, dispatch, aller-retour mémoire). Une version asynchrone bien ordonnée ne rattraperait pas l'écart. Avant
+de toucher au code, il faut mesurer le coût de chaque étape du detile GPU par texture (le stage 13 ne rend qu'une
+ligne par session : le chemin est rarement pris, donc le surcoût vient de ce qui l'entoure) et comparer au detile
+CPU sur la même texture. Le detile GPU reste hors par défaut ; la piste « source GPU-résidente » ne suffit plus
+comme explication unique.
