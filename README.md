@@ -444,6 +444,66 @@ disque** — écrasé à 16:21 puis 17:02, sans copie dans `cache\diag`. La cha�
 **repartir sur un contrôle frais** avec le binaire courant ; comparer à 359,5 ms / 4 973 draws du 15:29
 comparerait deux builds, pas deux réglages.
 
+### 6.2 quinquies Où le CPU dort vraiment : la ligne « usual frame »
+
+L'instrument existe déjà (`GTA6_FRAME_LOG=1`, module `framelog`), et une seule ligne répond à la question
+« compute-bound ou render-bound ? ». Deux runs du 26/11, même binaire `db2b44f6…`, mêmes `saves`, mêmes touches :
+
+| Poste | `174311-drop-bound` (26/11 17:43) | `175328-ab-drop-on-1` (17:53) |
+| --- | --- | --- |
+| Frame usuelle (moyenne de 16-17 non longues) | **326 ms** | **294 ms** |
+| Thread de rendu : temps **couru** | 5 ms (user 5, kernel 0) | 7 ms (user 6, kernel 1) |
+| — dans l'appel `present` | 322,8 ms (dont **lines and settling 315,4**, copy and show 7,4) | 291,2 ms (dont 282,4, copy and show 8,7) |
+| — pacing | 0,0 | 0,0 |
+| Thread de soumission : au travail | 168,3 ms (user 87,9, kernel 47,9) | 174,3 ms (user 97,4, kernel 46,9) |
+| — préparation / attente carte | 130,8 / 170,4 | 136,9 / 125,9 |
+| Carte : **idle** | **88,3 ms dont 80,7 derrière nous** | idem (ligne suivante du log) |
+| Carte : travail à son horloge | 205,5 ms en 209 listes « autres » + 17,1 en 6 (send-and-hash) + 10,8 en 7 (compare) | — |
+| Enregistrement, tous threads | 461,5 ms en 42 356 appels | — |
+
+Verdict sans ambiguïté : **le thread de rendu ne calcule pas, il dort.** Il court 5 à 7 ms par frame et passe
+**282 à 315 ms dans `present`, à « lines and settling »**. Le thread de soumission, lui, prépare 131-137 ms et
+attend la carte 126-170 ms. Et la carte est **idle 88 ms dont 81 « derrière nous »**. Les deux se regardent :
+lockstep d'une seule frame en vol, exactement ce que les compteurs Windows montraient (CPU ~45 %, GPU ~70 %).
+
+**Borné, pas à borneur : le rapport des jets ne se mesure pas.** La passe de contrôle `172526-ctrl-clamp`
+(373,0 → 409,8 ms, oscillante parce que ses caches Shader/PSO se remplissaient encore) et la chaîne
+`chain-dropdetail-20261126.ps1` (trois phases : détail par jet, borné, détail par jet) devaient trancher.
+Résultat : **phase 1 (détail par jet) 294 ms, phase bornée 326 ms** — l'ancien comportement est plus rapide que
+le nouveau, ce qui ne peut pas être un effet du changement : c'est le bruit de scène et d'état (±30 ms, ±10 %).
+**Gain du bornage : non mesurable, sujet clos.** Le code reste (il supprime une allocation et un verrou par jet,
+testé, `GTA6_DROP_DETAIL=1` rend l'ancien chemin) mais il n'est pas une optimisation. Les phases 2 et 3 de la
+chaîne sont mortes à 12 s et 2 s (`window closed: suspending the title`) : la relance 10 s après un
+`taskkill` déclenche l'arrêt documenté du titre — **une chaîne doit attendre 90 s entre deux sessions**, sinon
+elle ne mesure rien.
+
+**Ce qui est déjà construit, et ce qui manque.** Le moteur sait déjà envoyer sans attendre :
+
+| Porte | Défaut | Ce qu'elle fait |
+| --- | --- | --- |
+| `GTA6_LATE_WAIT` (stages 1-3, `host.rs:2449-2470`) | **3 quand le relay est actif** | les soumissions partent en « flights », réglées ensemble plus tard (`Host::settle`, `host.rs:6114-6135` : un seul `WaitForSingleObject` pour tout ce qui est en l'air) |
+| `GTA6_RELAY` (1-2, `relay_worker` `host.rs:3843`) | **2** | un thread atterrit les flights (fetch, compare, read-back, écritures de bas de pipe, fences) pendant que le thread de soumission prépare la suite |
+| `GTA6_ASYNC_SUBMIT=1` (`queue.rs:489-499`, `behind()`) | **1** | les listes sont préparées et envoyées par un thread `victory-submit` |
+| `GTA6_QUEUE2=1` | **1** | les fetchs de ce que les shaders ont écrit courent sur une file de copie |
+| `GTA6_ASYNC_PRESENT` (`queue.rs:108-140`, `present_behind()`) | **0 — jamais mesuré** | le present part **derrière** la file et **rend la main tout de suite** au lieu de drainer |
+
+C'est ce dernier point qui correspond au chiffre : `late_free_present()` (`host.rs:2512-2514`) est vrai au
+stage 3, donc le chemin « le present est envoyé lui aussi, rien n'est réglé ici » (`queue.rs:1409-1412`) existe
+déjà — **mais `present` consomme encore 282-315 ms en « lines and settling »**, c'est-à-dire dans
+`release_held_now` et les attentes qui l'entourent (`queue.rs:1402-1408`). Le test qui décide est donc sans
+code : **`GTA6_ASYNC_PRESENT=1`** sur le binaire actuel, 360 s, une seule phase, avec 90 s de repos avant et
+après, et la ligne « usual frame » comme juge (cible : « in the present call » qui tombe sous ~50 ms).
+
+**Le plafond, à dire avant de partir.** Recouvrement parfait = frame à `max(168,3 ms de nos threads ;
+233,4 ms de carte)` ≈ **233 ms**, soit **4,3 fps**. L'overlap vaut ~30 % (326 → 233 ms) et rien de plus : la
+carte travaille 205,5 ms dans les listes « autres » — le rendu réel du titre en 4K. **Les 33,3 ms de 30 fps ne
+viendront pas du recouvrement mais du nombre de texels**, donc la pièce 2 de `GTA6_RT_SCALE` (footprints et
+boîtes de copie) reste le seul chemin vers la cible, et le recouvrement est ce qui la rendra visible au lieu de
+la noyer. Ordre retenu : **1) `GTA6_ASYNC_PRESENT=1` mesuré ; 2) recouvrement documenté ; 3) pièce 2 de
+`GTA6_RT_SCALE` ; 4) plages sales** (20,8-36,4 ms de `WHY_STALE` = la mémoire du titre changeée sous les
+écritures des shaders, deuxième motif de sommeil). Ray tracing (#18) et traduction native : en attente, ils
+ajoutent de la charge dans une chaîne qui attend déjà.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
