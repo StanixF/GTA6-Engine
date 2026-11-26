@@ -1,0 +1,44 @@
+[package]
+name = "gta6"
+description = "Command-line front end: inspect, census, convert, run."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gta6-core.workspace = true
+gta6-pe.workspace = true
+gta6-loader.workspace = true
+gta6-platform.workspace = true
+gta6-shader = { workspace = true, features = ["host"] }
+gta6-title.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+memchr.workspace = true
+clap.workspace = true
+walkdir.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_UI_HiDpi",
+] }
+
+[features]
+# Debug-level logs and the debugging switches (frame capture, stack dumps,
+# the host debug layer, scripted keys). Off in a plain release build.
+diagnostics = [
+    "gta6-core/diagnostics",
+    "gta6-platform/diagnostics",
+    "gta6-loader/diagnostics",
+    "gta6-shader/diagnostics",
+]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "GTA6"
+path = "src/main.rs"

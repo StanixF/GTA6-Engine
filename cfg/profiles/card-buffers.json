@@ -1,0 +1,7 @@
+{
+  "description": "Smaller card-side search buffers. Experimental: watch VRAM and stability.",
+  "environment": {
+    "GTA6_CARD_BUFFERS_MIN_MB": "1",
+    "GTA6_CARD_BUFFERS_MB": "1024"
+  }
+}

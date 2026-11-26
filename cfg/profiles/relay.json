@@ -1,0 +1,6 @@
+{
+  "description": "Relay stage 2. Experimental: compare with baseline before adoption.",
+  "environment": {
+    "GTA6_RELAY": "2"
+  }
+}

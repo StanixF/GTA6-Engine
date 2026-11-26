@@ -1,0 +1,5 @@
+[alias]
+xtask = "run --quiet --package gta6-builder --"
+
+[build]
+target-dir = "../Build/rust"

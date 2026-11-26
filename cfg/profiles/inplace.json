@@ -1,0 +1,7 @@
+{
+  "description": "In-place title memory window. High-risk diagnostic profile; never use as a default.",
+  "environment": {
+    "GTA6_INPLACE": "1",
+    "GTA6_INPLACE_MB": "4096"
+  }
+}

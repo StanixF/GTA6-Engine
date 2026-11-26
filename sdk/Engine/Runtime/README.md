@@ -1,0 +1,227 @@
+# GTA VI native runtime
+
+`GTA6Runtime.exe` is the native Windows runtime for the Xbox Series build. It is deliberately small: the game
+executable is still missing from the package used here, so this directory contains the machinery that
+can be built and tested without it — the PE loader, the measured import shims, and the GPU/Vulkan test
+tools.
+
+## Build
+
+The normal path is the repository build script:
+
+```powershell
+powershell -File Tools/Build/build_runtime.ps1
+```
+
+It uses CMake + Ninja from Visual Studio when available, otherwise `cl.exe`, and writes
+`build\native\release\GTA6Runtime.exe` plus `GTA6TLS.dll` (the loader's TLS-index helper; it must stay next to
+the executable). The direct CMake path works too:
+
+```powershell
+cmake -S Engine/Runtime -B build/native/manual
+cmake --build build/native/manual --config RelWithDebInfo
+```
+
+Requirements: Windows x64, Visual Studio 2022 with the C++ desktop workload. The GPU tools need the
+Vulkan SDK; the runtime and CPU tests do not. The loader is x64-only and the PE mapper rejects any
+other machine.
+
+## Dry run
+
+```powershell
+GTA6Runtime.exe --dry-run <image.exe|image.dll> [--game-dir <package>]
+```
+
+The dry run maps the image and the bundled modules it imports, applies base relocations, binds every
+import through the shim registry, a host DLL, or another bundled module, parses exports, installs static
+TLS for the calling thread, applies section protections, and
+prints a per-module report. It does **not** call `DllMain`, TLS callbacks, or the entry point, so no
+code from the mapped images runs. TLS reserves its module index through the runtime's own
+`GTA6TLS.dll`, and host imports load system DLLs, as they did before.
+
+`GTA6Runtime.exe --init <image>` runs the same mapping and then `Loader::initialise()`: each module's TLS
+callbacks and each DLL's `DllMain(DLL_PROCESS_ATTACH)`, dependencies first. An EXE's entry point is not
+run.
+
+The report line is:
+
+```
+<name>  base=<addr> size=<image size> entry=+<rva>  shim=N host=N module=N unimplemented=N
+```
+
+Shim and unimplemented imports are listed by name. A non-zero `unimplemented` count is the useful
+signal: it names the next shim that is missing. The measured result for the 16 DLLs shipped in the
+package is recorded in the runtime-imports documentation.
+
+After the totals the report counts the unimplemented imports by return class, and marks the HRESULT ones in the list:
+
+```
+    UNIMPLEMENTED xgameruntime.dll!XUserAddAsync  [returns HRESULT]
+1 module(s) mapped, 1 unimplemented import(s)
+unimplemented by return policy: hresult=1 other=0
+```
+
+### Unimplemented imports at run time: `LEONIDA_UNIMPLEMENTED`
+
+An import with no shim, host function or bundled module is bound to a thunk. What a call to it does is set by the
+environment variable `LEONIDA_UNIMPLEMENTED`, read once per process:
+
+| value | a call to the thunk |
+|---|---|
+| `log` (default) | prints `[rt] unimplemented: dll!name` once and returns 0 in rax and xmm0. This is what the runtime always did. |
+| `fail` | the same, but returns `E_NOTIMPL` (`0x80004001`) for imports known to return an `HRESULT`, and 0 for all others. |
+| `stop` | on the first call prints the import, the caller's return address as `module+RVA`, and rcx, rdx, r8 and r9 as the game passed them; then breaks if a debugger is attached (continuing returns the `fail` value), else ends the process with exit code 3. |
+
+No mode writes to an out parameter: a function that fills one in on success leaves it as the caller had it. Under
+`log` an `HRESULT` function therefore returns `S_OK` with its outputs unset, which is why `fail` exists; with `fail`
+the caller sees an error and can take its own failure path. Any other value is reported and treated as `log`.
+
+Whether an import returns an `HRESULT` is decided by DLL and name alone (`classify_import` in
+`shims/registry.cpp`, where each entry names its source). The list is short on purpose and every entry was checked
+against the public Microsoft documentation: `D3D12Create*`/`D3D12Serialize*` and the D3D12 debug/experimental
+entries, `CreateDXGIFactory*` and two DXGI functions, `XGameRuntimeInitialize`, and the GDK families `XAsync*`,
+`XTaskQueue*`, `XUser*`, `XStore*`, `XGameSave*`, `XPackage*`, `XGameUi*` minus the functions the same pages document
+as `void`/`bool`/`int`. A function that is not on the list gets 0 under `fail`, exactly as under `log`.
+
+The thunk keeps the Win64 argument registers and the return address intact (it is entered by the game's `call`), and
+reaches a shared stub that saves them, so a floating-point caller still reads 0.0 from xmm0 and a debugger can unwind
+through it.
+
+## PE loader
+
+`src/pe_loader.cpp` maps x86-64 images at their preferred base, or elsewhere (with relocations) when
+that base is taken, copies headers and sections, applies `IMAGE_REL_BASED_DIR64` relocations, binds
+imports by name or ordinal, parses the export table, sets section protections, and registers the
+image's x64 unwind table (`.pdata`) with `RtlAddFunctionTable`, so exceptions raised in or passing
+through a mapped image are dispatched and stack walks can step over its frames. The table is validated
+first (entries in bounds, sorted and non-overlapping) and removed when the loader is destroyed. Modules
+are deduped by lower-case file name, so an import graph that reaches the same DLL twice maps it once.
+
+`load()` also installs static TLS for the calling thread. `__declspec(thread)` reads `TEB->ThreadLocalStoragePointer[_tls_index]`, which is a
+different index space from the `TlsAlloc` slots, and only the OS loader can allocate a module index.
+The runtime therefore ships a minimal `GTA6TLS.dll`; the loader reuses the index the OS assigns
+it, writes that index into the image's `AddressOfIndex`, and copies the image's TLS template into the
+slot. This reserves one index, so **one manually mapped TLS module can be live at a time**; a second
+one is rejected with an error instead of sharing the slot. Images without a TLS directory (or with an
+all-zero one) load normally.
+
+Current limits, by design:
+
+- `load()` runs no image code. Static TLS is data, not code. The TLS index helper is the runtime's own
+  `GTA6TLS.dll`; host imports still load system DLLs as before.
+- `--dry-run` never runs image code. `initialise()` runs process TLS callbacks and each DLL's
+  `DllMain(DLL_PROCESS_ATTACH)`, dependencies first, then installs the process-wide thread dispatcher.
+  Every subsequently created thread receives its own TLS block plus ordered TLS and `DllMain` thread notices.
+  `run_tls_callbacks()` remains the lower-level seam for explicit process/thread notifications. An EXE's entry
+  point is the caller's to run.
+- `load()` is transactional: a failed map, import bind, TLS setup, unwind registration or export parse removes the
+  failing module and every dependency newly mapped by the outermost load, in reverse order, and releases their TLS
+  slots. Cycles and shared imports already in the cache are retained, so the same load can be retried. Once
+  `initialise()` has installed thread notifications, the module graph is immutable: requests for an already cached
+  image still succeed, but mapping a new module is rejected. `load()`, `initialise()`, `shutdown()` and destruction
+  must stay on the Loader's constructing thread. `shutdown()` refuses process detach while notified game threads
+  remain and can be retried after they exit; unsafe destruction terminates the process with exit code 91 instead of
+  unmapping live code. A worker-first `exit()` is likewise a forced `ExitProcess`, not an orderly CRT-thread return.
+- The TOC of the game's RPF archives is encrypted and is not read here. The loader works on the PE
+  files and on any images the caller passes it.
+
+## Shims
+
+`shims/registry.cpp` holds the static tables. The current shims are:
+
+- `xmem.dll` — `XMemAlloc`, `XMemFree`, `XMemGetWorkingSetStatistics`, and the measured three-argument
+  `XMemVirtualQuery(process, address, out)`. Allocations are 64-byte aligned; the working-set and
+  virtual-query outputs fill the observed 64-byte structures and return `FALSE`/`0` on a null or bad
+  address.
+- `d3d12_xs.dll` — `D3D12SerializeVersionedRootSignature` and
+  `D3D12CreateRootSignatureDeserializer`, with the console root-signature high byte (`0x03000000`)
+  cleared on a copy before forwarding to the PC `d3d12.dll`. `D3D12XboxCreateDevice` wraps a device in
+  the measured-slot Xbox-ABI proxy: the host PC `ID3D12Device` by default, or the Vulkan-backed device
+  (`shims/d3d12_vulkan_device.cpp`) when `LEONIDA_D3D12=vulkan` is set and the runtime was built with the
+  Vulkan SDK and Python 3. The Vulkan device covers command submission, descriptor heaps, render-target and
+  depth views, committed resources and copies (uploads, readbacks, BC textures); see `docs/d3d12_vulkan.md`
+  section 3.2 for what is missing.
+
+The two serializer functions and `D3D12XboxCreateDevice` are the only `d3d12_xs` imports used by the
+shipped DLLs (measured; see `docs/design.md` and `docs/d3d12_vulkan.md`). The game executable's own
+imports are unknown until it is available.
+
+## Tests
+
+For a Visual Studio build, pass CTest the same configuration you built above.
+
+```powershell
+ctest --test-dir build/native/release -C RelWithDebInfo --output-on-failure
+```
+
+On Windows the build configures the CPU tests that do not need a GPU or game files, including the
+root-signature forwarding test (`root_sig_test`) and the clear-command test. The Vulkan tools are built
+when the Vulkan SDK is found:
+
+- `vk_harness` — hand-written RDNA2 shader programs on a real Vulkan device.
+- `vk_texture_test`, `vk_compute_test`, `vk_store_test` — texture, LDS/compute, and buffer-store paths.
+- `vk_command_replay_test`, `d3d12_com_test`, `d3d12_vulkan_device_test` — the D3D12 command path on
+  Vulkan: replay, the COM command objects, and the Vulkan device behind the Xbox-ABI proxy. Set
+  `LEONIDA_VK_VALIDATION=1` to run them under the Khronos validation layer.
+- `vk_pipeline_check <spirv dir> [cache.bin] [--jobs N] [--start I] [--count N] [--max-bytes N]` -
+  creates a shader module and, for compute shaders, a pipeline for every entry in the translator's
+  `index.json`; reports `MODULE FAIL` / `PIPELINE FAIL` per shader and a summary. `--max-bytes`
+  names and skips modules larger than the limit, which is how the corpus run works around the
+  driver's compile time on multi-megabyte ray-tracing shaders. The measured partial pass is in
+  [docs/pipeline_check.md](../docs/pipeline_check.md).
+
+`unimplemented_policy_test` builds a small image whose two imports bind to nothing and checks `log`, `fail` and
+`stop` on it: return values, untouched out parameter, xmm0 = 0, environment parsing, and (in a child process) the
+`stop` message with the caller's module+RVA and the argument registers. It also checks that the stub keeps the stack
+16-byte aligned at the call into the runtime, that rbx/rbp/rdi/rsi/r12-r15 and xmm6-xmm15 survive a call
+(`test/fixtures/abi_probe.asm`, MASM; skipped without `ml64`), and that `RtlVirtualUnwind` from inside the call walks
+back to the caller.
+
+The PE-loader and Bink-decode tests that need the retail package are optional: when
+`LEONIDA_GAME_DIR` (and, for Bink, `LEONIDA_MOVIE`) is unset they print `SKIP` and exit 0. They read
+the files in place and never copy or commit game data.
+
+## Current limits
+
+`GTA6Runtime.exe --run <exe> [-- args]` runs an executable's entry point inside the runtime (`shims/process.cpp` gives it its
+own command line and turns its `exit` into the end of the run); CTest's `run_tiny_game` does that with a stand-in game.
+The game does not boot yet. The missing executable blocks the import-driven work: the real device
+entry point, command-list/queue/fence extensions, `PresentX`, and most of the `xgameruntime` surface (an offline
+shim covers `XGameRuntimeInitialize`, device/console queries, `XTaskQueue` and `XAsync`; see `xgameruntime_test`). The
+D3D12-to-Vulkan design and the measured console ABI are in
+[docs/d3d12_vulkan.md](docs/d3d12_vulkan.md); the shader translator and its GPU checks are described
+in [docs/design.md](../../../reference/xcl-root/docs/design.md), and the differential-validation design is in the shader-validation
+work.
+
+No game data, keys, or extracted assets belong in this directory or in the repository.
+
+### Typed clear regression
+
+`clear_color_test` checks numeric UINT conversion and unchanged float clears without a GPU.
+`d3d12_clear_test` compares full/rectangle readbacks with Windows WARP across UNORM, SNORM, FLOAT, UINT and SINT
+render-target formats, plus depth and stencil clears. Fixtures are synthetic; no shaders or game data are needed.
+The GPU test runs explicitly, while the CPU test is registered in CTest.
+
+```powershell
+ctest --test-dir build/native/release -C RelWithDebInfo -R '^clear_color$' --output-on-failure
+$env:LEONIDA_VK_VALIDATION = '1'
+$env:VK_VALIDATION_VALIDATE_SYNC = '1'
+.\build\native\release\d3d12_clear_test.exe
+```
+
+### RGBA8 typeless RTV clear regression (phase 1)
+
+`typeless_rtv_test` checks typed-view recording and replay without a GPU. It is registered in CTest.
+`d3d12_typeless_rtv_test` compares synthetic full and rectangular clears with Windows WARP through explicit
+UNORM/SRGB/UINT RTVs on a one-mip, one-layer, single-sample 2D RGBA8 typeless resource. It checks descriptor
+snapshots, alternating view formats, SRGB with UAV resource usage, and invalid view rejection.
+Other typeless families, typed-resource casts, SINT/SNORM, mip/array expansion, MSAA and 3D views are not added.
+
+```powershell
+ctest --test-dir build/native/release -C RelWithDebInfo -R '^typeless_rtv$' --output-on-failure
+$env:LEONIDA_VK_VALIDATION = '1'
+$env:VK_VALIDATION_VALIDATE_SYNC = '1'
+.\build\native\release\d3d12_typeless_rtv_test.exe
+```
+
+RGBA8 typeless RTV clears support explicit UNORM/SRGB/UINT views of 2D mip slices and contiguous array-layer ranges, with sample count 1. Other format families, typed-resource casts, MSAA and 3D views are not expanded.

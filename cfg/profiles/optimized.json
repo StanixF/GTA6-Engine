@@ -1,0 +1,10 @@
+{
+  "description": "Combines the fork's measured candidates. Opt-in only; not a guaranteed FPS gain.",
+  "environment": {
+    "GTA6_RELAY": "2",
+    "GTA6_LATE_WAIT": "3",
+    "GTA6_WIDE_BACK": "1",
+    "GTA6_CARD_BUFFERS_MIN_MB": "1",
+    "GTA6_CARD_BUFFERS_MB": "1024"
+  }
+}

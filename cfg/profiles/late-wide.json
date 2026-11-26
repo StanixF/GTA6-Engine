@@ -1,0 +1,7 @@
+{
+  "description": "Late submission stage 3 and wide copy-back ranges. Experimental.",
+  "environment": {
+    "GTA6_LATE_WAIT": "3",
+    "GTA6_WIDE_BACK": "1"
+  }
+}

@@ -1,0 +1,30 @@
+# Game payload and user state: never versioned.
+/content/
+/cache/
+/saves/
+/logs/
+/crash_logs/
+/NVIDIA Corporation/
+/.cleanup-quarantine/
+
+# Published binaries and machine-local launcher state.
+/GTA6.exe
+/Launcher.exe
+/cfg/game_path.txt
+
+# Derived compiler and package output.
+/sdk/Build/
+**/target/
+**/build/
+**/out/
+*.pdb
+*.obj
+*.ilk
+*.exp
+*.lib
+
+# Editor and OS state.
+.vs/
+.vscode/
+Thumbs.db
+Desktop.ini

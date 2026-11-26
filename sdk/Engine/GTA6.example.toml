@@ -1,0 +1,19 @@
+# Copy to `GTA6.toml` and point it at YOUR files.
+# Every path must be OUTSIDE the repository; the tools refuse otherwise.
+# Environment variables (shown below) take precedence over this file.
+# GTA6_CONFIG selects a different config file.
+
+[paths]
+# Your own dump of Grand Theft Auto VI.     env: GTA6_GAME_DIR
+game_dir = 'D:\gta6-data\game'
+
+# Derived data. Default: %LOCALAPPDATA%\GTA6\cache.   env: GTA6_CACHE_DIR
+# cache_dir = 'D:\gta6-data\cache'
+
+# What titles save (persistent local storage), kept apart from the cache.
+# Default: %LOCALAPPDATA%\GTA6\data.   env: GTA6_DATA_DIR
+# data_dir = 'D:\gta6-data\data'
+
+# Other Xbox Series titles used to test platform-level code.
+# env: GTA6_TEST_TITLES (separated by ';')
+test_titles = []

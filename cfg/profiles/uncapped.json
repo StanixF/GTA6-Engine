@@ -1,0 +1,6 @@
+{
+  "description": "Diagnostic sans limite de FPS. Mesure le plafond réel du titre et du moteur sans modifier ses sauvegardes.",
+  "environment": {
+    "GTA6_NO_FPS_LIMIT": "1"
+  }
+}
