@@ -132,6 +132,28 @@ roadmap n'est pas attribuable), I/O disque et hard page faults par frame.
 binaire sont identiques. Un test `fsrQuality=4` a déjà été rendu inexploitable par un
 changement de scène.
 
+### 5.5 Profil hôte et capacités GPU
+
+Aucune cible GPU ne se choisit à la main : il n'existe ni `GTA6_GPU_TARGET` ni test d'identifiant de
+fabricant dans l'émission — 0 occurrence dans `sdk/Engine`. Le moteur suit les capacités déclarées par
+l'hôte, interrogées au lancement, et n'attend aucune intervention sur la carte. Trois lignes pour l'état
+réel de cet adaptateur.
+
+| Capacité | Source runtime | Effet sur l'émission | Statut |
+| --- | --- | --- | --- |
+| Voies max d'une vague | `D3D12_FEATURE_DATA_D3D12_OPTIONS1.WaveLaneCountMax`, lu `Graphics/src/host.rs:742`, transmis par `emit::set_host_max_wave` (`Shader/src/emit/lower.rs:1027`) | `HOST_MAX_WAVE` (`lower.rs:1023`) : `0` = inconnu, aucune forme spécifique hôte ; `32` laisse passer les programmes compute wave64 dont le cross-lane tient dans des moitiés de 32, au lieu d'être refusés (`lower.rs:1390`, `emit/mod.rs:377`, `emit/mod.rs:593`) | **Actif.** RTX 2060 : `host wave lanes min=32 max=32` (§6.1 quinquies). |
+| Arrondi 16 bits | Aucune interrogation de capacité : commutateur `GTA6_F16_NEAREST=1` (`lower.rs:1089`) | Les opérations 16 bits (`v_add_f16`, `v_mul_f16`, `v_cvt_f16_f32`) sont arrondies au plus près comme sur console au lieu du `f32tof16` de l'hôte — vers zéro sur NVIDIA, mesuré sur RTX 4070 (`lower.rs:1079`, `lower.rs:3540`). La somme 16 bits (`Lower::half_sum`) reste toujours exacte. | **Dans le code, absent des §5.1 à §5.2 jusqu'ici.** Coût annoncé par le source : une instruction de plus par opération 16 bits. **Jamais joué en session de jeu.** |
+| Taux d'ombrage variable (VRS) | Aucune | Aucune permutation VRS dans les PSO graphics. | **Inexistant** — 0 occurrence de `ShadingRate` dans `sdk/Engine` hors un test Vulkan (`Runtime/test/vk_pipeline_check.cpp:470`). Rien à activer, donc rien à valider. |
+
+Le profil hôte est déjà une donnée d'identité de compilation : `emit/mod.rs:219` mêle `host_max_wave()` à la
+clé avec la limite du tas de vues, la borne de boucle et l'option d'optimisation. Deux profils ne partagent
+donc pas le même cache, et un profil simulé donne une clé distincte — c'est le point d'appui de la validation
+hors ligne du §8.3.
+
+**Forme retenue, pas encore faite.** Ces capacités tiennent aujourd'hui dans une variable atomique globale et
+un commutateur d'environnement. Le passage à une structure `HostProfile` traversant le graphe de données est
+la refactorisation minimale : pas de module par fabricant, parce que la sortie est unique (DXIL, §8.3).
+
 ---
 
 ## 6. Performances et limites connues
@@ -365,6 +387,7 @@ L'ordre est fixé par les mesures, pas par l'intuition. **Ne pas réordonner san
 | 3 | **Cache PSO/shaders sur disque**, précompilé au chargement, jamais dans une frame. | Suppression des images à 5 231 ms. | PSO créées en frame = 0 en régime établi. |
 | 4 | **Réduire les ~52 000 appels** : tables de descripteurs cachées, barrières groupées. Paralléliser seulement ce qui reste. | 704 ms ne descend pas sous ~58 ms par la seule parallélisation. | Histogramme des appels par API avant/après. |
 | 5 | **Render scale coordonné** (pièces 1 et 2). | Conditionnel. | **Ne s'engage que si le contrôle prouve que le temps carte est majoritairement du pixel.** |
+| 18 | **Traduction des natifs GFX10 vers DXIL sur `HostProfile`** — le chantier numéroté #18 (§6.1 quater, §6.1 septies), sans ligne dans ce tableau avant aujourd'hui. Détail : §8.3. | **Conditionnel**, suspendu au croisement bloc↔draw. | Zéro refus `E_INVALIDARG` lié aux vagues sur le contrôle ; un même bloc source donnant un bytecode cohérent sous profil 32 et profil 64 simulés. |
 
 **Porte de sortie globale :** même contrôle après chaque étape. On s'arrête dès que la frame
 passe sous 33,3 ms. Il n'est pas nécessaire d'aller au bout des cinq étapes.
@@ -398,6 +421,50 @@ footprints viennent de la description que le titre croit avoir. Sur cible rédui
 dimensions de dispatch ni les index de pixels calculés par le titre. Un compute écrivant dans
 une UAV réduite avec un dispatch pleine taille ne produit pas d'erreur D3D12 : les écritures
 hors bornes sont jetées, les lectures renvoient zéro. Image fausse sans crash.
+
+### 8.3 L'étape 18 : un traducteur, pas deux backends
+
+**Double numérotation, à garder en tête.** Les étapes 0 à 5 du tableau ci-dessus sont le chantier
+performance hôte. « #18 » est le numéro du chantier de traduction native tel qu'il est nommé au §6.1 quater
+(« la prémisse #18 tient ») et à la fin du §6.1 septies. Ce sont deux listes différentes ; la ligne 18 du
+tableau ne remplace aucune des étapes 0 à 5.
+
+**Prérequis bloquant.** La passe de diagnostic du §6.1 sexies doit livrer le dump brut de la description :
+seul lui sait lier un bloc à un draw. Sans ce croisement, la part réelle des 20 807 programmes dans les
+327 draws jetés par frame reste inconnue, et le §6.1 septies a déjà rendu son verdict : c'est ce chiffre qui
+dira si #18 vaut des semaines ou ne mérite pas d'être commencé. **Règle de priorité posée ici :** si la
+catégorie A — cross-lane cher, 27,0 % de l'échantillon de 400 blocs — dépasse 10 % des draws critiques, #18
+passe avant les optimisations hôtes restantes ; sinon il reste secondaire. **Ce 10 % est une règle de
+décision, pas une mesure.**
+
+**Architecture retenue.** Un profil, pas un backend par fabricant. La sortie est unique : du DXIL émis en
+SM 6.6 (`emit/mod.rs:1`-4), l'hôte répondant 6.7 (§6.1 quater). Le module `Shader` porte **11 mentions de
+NVIDIA, dont une seule branche réelle** (`lower.rs:1381`, un hôte à 32 voies qui refuse `WaveSize(64)`) — les
+10 autres sont des commentaires. Dupliquer l'émission pour cette branche, c'est dupliquer les 26 322 lignes
+de `emit/` (28 632 avec `emit/bitcode/`) dont **12 155 pour `lower.rs` seul**. Le découpage retenu est donc :
+
+1. `sdk/Engine/Modules/Shader/src/host_profile.rs` (nouveau) centralise les capacités : `max_wave_lanes`
+   (déjà lu `host.rs:742`), `f16_rounding` (déjà `lower.rs:1089`), et les hypothèses aujourd'hui écrites en
+   commentaires dans `emit/lower.rs` — vagues ≤ 32 voies (`:1381`), `f32tof16` vers zéro (`:1079`, `:3540`),
+   `fcmp uno` non replié sous fast-math (`:3612`, `:3644`), indices de voies non consécutifs (`:3803`),
+   conversions vers une vue structurée qui renvoient zéro (`:10535`).
+2. `emit/mod.rs` et `emit/lower.rs` consultent ce profil ; les branches ad-hoc (`lower.rs:1390`,
+   `emit/mod.rs:377`, `emit/mod.rs:593`) y sont absorbées.
+3. `gfx10/` n'est pas touché (3 428 lignes : `mod.rs` 496, `opcodes.rs` 1 333, `fields.rs` 815,
+   `sp3.rs` 784) — c'est le côté source, l'axe de variabilité est du côté hôte.
+
+**Ce qui existe déjà pour la validation hors ligne.** `TEST_HOST_WAVE` (`lower.rs:1136`) et
+`TEST_F16_NEAREST` (`lower.rs:1085`) fixent le profil par thread en test, et la clé de compilation inclut déjà
+la vague hôte (`emit/mod.rs:219`). Rejouer les mêmes blocs source sous un profil AMD simulé à 64 voies ne
+demande donc aucune infrastructure nouvelle.
+
+**Porte de sortie.** Sur le contrôle du §5.4 : zéro refus `E_INVALIDARG` lié aux vagues (les sept compute
+nommés par l'`ID3D12InfoQueue` au §6.1 quater et §6.1 bis), et un même bloc source produisant un bytecode
+cohérent sous profil 32 et profil 64.
+
+**Non mesuré :** le croisement bloc↔draw ; l'exactitude de l'émulation cross-lane en session de jeu ;
+`GTA6_F16_NEAREST` jamais joué ; et le dépôt ne contient **aucune image de référence** pour comparer un rendu
+(audit nettoyage du 26 nov.).
 
 ---
 
@@ -684,3 +751,16 @@ mecanique avec une bibliotheque d'intrinseques emules pour le residu DPP/permlan
 pas mois par shader. Reste a connaitre **la part de ces 20 807 programmes qui participe reellement aux draws
 jetes** : c'est le croisement que seule la passe de diagnostic (dump brut de la description) peut donner, et
 c'est ce qui dira si #18 vaut des semaines ou ne merite pas d'etre commence.
+
+**Implication architecturale.** Le tri ci-dessus borne la difficulté au tier A — 27,0 % des blocs
+échantillonnés, `*_dpp`, `v_permlane*`, `ballot` — et le tier C n'est pas un mur : 0,5 % des blocs, et le LDS
+a un équivalent HLSL natif (`groupshared`, `diff_tests.rs:214`-`223`). Sur une carte à vagues de 64, ces
+opérations inter-voies n'ont pas besoin d'émulation ; sur une carte à 32 — le cas mesuré de la RTX 2060 —
+elles tiennent ou non selon que le programme reste dans des moitiés de 32, ce que le code sait déjà faire
+(`lower.rs:1025`-`1027`). L'audit de l'existant dit qu'aucune séparation stricte de ce genre n'existe : zéro
+`trait` dans `emit/` ni dans `gfx10/`, une variable atomique globale (`HOST_MAX_WAVE`, `lower.rs:1023`) et des
+hypothèses de pilote couchées dans des commentaires. **La solution retenue n'est donc pas un backend duplicata
+(`nvidia.rs` contre `amd.rs`) mais un profil hôte dynamique** : `HostProfile` injecte la taille de vague et le
+comportement d'arrondi dans le lowering, et une seule base de code sert toutes les architectures cibles.
+Portée, chemins et porte de sortie au §8.3. **Cette décision structurelle précède l'ouverture officielle du
+chantier #18**, qui reste conditionné au croisement ci-dessus.
