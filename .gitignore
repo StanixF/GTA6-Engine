@@ -14,8 +14,8 @@
 
 # Derived compiler and package output.
 /sdk/Build/
+/sdk/Engine/Runtime/build/
 **/target/
-**/build/
 **/out/
 *.pdb
 *.obj
@@ -23,7 +23,9 @@
 *.exp
 *.lib
 
-# Editor and OS state.
+# Editor, Python and OS state.
+__pycache__/
+*.pyc
 .vs/
 .vscode/
 Thumbs.db
