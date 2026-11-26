@@ -82,6 +82,57 @@ pub(crate) fn caps() -> (u64, u32) {
     })
 }
 
+/// The divisor the ceilings ask for, on a texture of this size: the smallest
+/// whole divisor that lands both sides under them. A ceiling that cannot be
+/// met by a whole divisor (2560 wide capped to 1920 asks for a third, and a
+/// third is not whole) is refused with a word - a smaller target that is not
+/// on a whole divisor would carry the title's undivided viewports, and that
+/// is the cropped frame of 26/11, not a feature. 0: no ceiling asked, or it
+/// is already met at the title's own size.
+pub(crate) fn caps_divisor(width: u64, height: u32) -> u32 {
+    let (cap_w, cap_h) = caps();
+    caps_divisor_from(width, height, cap_w, cap_h)
+}
+
+/// The same, with the ceilings given - the testable form.
+fn caps_divisor_from(width: u64, height: u32, cap_w: u64, cap_h: u32) -> u32 {
+    if cap_w == 0 && cap_h == 0 {
+        return 0;
+    }
+    if width <= cap_w.max(2) && height <= cap_h.max(2) {
+        return 0;
+    }
+    for divisor in 2..=4u32 {
+        let (w, h) = crate::grid::shrink(width, height, divisor);
+        if (cap_w == 0 || w <= cap_w) && (cap_h == 0 || h <= cap_h) {
+            return divisor;
+        }
+    }
+    static SAID: OnceLock<()> = OnceLock::new();
+    SAID.get_or_init(|| {
+        tracing::warn!(
+            width,
+            height,
+            cap_width = cap_w,
+            cap_height = cap_h,
+            "no whole divisor meets GTA6_RT_SCALE_WIDTH/HEIGHT; the title's size stays"
+        );
+    });
+    0
+}
+
+/// The divisor a texture of this size must live by: the render scale asked
+/// for, or the one the ceilings demand - whichever divides more. This, and
+/// not the ceilings applied to the size alone, is what a shrunk resource
+/// records, because every other step (viewports, scissors, copy boxes, read
+/// backs) keys on the divisor: a target made smaller without it is the
+/// cropped frame of 26/11.
+pub(crate) fn effective(width: u64, height: u32) -> u32 {
+    let asked = factor();
+    let ceilings = caps_divisor(width, height);
+    ceilings.max(asked)
+}
+
 /// The console's resource flags: 1 colour target, 2 depth target.
 const TARGET: u32 = 1;
 const DEPTH: u32 = 2;
@@ -108,11 +159,12 @@ pub(crate) fn eligible(
         && height >= SMALLEST_HEIGHT
 }
 
-/// The size a title texture of `width` by `height` gets on the card: the
-/// divisor, then the ceiling asked for by `GTA6_RT_SCALE_WIDTH`/`_HEIGHT`.
+/// The size a title texture of `width` by `height` gets on the card, by the
+/// divisor [`crate::rtscale::effective`] decided. The ceilings live there
+/// too: applied to the size alone they would shrink without a whole divisor
+/// and leave the title's viewports undivided.
 pub(crate) fn shrink(width: u64, height: u32, factor: u32) -> (u64, u32) {
-    let (cap_w, cap_h) = caps();
-    crate::grid::shrink(width, height, factor, cap_w, cap_h)
+    crate::grid::shrink(width, height, factor)
 }
 
 /// The textures made smaller, and by how much, keyed by the host resource.
@@ -347,5 +399,33 @@ mod tests {
         assert_eq!(of(address), 2, "a full-size note does not overwrite one");
         forget(address);
         assert_eq!(of(address), 1, "the address is free again");
+    }
+
+    #[test]
+    fn a_ceiling_becomes_a_whole_divisor_or_is_refused() {
+        use super::caps_divisor_from as from;
+        // 4K capped to 1920x1080: the divisor 2 lands exactly on the caps.
+        assert_eq!(from(3840, 2160, 1920, 1080), 2);
+        // 2560x1440 capped to 1920x1080: a third is not whole; the divisor
+        // 2 gives 1280x720, under the caps and on whole texels.
+        assert_eq!(from(2560, 1440, 1920, 1080), 2);
+        // 2560x1440 capped to 2000: divisor 2 gives 1280, under 2000.
+        assert_eq!(from(2560, 1440, 2000, 0), 2);
+        // A width ceiling alone.
+        assert_eq!(from(3840, 2160, 1920, 0), 2);
+        // Already under the caps: nothing to divide.
+        assert_eq!(from(1920, 1080, 1920, 1080), 0);
+        assert_eq!(from(1280, 720, 1920, 1080), 0);
+        // No ceiling asked.
+        assert_eq!(from(3840, 2160, 0, 0), 0);
+        // 5120 wide capped to 1920: divisor 3 gives 1706, under; 4 gives
+        // 1280. The smallest whole divisor that meets the cap is 3.
+        assert_eq!(from(5120, 2160, 1920, 1080), 3);
+        // Beyond the divisor range the ceilings are refused, not faked.
+        assert_eq!(
+            from(7680, 4320, 640, 360),
+            0,
+            "no divisor 12 exists to give"
+        );
     }
 }

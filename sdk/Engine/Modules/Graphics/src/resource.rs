@@ -2184,10 +2184,13 @@ fn host_texture_as(
     // texels, so the card shades a quarter (or a ninth) of what it shades
     // today. The passes that write them get divided viewports and scissors
     // (`crate::draw`), and the present stretches the result to the window.
-    // Unset, nothing here changes.
+    // The divisor is `effective` - the scale asked for, or the one the
+    // WIDTH/HEIGHT ceilings demand, whichever divides more: a target made
+    // smaller by anything else carries undivided viewports, the cropped
+    // frame of 26/11. Unset, nothing here changes.
     let scale = if crate::rtscale::eligible(d.dimension, d.flags, d.sample_count, d.width, d.height)
     {
-        crate::rtscale::factor()
+        crate::rtscale::effective(d.width, d.height)
     } else {
         1
     };

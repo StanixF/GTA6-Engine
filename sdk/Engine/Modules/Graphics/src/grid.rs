@@ -22,27 +22,15 @@ pub(crate) fn side(v: u32, factor: u32) -> u32 {
     ((v / factor) & !1).max(2)
 }
 
-/// The size a title texture of `width` by `height` takes on the card: the
-/// divisor, then the ceilings (`cap_width`, `cap_height`; zero means none).
-pub(crate) fn shrink(
-    width: u64,
-    height: u32,
-    factor: u32,
-    cap_width: u64,
-    cap_height: u32,
-) -> (u64, u32) {
+/// The size a title texture of `width` by `height` takes on the card, by the
+/// divisor alone. The ceilings (`GTA6_RT_SCALE_WIDTH`/`_HEIGHT`) are not
+/// applied here: a ceiling that shrank without a whole divisor would leave
+/// the title's viewports undivided on a smaller target (the cropped frame of
+/// 26/11), so the divisor they ask for is decided by
+/// [`crate::rtscale::effective`] and arrives here already whole.
+pub(crate) fn shrink(width: u64, height: u32, factor: u32) -> (u64, u32) {
     let w = side(width as u32, factor);
     let h = side(height, factor);
-    let w = if cap_width > 0 {
-        w.min(cap_width.max(2) as u32)
-    } else {
-        w
-    };
-    let h = if cap_height > 0 {
-        h.min(cap_height.max(2))
-    } else {
-        h
-    };
     (u64::from(w), h)
 }
 
@@ -121,19 +109,10 @@ mod tests {
     }
 
     #[test]
-    fn shrink_applies_the_divisor_then_the_ceilings() {
-        assert_eq!(shrink(3840, 2160, 2, 0, 0), (1920, 1080));
-        assert_eq!(shrink(3440, 1440, 4, 0, 0), (860, 360));
-        assert_eq!(
-            shrink(3840, 2160, 2, 1920, 1080),
-            (1920, 1080),
-            "a ceiling the divisor already meets"
-        );
-        assert_eq!(
-            shrink(2560, 1440, 1, 1920, 1080),
-            (1920, 1080),
-            "a ceiling binds even at factor 1"
-        );
+    fn shrink_applies_the_divisor_alone() {
+        assert_eq!(shrink(3840, 2160, 2), (1920, 1080));
+        assert_eq!(shrink(3440, 1440, 4), (860, 360));
+        assert_eq!(shrink(3840, 2160, 1), (3840, 2160), "off means off");
     }
 
     #[test]
