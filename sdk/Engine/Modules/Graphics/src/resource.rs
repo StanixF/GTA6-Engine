@@ -2180,6 +2180,22 @@ fn host_texture_as(
     d.layout = 0;
     d.alignment = 0;
     d.flags &= PC_FLAGS;
+    // `GTA6_RT_SCALE`: the title's big render targets are made with fewer
+    // texels, so the card shades a quarter (or a ninth) of what it shades
+    // today. The passes that write them get divided viewports and scissors
+    // (`crate::draw`), and the present stretches the result to the window.
+    // Unset, nothing here changes.
+    let scale = if crate::rtscale::eligible(d.dimension, d.flags, d.sample_count, d.width, d.height)
+    {
+        crate::rtscale::factor()
+    } else {
+        1
+    };
+    if scale > 1 {
+        let (width, height) = crate::rtscale::shrink(d.width, d.height, scale);
+        d.width = width;
+        d.height = height;
+    }
     // PC refuses depth targets that are also unordered-access (the console
     // allows both; the title's shadow maps ask for it).
     // The host copy loses the unordered access: shaders write a colour
@@ -2262,6 +2278,8 @@ fn host_texture_as(
         tracing::warn!(error = %e, desc = ?d, reserved, "no host texture");
     }
     if let Some(t) = &texture {
+        use windows::core::Interface as _;
+        crate::rtscale::note(t.as_raw() as usize, scale);
         crate::host::name(t, || {
             format!(
                 "texture {}x{} f{} flags {:#x}",
@@ -2560,6 +2578,8 @@ impl Drop for Resource {
         // A running submission may still read the host copy (and a depth
         // texture's colour twin).
         if let Some((host, twin)) = made {
+            use windows::core::Interface as _;
+            crate::rtscale::forget(host.texture.as_raw() as usize);
             crate::host::retire(host);
             if let Some(twin) = twin {
                 crate::host::retire(twin);

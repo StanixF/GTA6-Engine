@@ -60,6 +60,7 @@ pub mod queue;
 mod queue2;
 pub mod resource;
 pub mod root;
+mod rtscale;
 #[cfg(windows)]
 mod sampler;
 #[cfg(windows)]

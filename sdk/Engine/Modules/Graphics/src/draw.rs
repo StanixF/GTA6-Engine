@@ -800,6 +800,17 @@ impl State {
             crate::capture::note_target(record.resource);
             Some(host.dsv(texture, record.depth_desc().as_ref()))
         });
+        // Which grid this pass writes on: the targets are known now, and the
+        // viewports and scissors that follow are divided by the same number.
+        let mut factors: Vec<u32> = self
+            .targets
+            .iter()
+            .map(|&r| crate::rtscale::of(r))
+            .collect();
+        if self.depth != 0 {
+            factors.push(crate::rtscale::of(self.depth));
+        }
+        crate::rtscale::set_current(crate::rtscale::bound_factor(&factors));
         // SAFETY: an open list; the views were just made.
         unsafe {
             list.list.OMSetRenderTargets(
@@ -814,12 +825,57 @@ impl State {
     /// Viewports, scissors, the blend factor and the stencil reference: set
     /// on the host list at once, and kept for [`State::replay`].
     pub(crate) fn set_viewports(&mut self, list: &HostList, viewports: &[D3D12_VIEWPORT]) {
+        let scale = crate::rtscale::current();
+        if scale > 1 {
+            // The title named its rectangle on its own grid; the pass writes
+            // a smaller target, so the rectangle is divided by the same
+            // number and covers it whole.
+            let scaled: Vec<D3D12_VIEWPORT> = viewports
+                .iter()
+                .map(|v| {
+                    let (x, y, w, h) =
+                        crate::rtscale::viewport(v.TopLeftX, v.TopLeftY, v.Width, v.Height, scale);
+                    D3D12_VIEWPORT {
+                        TopLeftX: x,
+                        TopLeftY: y,
+                        Width: w,
+                        Height: h,
+                        MinDepth: v.MinDepth,
+                        MaxDepth: v.MaxDepth,
+                    }
+                })
+                .collect();
+            self.viewports.clear();
+            self.viewports.extend_from_slice(&scaled);
+            crate::draw::viewports(list, &scaled);
+            return;
+        }
         self.viewports.clear();
         self.viewports.extend_from_slice(viewports);
         crate::draw::viewports(list, viewports);
     }
 
     pub(crate) fn set_scissors(&mut self, list: &HostList, rects: &[RECT]) {
+        let scale = crate::rtscale::current();
+        if scale > 1 && !scissor_test() {
+            let scaled: Vec<RECT> = rects
+                .iter()
+                .map(|r| {
+                    let (left, top, right, bottom) =
+                        crate::rtscale::rect(r.left, r.top, r.right, r.bottom, scale);
+                    RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }
+                })
+                .collect();
+            self.scissors.clear();
+            self.scissors.extend_from_slice(&scaled);
+            crate::draw::scissors(list, &scaled);
+            return;
+        }
         self.scissors.clear();
         self.scissors.extend_from_slice(rects);
         if scissor_test() {
