@@ -186,7 +186,39 @@ impl Shader {
     pub(crate) fn translated(&self) -> Option<&Translated> {
         self.translated
             .get_or_init(|| {
+                // Which shaders bind views the host cannot host: the emitter
+                // clamps those indices to the null slot (`set_view_heap_limit`),
+                // so nothing fails at run time — but a shader that clamps reads
+                // nulls where it meant resources, and that is a different cause
+                // for a dropped draw than a missing pipeline. Named per shader,
+                // and written when GTA6_CLAMP_REPORT points at a directory.
+                let clamps_before = gta6_shader::emit::clamp_sites();
+                let samplers_before = gta6_shader::emit::sampler_clamp_sites();
                 let done = translate(&self.container);
+                let clamped = gta6_shader::emit::clamp_sites().saturating_sub(clamps_before);
+                let sampler_clamped =
+                    gta6_shader::emit::sampler_clamp_sites().saturating_sub(samplers_before);
+                if clamped != 0 || sampler_clamped != 0 {
+                    let count = {
+                        let mut guard = CLAMPED.lock().unwrap_or_else(|e| e.into_inner());
+                        *guard
+                            .entry(format!("{}:{}", self.stage, self.hash))
+                            .or_insert(0) += clamped + sampler_clamped;
+                        guard.len()
+                    };
+                    if count <= 4 || count.is_multiple_of(256) {
+                        tracing::info!(
+                            shader = format_args!("{}:{}", self.stage, self.hash),
+                            views = clamped,
+                            samplers = sampler_clamped,
+                            shaders_so_far = count,
+                            "a translated shader clamps view indices to the host's null slot"
+                        );
+                        if let Some(dir) = std::env::var_os("GTA6_CLAMP_REPORT") {
+                            write_clamp_report(std::path::Path::new(&dir));
+                        }
+                    }
+                }
                 // `GTA6_SHADER_SAVE=<dir>`: each shader as the title gave it (`.cdxil`) and as
                 // translated (`.dxil`), by the hash crash reports name it with
                 if let Some(dir) = std::env::var_os("GTA6_SHADER_SAVE") {
@@ -905,6 +937,24 @@ pub fn warm(stage: &'static str, container: &[u8], compute: bool) -> (bool, Opti
 #[cfg(windows)]
 pub fn save_pipeline_cache() {
     library::save(true);
+}
+
+static CLAMPED: std::sync::Mutex<std::collections::BTreeMap<String, u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Writes `shaders_with_clamped_views.json`: every shader whose translated code
+/// clamps at least one resource index to the host's null slot, with its count.
+fn write_clamp_report(dir: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dir);
+    let guard = CLAMPED.lock().unwrap_or_else(|e| e.into_inner());
+    let list: Vec<String> = guard
+        .iter()
+        .map(|(k, v)| format!(r#""{}":{}"#, k, v))
+        .collect();
+    let mut body = String::from("{\"shaders\":{");
+    body.push_str(&list.join(","));
+    body.push_str("}}");
+    let _ = std::fs::write(dir.join("shaders_with_clamped_views.json"), body);
 }
 
 #[cfg(test)]

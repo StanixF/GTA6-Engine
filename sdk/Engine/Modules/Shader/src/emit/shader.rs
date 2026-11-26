@@ -130,6 +130,28 @@ pub fn view_heap_limit() -> u32 {
     VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// How many view-index clamps the emitter has written, since the start. A shader
+/// that reads its views by index past the host's heap is not a bug at run time —
+/// it reads the null slot by design — but a title whose shaders clamp everywhere
+/// is binding resources the host cannot host, and what it draws then is not what
+/// it meant to. The count is read around each translation (`crate::pipeline`) to
+/// name the shaders affected, and it is what tells the dropped draws of the
+/// 26/11 control apart: missing pipelines, or links made null.
+static CLAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The same, for the sampler heap's own bound (2,048 on any host).
+static SAMPLER_CLAMPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// View-index clamps written so far.
+pub fn clamp_sites() -> u64 {
+    CLAMPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Sampler-index clamps written so far.
+pub fn sampler_clamp_sites() -> u64 {
+    SAMPLER_CLAMPS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) struct Shader {
     pub m: Module,
     pub t: Types,
@@ -392,6 +414,29 @@ impl Shader {
         )
     }
 
+    /// One resource index clamped to the host's null slot, as a `dx.op.binary`
+    /// UMin (a compare and select written here made the bitcode invalid). Takes
+    /// the limit for an argument, so the counter can be tested without moving
+    /// the process-wide [`VIEW_LIMIT`].
+    pub(crate) fn clamped_index(&mut self, block: usize, index: V, limit: u32) -> V {
+        if limit == 0 {
+            return index;
+        }
+        let null = self.m.i32(limit);
+        let i32t = self.t.i32;
+        let v = self.op(
+            block,
+            "binary.i32",
+            Attr::ReadNone,
+            i32t,
+            40,
+            &[index, null],
+        );
+        self.m.tag(v, super::bitcode::Tag::Clamp);
+        CLAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        v
+    }
+
     /// A descriptor heap handle, annotated with `props`; `nonuniform` when
     /// the index may differ between lanes (`NonUniformResourceIndex`).
     pub fn heap_handle(
@@ -404,21 +449,9 @@ impl Shader {
     ) -> V {
         // a view index past the host heap (`set_view_heap_limit`) reads its null slot instead
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
-        // (as `dx.op.binary` UMin: a compare and select emitted here made the bitcode invalid)
-        let index = if !sampler && limit != 0 {
-            let null = self.m.i32(limit);
-            let i32t = self.t.i32;
-            let v = self.op(
-                block,
-                "binary.i32",
-                Attr::ReadNone,
-                i32t,
-                40,
-                &[index, null],
-            );
-            self.m.tag(v, super::bitcode::Tag::Clamp);
-            v
-        } else if sampler {
+        let index = if !sampler {
+            self.clamped_index(block, index, limit)
+        } else {
             // A sampler heap has at most 2,048 samplers on any host: an
             // index past that (a number read from memory the host has not
             // got yet) stays inside the largest heap there is.
@@ -435,9 +468,8 @@ impl Shader {
                 &[index, last],
             );
             self.m.tag(v, super::bitcode::Tag::Clamp);
+            SAMPLER_CLAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             v
-        } else {
-            index
         };
         self.flags |= if sampler {
             flags::SAMPLER_HEAP

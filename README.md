@@ -301,6 +301,58 @@ Quatre chiffres manquent pour dimensionner la suite, et coûtent une passe chacu
 que le temps carte est majoritairement du pixel. **Porte de sortie : après chaque étape, le même contrôle
 est rejoué ; on s'arrête quand la frame passe sous 33,3 ms, sans devoir parcourir les six.**
 
+### 6.2 quater Compteur d'émission posé, passe à jouer ensuite
+
+Le contrôle du 26/11 15:29 refuse ~4,9 % des draws. Deux causes se séparaient mal : une pipeline absente, ou
+un index de vue que l'hôte ne peut pas héberger et que l'émetteur **clamp** vers le slot null
+(`set_view_heap_limit`). Le clamp est un choix de l'hôte, pas un échec : le shader tourne et lit des nulls là
+où le titre voulait des ressources. Sans compteur, les deux causes donnent le même « drawing without it ».
+
+Trois lignes se partagent l'explication (26/11) :
+
+| Ligne | Ce qu'elle dit |
+|---|---|
+| `host view heaps hold 1000000 views; view indices are clamped to the null slot at the end from the first shader on` | la borne choisie par l'hôte (`descriptor/host.rs::probe_view_limit`, une fois par processus) |
+| `a translated shader clamps view indices to the host's null slot` | **nouvelle** — une fois par shader concerné, les 4 premières puis 1 sur 256, avec `views=`, `samplers=`, `shaders_so_far=` |
+| `the title goes without this pipeline` | déjà présente — un refus, donc une pipeline absente |
+
+Les deux dernières séparent ce que le contrôle du 26/11 mélangeait : ~340 draws jetés par frame, dont
+**6 shader DXIL refusés** (`E_INVALIDARG`) et les slots `0x1c8`/`0x218` non implémentés. Si la liste des
+`shaders_so_far` recoupe celle des shader refusés, les draws jetés ne sont pas des liens nulls ; si elle sort
+d'autres noms, ces draws dessinent sans leurs ressources.
+
+Les compteurs d'émission (`CLAMPS` / `SAMPLER_CLAMPS` dans `emit/shader.rs`) s'incrémentent
+**au point où l'instruction `dx.op.binary` UMin est écrite**, pas au moment de lire l'index : un index sous la
+limite n'est pas compté. Le chemin est testé (`an_index_past_the_host_heap_is_clamped_and_counted`, 26/11),
+les deux cas joués. Deux bornes à lire avant de conclure :
+
+- `views` ne compte que sous `limit != 0` ; **`samplers` compte tout handle de sampler**, parce que le clamp à
+  2 047 est écrit sans condition. Un `samplers` élevé n'est pas un titre hors bornes, c'est un titre qui lie
+  des samplers.
+- Le compteur est global au processus ; si deux threads traduisent en parallèle, l'attribuation par shader est
+  approchée. Le nom (`stage:hash`) reste juste, le delta peut déborder de quelques unités.
+
+`GTA6_CLAMP_REPORT=<dossier>` écrit le détail par shader au moment du premier seuil. Le portes du crate au
+moment de cette note : **215 tests Shader + 216 Graphics, 0 échec**, `cargo fmt --check` propre,
+`cargo clippy --release --all-targets -p gta6-shader -p gta6-graphics --features diagnostics -- -D warnings`
+propre. La porte `--all-targets` du workspace entier, elle, est rouge pour trois lints **sans rapport** dans
+`sdk\Engine\Modules\Platform` (`kernel.rs:57` `unneeded_return`, `lifecycle.rs:517-518`
+`manual_c_str_literals`, clippy 1.98) — à régler dans son propre périmètre, pas ici.
+
+Le binaire de contrôle qui porte ces lignes se construit avec `cache\perf-test\build-diag.ps1`
+(`--profile diag --features diagnostics -p gta6`, toolchain 1.98.1, `CARGO_TARGET_DIR` = `sdk\Build\rust-diag`).
+Les binaires du 26/11 16:21 et 17:02 **ne les contenaient pas** (recherche de chaîne : `GPU detile stage 17`
+présente, `a translated shader clamps view indices` absente), et ils pesaient 21 652 992 octets pour les deux
+arbres — le fichier de `Build\rust-diag\diag` était une copie du build `debug`, pas un build `diag`. Le binaire
+`diag` reconstruit après 17:1x porte la ligne : **10 093 056 octets**, SHA-256
+`f1d13de6c7567f0156ddc34b2d475844fafd4078222b116b2996bcecae8d7cb3`. Aucune mesure prise avec l'un des deux
+précédents ne peut parler du clamp.
+
+Autre conséquence, à ne pas rater : le binaire `78836729…` des runs 13:36, 14:08 et 15:29 **n'existe plus sur
+disque** — écrasé à 16:21 puis 17:02, sans copie dans `cache\diag`. La chaîne détachée suivante doit donc
+**repartir sur un contrôle frais** avec le binaire courant ; comparer à 359,5 ms / 4 973 draws du 15:29
+comparerait deux builds, pas deux réglages.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe

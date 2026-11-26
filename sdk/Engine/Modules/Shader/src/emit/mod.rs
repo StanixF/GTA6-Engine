@@ -115,7 +115,7 @@ pub use sampler::StaticSampler;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS, SLOT_MEMORY,
     SLOT_STRIDES, SLOT_STRIDES_COUNT, USER_DATA_SPACE, USER_MEMORY_BASE, USER_VIEW_ADDRESS,
-    USER_VIEW_BIAS, set_view_heap_limit, view_heap_limit,
+    USER_VIEW_BIAS, clamp_sites, sampler_clamp_sites, set_view_heap_limit, view_heap_limit,
 };
 
 /// The loop limit without an override: 2^20.
@@ -1062,6 +1062,32 @@ mod tests {
         ];
         let e = stores_v1(&body).unwrap_err().to_string();
         assert!(e.contains("a carry-in from an untracked mask"), "{e}");
+    }
+
+    /// An index past the host's heap becomes a clamp, and is counted, without the
+    /// test touching the process-wide [`VIEW_LIMIT`].
+    #[cfg(windows)]
+    #[test]
+    fn an_index_past_the_host_heap_is_clamped_and_counted() {
+        let before = super::shader::clamp_sites();
+        let mut s = Shader::new(true);
+        let block = s.entry;
+        let high = s.m.i32(4_000_000);
+        let clamped = s.clamped_index(block, high, 1_000_000);
+        assert_ne!(
+            clamped, high,
+            "the handle reads the clamped index, not the title's"
+        );
+        assert!(
+            super::shader::clamp_sites() > before,
+            "and the emitter counted it"
+        );
+        let small = s.m.i32(7);
+        assert_eq!(
+            s.clamped_index(block, small, 0),
+            small,
+            "no limit: the index is left alone"
+        );
     }
 
     /// A pixel shader writing a constant colour.
