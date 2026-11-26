@@ -29,7 +29,15 @@ Raccordement :
 
 `GTA6_RT_SCALE` accepte maintenant les deux écritures — multiplicateur (`0,5`, `0,25`) ou diviseur (`2`, `3`, `4`) — et `GTA6_RT_SCALE_WIDTH`/`_HEIGHT` posent un plafond en texels. Les quatre noms sont enregistrés par `cache\perf-test\run-direct-diag.ps1`. Un recensement optionnel (`GTA6_COPY_CENSUS=1`) compte les copies qui landraient sur une cible réduite ; ses chiffres sont dans le README §6.2 ter (28 Mo/frame sur 159,3, soit 17,6 %, sur une seule cible 2560×1440).
 
-**Première tentative à `0,5` : non concluante.** Run `20261126-183910-rtscale-05` (binaire `ddd899245bc7de24`, 360 s, mêmes `saves`, mêmes touches) : `render targets made smaller for the card factor=2` bien journalisé, **mais la session n'est jamais entrée en jeu** — 17 lignes de frame, **25 draws au maximum** (contre ~5 700 en jeu), copies 5,3 MB/frame contre 118,9, carte à 0,3 ms de travail, et deux à trois secondes de halte (`1 251,9` et `2 132,0 ms`). `device removed` : 0 ; `cropped on a shrunk target` : 0. Aucune conclusion de performance n'est donc possible : le critère « frame < 100 ms en jeu » n'a pas été mesuré, faute de jeu. Une chaîne en deux bras (`cache\perf-test\chain-rtscale.ps1`, contrôle à `1` puis `0,5`, 420 s, six touches, 90 s de repos) départage « le facteur 2 empêche le monde de charger » de « cette session n'a simplement pas chargé ».
+**Chaîne de départage jouée (26/11 18:41-18:52, `chain-rtscale.ps1`, même binaire `ddd899245bc7de24`, mêmes `saves`, six touches, 90 s de repos) : le facteur 2 casse l'hôte.**
+
+| Bras | Issue |
+| --- | --- |
+| `rt1-control` (facteur 1) | **entre en jeu** : fenêtre t=250-420 s, 30 lignes de frame, médiane **342,6 ms / 2,9 fps**, draws 5 197, attente carte 135,3 ms, copies 120,7 MB, textures 91,3 ms ; `usual frame` 311 ms |
+| `rt2-half` (facteur 2) | **échec matériel à ~90 s** : `host GPU failure: a host command list did not close (0x80070057): a command recorded into it was invalid`, dernière ligne avant la panne = un read-back `1x1 f2`, draws plafonnés à 21, jamais entré en jeu |
+| `rt2-debug` (facteur 2 + couche de debug) | relancé 20 s après une session tuée : le titre s'arrête à 37 s avant de produire l'erreur - la règle des 90 s avait été enfreinte, mesure perdue |
+
+Donc **la Phase 1 n'est pas validée** : à `0,5` il n'y a pas de mesure de frame possible, il y a une commande invalide. Le correctif doit être trouvé avant toute revendication de gain, et la reproduction avec la couche de debug (`GTA6_D3D12_DEBUG=1`, qui nomme l'appel fautif) est relancée dans les règles. Ce qui est sûr déjà : le chemin `copy_texture_region`/`read_back` branché aujourd'hui **ne change rien à facteur 1** (le contrôle entre en jeu normalement, mêmes chiffres que les runs du début de soirée), donc le branchement n'est pas régressif — c'est la combinaison « cible réduite + copie » qui produit l'appel invalide.
 
 Viennent ensuite, dans l'ordre prévu : la parallélisation de l'enregistrement (~52 000 appels et 704 ms par frame, répartis sur les threads), puis la résidence des textures (envoyer une fois, ne renvoyer que les pages sales — l'ouverture directe de la RAM du PC comme mémoire de carte, `GTA6_INPLACE=2`, a été mesurée perdante : attente carte 139,5 → 394,1 ms).
 
