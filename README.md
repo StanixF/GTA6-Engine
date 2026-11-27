@@ -1031,6 +1031,37 @@ sortir le refresh CPU de l'échine vers une carte à 36,9 ms occupée sur 184.
   exposé). Le levier suivant doit d'abord VENTILER ce poste (compteurs par étape dans
   le refresh) avant qu'on l'attaque.
 
+### 6.2 nonagesimus tertius La ventile du refresh textures : 42 des 50 ms sont du hachage, lire et détiler ne sont rien (27/11, 12:40)
+
+Compteurs par étape posés dans le refresh (`REFRESH_STEPS`, `stepped()`,
+`texture.rs`) : lecture (`copy_mapped`/`read_into`), hachage (blake3), détil.
+La ligne de frame dit maintenant « the work is X ms reading, Y ms hashing,
+Z ms detiling ». Run `rt4-win-instr` (`20261127-080422`, rt4 + fenêtres) :
+
+- refresh total 48,6-53,5 ms/frame (comme avant, la ventile ne coûte rien) ;
+- **hachage 41,2-44,4 ms** — le poste entier ;
+- lecture 0,0-1,8 ms (le chemin court-circuite avant de lire quand le watch ne
+  nomme rien, et le chemin en place lit DANS le hachage) ;
+- détil 0,0-0,1 ms.
+
+Donc les 50 ms du refresh, c'est blake3 sur ~141-148 Mo/frame
+(`texturesMB`), à ~3,3 Go/s — et ~99 % de ces octets ne changent pas (le
+changé mesuré est ~1,8-2 Mo). La théorie « le blake3 est le refresh » est
+**ressuscitée** par la ventile directe ; le plat du fasthash (`nonagesimus
+bis`) reste inexpliqué (essai sous marche, jamais repris proprement).
+
+La chaîne de cause : nos copy-back atterrissent chaque frame ~48 Mo de bytes
+IDENTIQUES dans la mémoire du titre → le watch nomme ces pages à chaque frame →
+le refresh re-hache les textures entières nommées (~141 Mo) → hachage identique
+→ détil sauté, mais les 42 ms sont payées. Le levier racine est au landing :
+**ne pas écrire les pages déjà identiques** (le watch ne nomme plus, le
+refresh court-circuite, le hachage meurt). La comparaison coûte la lecture des
+seules pages atterries (~48 Mo, memcmp plus rapide que blake3), pas des 141 Mo.
+
+La run elle-même est polluée par la dérive (médiane 270,3 sur 280-350 contre
+192,5 à 07:08, mais min 180,6 contre 177,5 — les meilleures frames sont
+égales, l'instrumentation est innocente) ; la ventile, elle, est robuste.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe

@@ -262,7 +262,7 @@ pub(crate) fn verify_detile() {
 /// memory was written, not that its contents changed: our own copy-back
 /// writes can mark a texture again while leaving every byte as it was.
 fn hash_changed(last: &Last, bytes: &[u8]) -> Option<blake3::Hash> {
-    let hash = blake3::hash(bytes);
+    let hash = stepped(1, || blake3::hash(bytes));
     (last.hash != Some(hash)).then_some(hash)
 }
 
@@ -270,7 +270,7 @@ fn hash_changed(last: &Last, bytes: &[u8]) -> Option<blake3::Hash> {
 /// partial staging contents, so it must be tried again rather than hidden by
 /// the hash of bytes that were never fully detiled.
 fn commit_detile(last: &mut Last, hash: blake3::Hash, detile: impl FnOnce() -> bool) -> bool {
-    if !detile() {
+    if !stepped(2, detile) {
         // Staging may now mix old and new contents. Keeping the old hash
         // would hide a repair if the title reverted to those old bytes.
         last.hash = None;
@@ -299,7 +299,7 @@ fn commit_partial_detile(
         last.asked = 0;
         return false;
     }
-    let hash = blake3::hash(bytes);
+    let hash = stepped(1, || blake3::hash(bytes));
     if last.hash == Some(hash) {
         return false;
     }
@@ -583,6 +583,23 @@ fn waited<T>(slot: usize, f: impl FnOnce() -> T) -> T {
     if slot == 2 {
         crate::framelog::add(crate::framelog::T::RefreshStillUs, us);
     }
+    out
+}
+
+/// Microseconds a frame's texture refreshes spent working, all threads, by
+/// step: [0] reading title memory (through the kernel or in place, as the
+/// path goes by it), [1] hashing it, [2] detiling it into the staging
+/// buffer. What the frame line's refresh waits are not is the work; this
+/// says how the work splits (host.rs's refresh line).
+pub(crate) static REFRESH_STEPS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// `f`'s result, its time added to [`REFRESH_STEPS`]' place `slot`.
+fn stepped<T>(slot: usize, f: impl FnOnce() -> T) -> T {
+    let started = std::time::Instant::now();
+    let out = f();
+    let us = started.elapsed().as_micros() as u64;
+    REFRESH_STEPS[slot].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
     out
 }
 
@@ -1739,7 +1756,9 @@ impl Staging {
                 // in the texture's memory, and only the volume after it is
                 // cut by this path (hash, detile, upload per subresource).
                 let due = with_read(size, |read| {
-                    crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false);
+                    stepped(0, || {
+                        crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false)
+                    });
                     #[cfg(feature = "diagnostics")]
                     crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
                     let mut due = 0usize;
@@ -1756,11 +1775,11 @@ impl Staging {
                             // memory. Nothing to refresh.
                             continue;
                         }
-                        let hash = blake3::hash(&read[a..b]);
+                        let hash = stepped(1, || blake3::hash(&read[a..b]));
                         if last.hashes[i as usize] == Some(hash) {
                             continue;
                         }
-                        if self.detile_from(read, i as usize) {
+                        if stepped(2, || self.detile_from(read, i as usize)) {
                             last.hashes[i as usize] = Some(hash);
                             self.mark_dirty_sub(i as usize);
                             #[cfg(feature = "diagnostics")]
@@ -1782,7 +1801,9 @@ impl Staging {
             // Read through the copy, which stands unmapped pages: memory of
             // big pools is too slow to ask page by page.
             let changed = with_read(size, |read| {
-                crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false);
+                stepped(0, || {
+                    crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false)
+                });
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
                 let Some(hash) = hash_changed(last, read) else {
@@ -1869,7 +1890,9 @@ impl Staging {
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
             let changed = with_read(size, |read| {
-                crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false);
+                stepped(0, || {
+                    crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false)
+                });
                 commit_partial_detile(
                     last,
                     read,
@@ -1886,7 +1909,7 @@ impl Staging {
         }
         if through_copy() {
             return with_title(self.memory, size, |tiled| {
-                let hash = blake3::hash(tiled);
+                let hash = stepped(1, || blake3::hash(tiled));
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
                 if last.hash == Some(hash) {
@@ -1904,7 +1927,7 @@ impl Staging {
         // SAFETY: committed memory of the texture's layout size, and it
         // stays committed while `_mapped` is held.
         let tiled = unsafe { std::slice::from_raw_parts(self.memory, size) };
-        let hash = blake3::hash(tiled);
+        let hash = stepped(1, || blake3::hash(tiled));
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
         if last.hash == Some(hash) {
@@ -1928,10 +1951,10 @@ impl Staging {
     fn refresh_unlocked(&self, last: &mut Last, size: usize) -> usize {
         use std::sync::atomic::Ordering::Relaxed;
         let read = with_read(size, |read| {
-            if !crate::host::read_into(self.memory, read) {
+            if !stepped(0, || crate::host::read_into(self.memory, read)) {
                 return false;
             }
-            let hash = blake3::hash(read);
+            let hash = stepped(1, || blake3::hash(read));
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
             if last.hash != Some(hash) {
