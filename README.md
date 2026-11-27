@@ -873,6 +873,33 @@ n'est pas tombée dans un creux. Correction du verdict du premier run : le levie
 ~18 ms/frame, pas 0. Leçon de méthode gravée : un seul run candidat ne tranche jamais —
 les chemins varient de ±7 % de draws ; comparer à draws égaux ou prendre un deuxième run.
 
+### 6.2 quindecies L'horloge de la carte : la frame est un pipeline en série, la carte n'est pas saturée (27/11, 06:45)
+
+Reconnaissance « GPU d'abord » : le moteur a DEUX instruments GPU ignorés jusqu'ici —
+`cardmeter.rs` (actif par défaut en diagnostics : un couple d'horodatages par liste,
+résolu dans le log de frames) et `GTA6_GPU_TIMING` (horodatage par commande, invasif :
+chaque liste part seule, ce qui change la frame). Les lignes « usual frame » du
+framelog (`stderr.log` du run, ~68 par run) portent l'horloge de la carte par kind :
+`our send-and-hash lists` (Sync : copies remontées en mémoire carte + rehachage des
+pièces), `our compare lists` (Check : comparaison des pièces après soumission), `all
+other lists` (les listes du titre), `idle`.
+
+Ce que l'horloge dit (runs du jour, intervalles en jeu) : la carte a **35-50 ms
+d'inactif** par frame — elle n'est pas le goulot ; les listes du titre coûtent 110-160
+ms, nos listes Sync+Check **17-24 ms** (5-6 listes de chaque par frame), et le thread de
+submit **memcpy 63-185 Mo/frame** (les copies d'ombres, côté CPU, à la soumission) avec
+93-202 ms à attendre la carte. La frame est donc un pipeline en série — préparer,
+soumettre (copier), carte, retour — où CHAQUE phase économisée paie ~1:1, et le plus
+gros bloc qui nous appartient est la machinerie ombre-comparaison : memcpy de submit +
+Sync/Check carte + copy-back ≈ 100-120 ms d'une frame de ~245.
+
+Ce que la sonde `GTA6_TEXTURE_STAGE_MB=48` a dit : les uploads de la file ne sont pas le
+flux de textures de la frame en régime établi (0-2 uploads/frame dans les intervalles
+« usual », `texturesMB` de la ligne fps inchangé à 139) — la sonde n'a PAS réduit les
+Mo ; le budget ne gouverne pas ce que la frame upload par table/early. L'env était bien
+hérité (seule la photo du résumé, liste blanche fixe, le montrait pas — corrigé dans le
+script de run, fichier ignoré).
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
