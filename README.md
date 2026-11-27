@@ -1001,6 +1001,36 @@ copy-back 39,9 + la queue de la carte. La porte suivante mesurée : le détilage
 textures (`GTA6_GPU_DETILE=1`, chemin complet par défaut de `setup_stage`), qui doit
 sortir le refresh CPU de l'échine vers une carte à 36,9 ms occupée sur 184.
 
+### 6.2 nonagesimus bis Deux coupes du refresh textures rejetées, la dérive de l'après-midi, et le non-paiement du prepare (27/11, 12:00)
+
+- **`GTA6_GPU_DETILE=1` : catastrophe** (`rt4-win-gpu`, `20261127-061312`) :
+  2 411 ms/frame (0,4 fps), le refresh textures 49,9 → 1 712 ms, « heap buffers »
+  ~950 ms, dropped ×2, `texturesMB` ×2,2 — les sources shadow du détilage sont
+  re-copiées ENTIÈRES par frame (le copystat : 16,5 Go re-examinés, 0 sauté) et les
+  deux chemins (CPU+GPU) tournent pour des textures différentes. Fermé en l'état ; la
+  réparation (refresh incrémental des sources par le watch) est un chantier.
+- **`GTA6_TEX_PAGEHASH=1`** (hacher les pages nommées par le watch au lieu de la
+  texture entière) : régression — médiane 220,8, p90 539,6, dropped jusqu'à 530 : trop
+  de pages nommées par texture, le chemin par page coûte plus cher que le chemin
+  entier. Rejeté (le travail n'est pas commité).
+- **`GTA6_TEX_FASTHASH=1`** (FNV par mots au lieu de blake3) : pas de gain — 197,0
+  contre 192,5 pour le code propre sur la fenêtre 280-350 (dans le bruit de marche).
+  Rejeté aussi. La théorie « le blake3 est les 35 ms du refresh » est morte par la
+  mesure — ou le poste n'est pas exposé (voir plus bas).
+- **La dérive de l'après-midi** : depuis ~06:45 les runs stallent à l'entrée en jeu
+  (240-280 s : frames de 0,5-2 s, dropped ×3) alors que le code est inchangé — la
+  ré-run de la config win2 exacte (`rt4-win-again`, `20261127-070804`) donne 208,8
+  médian sur 240-350 mais **192,5 sur 280-350** (win2 : 186,6) — les stalls vivent
+  dans 240-280, la machine est saine (50 Go libres, rien ne tourne). La fenêtre de
+  comparaison honnête devient 280-350 quand la marche dérive.
+- **Le non-paiement du prepare** : depuis les fenêtres, RIEN de ce qu'on coupe dans le
+  prepare ne paie (copies −13 % → plat ; fasthash → plat), alors que la coupe de la
+  CARTE (les fenêtres, −44) a payé 1:1. La ligne « texture refreshes per frame,
+  all threads: 49,4 ms... the rest is reading, hashing and detiling » ne ventile pas ;
+  COPY_PLAIN ne change pas ses 50 ms (lire n'est donc pas le coût, ou pas le coût
+  exposé). Le levier suivant doit d'abord VENTILER ce poste (compteurs par étape dans
+  le refresh) avant qu'on l'attaque.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
