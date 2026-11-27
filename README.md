@@ -1228,6 +1228,21 @@ large que `STALE_RISK` et n'achète rien). L'état à ~146-148 : CPU réel
 la carte libre. Le mur suivant est double : notre CPU de traduction par
 appel, et la chaîne interne du titre — pas un knob.
 
+### 6.2 nonagesimus decus La lecture de texture sans le lock de remap : les textures baissent, la frame non (27/11, ~14:35)
+
+`GTA6_TEXTURE_NO_WAIT=1` (le knob du streaming : un refresh qui trouve le
+runtime en train de remapper lit par le noyau au lieu d'attendre le lock),
+empilé sur le saut du settle, trois runs : **145,5 (n=4, queue dérivante),
+137,4 (n=13), 148,9 ms médianes** contre 144,6-148,4 — **PLAT** ; le 137,4 ne
+se reproduit pas. Le poste bouge pourtant : texturesMs 15-16 → **13,8-13,9**
+et, au profil du matin, la décomposition de `bind` (49,5 ms/frame « with »
+sur les six threads du titre) ferme les suspects restants : le churn
+d'hébergement D3D (CreateCommittedResource + les sync-waits du runtime sous
+`host_texture_as`) **~2-4 ms/frame**, nos locks contenus ~4,6, lectures noyau
+~1,6 — rien ne vaut la chirurgie. C'était le dernier knob zéro-code : la
+suite est le chantier (l'atterrissage du copy-back comme entrée de la chaîne
+interne du titre, ou le CPU réel per-call de la traduction, 50,6 ms).
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
