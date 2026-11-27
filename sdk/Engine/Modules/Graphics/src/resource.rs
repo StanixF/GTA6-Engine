@@ -462,6 +462,7 @@ fn twin_texture(
 ) -> Option<std::sync::Arc<Twin>> {
     use std::sync::atomic::Ordering::Relaxed;
     use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::Interface as _;
     const DEPTH_AND_UNORDERED: u32 = 6;
     const UNORDERED: u32 = 4;
     const UNORDERED_ACCESS: u32 = 0x8;
@@ -496,6 +497,20 @@ fn twin_texture(
     d.alignment = 0;
     d.flags = UNORDERED;
     d.format = if stencil { R8_TYPELESS } else { typeless };
+    // The twin matches its depth texture's host: the same grid, mips and
+    // slices, whatever the render scale did to the depth texture - the
+    // title's description still names the title's grid, and a twin of that
+    // size would not fit the depth texture it stands beside.
+    // SAFETY: a live host resource.
+    let depth_desc = unsafe { depth.GetDesc() };
+    d.width = depth_desc.Width;
+    d.height = depth_desc.Height;
+    d.mip_levels = depth_desc.MipLevels;
+    d.depth_or_array_size = depth_desc.DepthOrArraySize;
+    // And the twin lives on the same divisor: the title's copies and views
+    // name it through the depth texture's address, on the title's grid
+    // (`rtscale::note`).
+    let twin_scale = crate::rtscale::of(depth.as_raw() as usize);
     let heap = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_DEFAULT,
         ..Default::default()
@@ -523,6 +538,12 @@ fn twin_texture(
     crate::host::name(&texture, || {
         format!("depth twin {}x{} f{}", d.width, d.height, d.format)
     });
+    crate::rtscale::note(
+        texture.as_raw() as usize,
+        twin_scale,
+        d.width * twin_scale.max(1) as u64,
+        d.height * twin_scale.max(1),
+    );
     // The buffer a stencil plane and its twin are copied through: as big
     // as the plane's mips and slices laid out for a copy (they follow the
     // depth plane's in the texture's subresources).
@@ -583,6 +604,12 @@ fn twin_texture(
             crate::host::name(&texture, || {
                 format!("depth plane twin {}x{} f{}", d.width, d.height, d.format)
             });
+            crate::rtscale::note(
+                texture.as_raw() as usize,
+                twin_scale,
+                d.width * twin_scale.max(1) as u64,
+                d.height * twin_scale.max(1),
+            );
             std::sync::Arc::new(HostTexture::new(texture, UNORDERED_ACCESS))
         })
     } else {
@@ -2202,6 +2229,24 @@ fn host_texture_as(
     };
     if scale > 1 {
         let (width, height) = crate::rtscale::shrink(d.width, d.height, scale);
+        // The title's mip chain is cut to what the shrunk texture carries:
+        // a 2048 bake texture with 12 mips on a 1024-wide host is an
+        // invalid resource whose command list never closes (the run of
+        // 20:25). Keeping the title's size whole instead (that run's
+        // answer) left every mip-mapped target full-size and the scale
+        // without a gain - 314.8 ms a frame at half against 342.6 at one
+        // (the 21:17 run) - so the host keeps the smaller grid and loses
+        // the chain's tail. Views and copies naming a level that is gone
+        // are clamped to the last one there is (the view makers, and the
+        // cross-grid copies of `list.rs`).
+        let chain = crate::grid::mips(width, height);
+        if u32::from(d.mip_levels) > chain {
+            static SAID: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            SAID.get_or_init(|| {
+                tracing::info!("a texture's mip chain is cut to its shrunk size's (GTA6_RT_SCALE)");
+            });
+            d.mip_levels = chain.min(u16::MAX.into()) as u16;
+        }
         d.width = width;
         d.height = height;
     }
@@ -2288,7 +2333,7 @@ fn host_texture_as(
     }
     if let Some(t) = &texture {
         use windows::core::Interface as _;
-        crate::rtscale::note(t.as_raw() as usize, scale);
+        crate::rtscale::note(t.as_raw() as usize, scale, d.width, d.height);
         crate::host::name(t, || {
             format!(
                 "texture {}x{} f{} flags {:#x}",

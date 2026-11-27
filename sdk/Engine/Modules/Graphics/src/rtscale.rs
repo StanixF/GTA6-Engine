@@ -157,7 +157,22 @@ pub(crate) fn eligible(
         && flags & (TARGET | DEPTH) != 0
         && width >= SMALLEST_WIDTH
         && height >= SMALLEST_HEIGHT
+        // The presented pair (the title's final colour at its display size
+        // and the depth it pairs with) never shrinks: the zoomed frame of
+        // 26/11 came from a smaller presented source. Only the passes whose
+        // result never reaches the screen - shadows, GI, volumetrics -
+        // give texels back.
+        && !presented(width, height)
 }
+
+/// The title's display size, whose colour and depth targets the present
+/// reads: the console's own output, whatever the window is.
+fn presented(width: u64, height: u32) -> bool {
+    (width, height) == (DISPLAY_WIDTH, DISPLAY_HEIGHT)
+}
+
+const DISPLAY_WIDTH: u64 = 3840;
+const DISPLAY_HEIGHT: u32 = 2160;
 
 /// The size a title texture of `width` by `height` gets on the card, by the
 /// divisor [`crate::rtscale::effective`] decided. The ceilings live there
@@ -168,22 +183,35 @@ pub(crate) fn shrink(width: u64, height: u32, factor: u32) -> (u64, u32) {
 }
 
 /// The textures made smaller, and by how much, keyed by the host resource.
-static SCALED: OnceLock<Mutex<HashMap<usize, u32>>> = OnceLock::new();
+/// The value carries the title's size the host resource stands for, so a
+/// pass naming its targets can say which grids it mixes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Grid {
+    pub(crate) factor: u32,
+    pub(crate) width: u64,
+    pub(crate) height: u32,
+}
 
-fn table() -> &'static Mutex<HashMap<usize, u32>> {
+static SCALED: OnceLock<Mutex<HashMap<usize, Grid>>> = OnceLock::new();
+
+fn table() -> &'static Mutex<HashMap<usize, Grid>> {
     SCALED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Records that a host resource stands for a texture the title believes
-/// `factor` times bigger.
-pub(crate) fn note(resource: usize, factor: u32) {
+/// `factor` times bigger, of `width` by `height` on the title's grid.
+pub(crate) fn note(resource: usize, factor: u32, width: u64, height: u32) {
     if factor <= 1 || resource == 0 {
         return;
     }
-    table()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(resource, factor);
+    table().lock().unwrap_or_else(|e| e.into_inner()).insert(
+        resource,
+        Grid {
+            factor,
+            width,
+            height,
+        },
+    );
 }
 
 /// Forgets a host resource the title has released, so its address cannot be
@@ -197,11 +225,21 @@ pub(crate) fn forget(resource: usize) {
 
 /// The divisor of a host resource: 1 when it keeps the title's size.
 pub(crate) fn of(resource: usize) -> u32 {
-    *table()
+    table()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .get(&resource)
-        .unwrap_or(&1)
+        .map_or(1, |grid| grid.factor)
+}
+
+/// The whole grid of a host resource: its divisor and the title's size it
+/// stands for. `None` when the resource keeps the title's size or is gone.
+pub(crate) fn shape(resource: usize) -> Option<Grid> {
+    table()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&resource)
+        .copied()
 }
 
 /// The divisor of a pass that binds several targets at once: one grid when
@@ -331,16 +369,23 @@ pub(crate) fn census(width: u64, height: u32, flags: u32, samples: u32, texels: 
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_factor, eligible, forget, note, of, rect, viewport};
+    use super::{bound_factor, eligible, forget, note, of, rect, shape, viewport};
 
     #[test]
     fn only_big_single_sample_targets_are_shrunk() {
         assert!(
-            eligible(3, 1, 1, 3840, 2160),
-            "the colour target of the frame"
+            !eligible(3, 1, 1, 3840, 2160),
+            "the presented colour target never shrinks"
         );
-        assert!(eligible(3, 2, 1, 3840, 2160), "its depth target");
+        assert!(
+            !eligible(3, 2, 1, 3840, 2160),
+            "the depth the present pairs with neither"
+        );
         assert!(eligible(3, 5, 1, 2560, 1440), "a colour target with UAV");
+        assert!(
+            eligible(3, 2, 1, 4096, 4096),
+            "a shadow map of another size"
+        );
         assert!(!eligible(3, 1, 4, 3840, 2160), "MSAA keeps its own grid");
         assert!(
             !eligible(3, 0, 1, 3840, 2160),
@@ -393,12 +438,18 @@ mod tests {
     #[test]
     fn a_released_resource_stops_naming_a_grid() {
         let address = std::ptr::from_ref(&0usize) as usize;
-        note(address, 2);
+        note(address, 2, 3840, 2160);
         assert_eq!(of(address), 2);
-        note(address, 1);
+        assert_eq!(
+            shape(address).map(|g| (g.factor, g.width, g.height)),
+            Some((2, 3840, 2160)),
+            "the grid carries the title's size for the logs"
+        );
+        note(address, 1, 3840, 2160);
         assert_eq!(of(address), 2, "a full-size note does not overwrite one");
         forget(address);
         assert_eq!(of(address), 1, "the address is free again");
+        assert_eq!(shape(address), None);
     }
 
     #[test]

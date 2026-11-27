@@ -6954,13 +6954,40 @@ impl Host {
         desc: Option<&D3D12_RENDER_TARGET_VIEW_DESC>,
     ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
         let slot = self.next_rtv.fetch_add(1, Ordering::Relaxed) % RTV_RING;
+        // The scale may have cut the texture's mip chain to its shrunk
+        // size's: a level that is gone reads as the last one there, never
+        // an invalid view.
+        let desc = desc.map(|d| {
+            let mut d = *d;
+            if let Some(resource) = resource {
+                // SAFETY: a live resource.
+                let mips = u32::from((unsafe { resource.GetDesc() }).MipLevels.max(1));
+                // SAFETY: the union member the view's dimension names.
+                let slice = unsafe {
+                    match d.ViewDimension {
+                        D3D12_RTV_DIMENSION_TEXTURE2D => &mut d.Anonymous.Texture2D.MipSlice,
+                        D3D12_RTV_DIMENSION_TEXTURE2DARRAY => {
+                            &mut d.Anonymous.Texture2DArray.MipSlice
+                        }
+                        _ => return d,
+                    }
+                };
+                if *slice >= mips {
+                    *slice = mips - 1;
+                }
+            }
+            d
+        });
         // SAFETY: a slot of our heap and a live resource, or none with a
         // description (a typed null view).
         unsafe {
             let mut handle = self.rtvs.GetCPUDescriptorHandleForHeapStart();
             handle.ptr += (slot * self.rtv_size) as usize;
-            self.device
-                .CreateRenderTargetView(resource, desc.map(|d| d as *const _), handle);
+            self.device.CreateRenderTargetView(
+                resource,
+                desc.as_ref().map(std::ptr::from_ref),
+                handle,
+            );
             handle
         }
     }
@@ -6972,12 +6999,33 @@ impl Host {
         desc: Option<&D3D12_DEPTH_STENCIL_VIEW_DESC>,
     ) -> D3D12_CPU_DESCRIPTOR_HANDLE {
         let slot = self.next_dsv.fetch_add(1, Ordering::Relaxed) % RTV_RING;
+        // The mip, pulled into the chain the host texture kept (as in
+        // `rtv` above).
+        let desc = desc.map(|d| {
+            let mut d = *d;
+            // SAFETY: a live resource; the union member the dimension names.
+            let mips = u32::from((unsafe { resource.GetDesc() }).MipLevels.max(1));
+            let slice = unsafe {
+                match d.ViewDimension {
+                    D3D12_DSV_DIMENSION_TEXTURE2D => &mut d.Anonymous.Texture2D.MipSlice,
+                    D3D12_DSV_DIMENSION_TEXTURE2DARRAY => &mut d.Anonymous.Texture2DArray.MipSlice,
+                    _ => return d,
+                }
+            };
+            if *slice >= mips {
+                *slice = mips - 1;
+            }
+            d
+        });
         // SAFETY: a slot of our heap and a live resource.
         unsafe {
             let mut handle = self.dsvs.GetCPUDescriptorHandleForHeapStart();
             handle.ptr += (slot * self.dsv_size) as usize;
-            self.device
-                .CreateDepthStencilView(resource, desc.map(|d| d as *const _), handle);
+            self.device.CreateDepthStencilView(
+                resource,
+                desc.as_ref().map(std::ptr::from_ref),
+                handle,
+            );
             handle
         }
     }
@@ -9549,6 +9597,19 @@ impl Host {
             return None;
         };
         let (source_width, source_height) = (desc.Width as u32, desc.Height);
+        // The first present names the source once; a title that presents
+        // another texture later (another chain, another size) changed the
+        // geometry of everything the screen is fed. Say so, per change.
+        static LAST_SOURCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let packed = u64::from(source_width) << 32 | u64::from(source_height);
+        if LAST_SOURCE.swap(packed, Ordering::Relaxed) != packed {
+            tracing::info!(
+                source_width,
+                source_height,
+                frame,
+                "the present's source is another size"
+            );
+        }
         let mut presenter = self.presenter.lock().unwrap_or_else(|e| e.into_inner());
         if presenter.is_none() {
             *presenter = match self.presenter(source_width, source_height, format) {
