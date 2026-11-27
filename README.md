@@ -1193,6 +1193,22 @@ Reste sur le mur à ~145-148 : preparing 114,0 dont copies 87,5 (memmove de
 ~116 Mo + les étapes du titre), textures 15,1, back 58,6 à côté, la carte
 désormais presque libre (gpuMs 3). Le prochain mur est l'hôte préparateur.
 
+### 6.2 nonagesimus octavus La present asynchrone est devenue plate sur le nouvel état (27/11, ~13:45)
+
+`GTA6_ASYNC_PRESENT=1` (la present derrière la ligne, rendue sur-le-champ)
+empilé sur le saut du settle, deux runs : **146,1 et 150,9 ms médianes**
+contre 144,6/148,4 sans — **plat**. Son mécanisme visait l'alternance des
+phases (le titre enregistre pendant que notre thread prépare) ; le saut du
+settle a déjà changé la structure, l'alternance n'est plus la contrainte.
+Le profil du nouvel état (20261127-115624) nomme le mur restant : **la chaîne
+d'attentes des étapes du titre** exécutées sur nos threads — le worker
+attend 55,9 ms dedans, les six threads record 137,1 ensemble (à 97 % dans
+`title+0x43c4140`), CPU réel total ~70 ms par frame, la carte presque libre
+(gpuMs 0-3, ses threads à 94 % d'attente). Les compteurs « copies » (72-87)
+ne sont plus du memmove (CPU ~1-7 ms au profil) : ils comptent l'attente des
+étapes qui traversent la phase. Le levier suivant est structurel : raccourcir
+la chaîne sérielle titre ↔ nos fences, pas un knob.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
