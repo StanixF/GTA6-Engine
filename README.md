@@ -1149,6 +1149,24 @@ pour les fills : lire sans attendre, vérifier à l'atterrissage) appliqué aux
 refresh, ou un métronome alternatif. En attendant : le prochain poste
 mesuré reste la carte (55-62), puis le back (42-48 Mo à côté).
 
+### 6.2 nonagesimus sextus La copie en place paie sur le tour : 175,9-181,0 → 170,1-172,7 (27/11, ~12:45)
+
+`GTA6_COPY_PLAIN=1` (la copie en place, memmove, au lieu de la lecture par
+le noyau — l'opt-in du matin resté là) empilé sur le tour, deux runs
+(fenêtre 280-350) : **172,7 et 170,1 ms médianes** contre 175,9/181,0 sans —
+**−4 à −11 ms**. preparing 99,3 → 88,7-95,4 (copies 81,5 → 66,1-68,7, −13 à
+−16 %) ; texturesMs 11,4-11,8 ; gpuMs 55,6 → 61,0-63,0 (le mur baisse, la
+carte s'expose d'autant) ; draws et dropped égaux. Le matin, la même copie
+en place sur la frame sans tour était PLATE (184,2) : le poste n'était pas
+exposé ; le tour l'a exposé. La leçon tient : chaque poste coupé rend le
+suivant mesurable.
+
+Reste sur le mur à ~170 : preparing 88,7 (dont copies 66,1 — memmove
+rapproché de la vitesse mémoire, le reste est le travail des étapes du
+titre), le drain du settle (gpuMs 61-63), le back à côté (44-46), la carte
+~69 % occupée. L'objectif des 67 ms demande le chantier du settle
+(nonagesimus quintus) et la carte ensemble.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
