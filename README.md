@@ -900,6 +900,28 @@ Mo ; le budget ne gouverne pas ce que la frame upload par table/early. L'env ét
 hérité (seule la photo du résumé, liste blanche fixe, le montrait pas — corrigé dans le
 script de run, fichier ignoré).
 
+### 6.2 sexdecies La copie en processus marche, mais le temps de copie n'est pas le contraignant (27/11, 07:25)
+
+`plaincopy.rs` (`GTA6_COPY_PLAIN=1`, éteint par défaut, jamais mesuré en jeu) copie la
+mémoire du titre par un `rep movsb` en processus, repli noyau sur page absente ; le doc
+du module chiffre le chemin noyau à ~35 ms/frame dans `ZwReadVirtualMemory` pour ~100 Mo
+(3 Go/s), la copie du processeur en prenant un tiers. **Mesure**
+(`20261127-050916-rt2-plain`, RT_SCALE 0,5, vs le candidat `served2` à draws égaux) : la
+copie s'accélère pour de bon — copies du submit 66,1 → 54,7 ms (−20 %/Mo) — et la frame
+ne bouge pas : 245,0 → 242,3 ms à 4 820 → 4 741 draws, 50,8 → 51,1 µs/draw, plat. Le
+temps de copie du thread de submit n'est donc pas le contraignant de la frame en jeu :
+il attend de toute façon la carte (93-202 ms), et son économie élargit une marge, pas la
+frame. Le commutateur reste opt-in — prouvé sûr et plus rapide, gardé pour le jour où la
+marge du submit comptera. Verdict du modèle en série nuancé au passage : préparer et
+soumettre se recouvrent partiellement avec l'exécution carte — économiser une phase ne
+paie que si elle était la plus longue de la file d'attente, pas 1:1 partout.
+
+Le guet d'écritures, lui, est déjà la machinerie delta : en jeu, ~1 900 demandes au
+noyau par frame (21,9 ms du submit), 6,9 Go vérifiés dont **6,79 Go inchangés** — les
+~100-170 Mo/frame copiés sont l'écriture RÉELLE du titre dans les grands tampons
+(streaming), pas de la redite ; au chargement la même machinerie ne copie que 1-2 Mo.
+La piste des deltas est donc fermée : il n'y a pas de redite à récupérer côté copies.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
