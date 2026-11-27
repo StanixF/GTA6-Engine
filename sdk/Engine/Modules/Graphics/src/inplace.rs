@@ -68,7 +68,7 @@ pub(crate) fn probe_level() -> u8 {
     })
 }
 
-/// `GTA6_INPLACE`: 2 by default. 0: off. 1: a window of title memory outside
+/// `GTA6_INPLACE`: 0 (unset) off — the shipped default. 1: a window of title memory outside
 /// buffers that lies in private memory committed whole is not copied: a
 /// part of the title's allocation is opened as a host heap and the window
 /// is a buffer placed over it ([`place_for`]). 2: title buffers too,
@@ -82,9 +82,13 @@ pub(crate) fn probe_level() -> u8 {
 /// What it assumes, for 2: nothing reads title memory that a submission
 /// not yet run writes through such a buffer. With every submission waited
 /// for that holds; with `GTA6_LATE_WAIT` it does not, since the flights'
-/// rules know shader writes only by the ranges copies declare. 2 ships
-/// together with late wait 3 (both defaults) after a measured loading run
-/// showed no incident; re-check the picture when either default changes.
+/// rules know shader writes only by the ranges copies declare. Do not
+/// combine 2 with late wait. Measured with 2: the loading frame fell
+/// 248.3 to 71.4 ms and the copies ~3.4 GB to ~8.6 MB a frame, but the
+/// in-game frame rose 253-278 to 450-740 ms with the card saturated
+/// (82-97 % of eng3D): the card then reads the in-place buffers over
+/// PCIe instead of its own memory, and the per-draw cost roughly tripled.
+/// In-place is a loading-time lever, kept off in game.
 ///
 /// shortcut: while a window is in place the title cannot decommit, free
 /// or protect its pages (the call fails with error 87; the probe shows
@@ -97,7 +101,7 @@ pub(crate) fn level() -> u8 {
         std::env::var("GTA6_INPLACE")
             .ok()
             .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(2)
+            .unwrap_or(0)
     })
 }
 

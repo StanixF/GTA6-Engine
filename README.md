@@ -755,6 +755,31 @@ font disputer (`resource::texture_at`, `HostHeap::keep`, le mutex de `mirror` c�
 préparation (copies 78 ms + textures 48 ms par frame). Le WIP RT_SCALE abandonné est snapshoté sur
 `vibe/rt-scale-rescue` (675656b).
 
+### 6.2 decies In-place : ×3,5 au chargement, révoqué en jeu (27/11, 02:45 - 03:10)
+
+Le placement in-place (`inplace.rs`) existed yet was off: `GTA6_INPLACE` defaulted to 0 — every
+buffer the title re-streams (176 Mo ×12, 90 Mo ×6,5, 50 Mo ×6 a frame) was copied CPU-side
+(~3,4 Go/frame, 14,8 ms) although the copy machinery, the write-watch and the parallel merge
+already existed. With `GTA6_INPLACE=2` the card reads the title's buffers where they lie
+(run `20261127-010737-rt2-inplace2`): **loading frame 248,3 → 71,4 ms (4,0 → 14,0 fps, ×3,5),
+copies 3,4 Go → 8,6 Mo/frame, 0 host refusal, 0 quota overrun, 0 crash.** Engraved as the
+default (`96dff93`).
+
+The validation run reached the game (`20261127-024814-rt2-inplace3-game`, samples every ~2 s,
+t≈290-358 s : « Americas | VIctory », ~5 000 draws) and **reversed the verdict**: in-game
+frames 450-740 ms (1-2 fps) against 253-278 without in-place, the card saturated at **82-97 %
+of eng3D** (36-47 % in menus), and the per-draw card cost roughly tripled (~0,03 → ~0,1 ms/draw:
+213 ms of lists at 3 834 draws here against 205 ms at 6 990 there). The mechanism: an in-place
+buffer is title memory in system RAM, so every draw's vertex, index and constant fetches cross
+PCIe (~16 Go/s, high latency) instead of the card's own memory (~300 Go/s). The CPU copy the
+scheme removes was cheaper than the PCIe traffic it adds at draw time.
+
+**Engraving reverted**: `GTA6_INPLACE` is back to opt-in (0); it stays the lever for
+loading-time measurements. Two consequences stand: the card IS the in-game bottleneck (saturating
+it made the frame worse), so the next lever is shrinking the card's work — the targeted RT_SCALE
+(`vibe/rt-scale-rescue`, 675656b) shrinks every eligible target except the presented pair, which
+is exactly a per-pass resolution cut; and the loading win is real and kept.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
