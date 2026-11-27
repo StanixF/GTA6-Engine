@@ -940,6 +940,34 @@ suspect concret du prochain tour : les **35-50 ms d'inactif de la carte**, que l
 attentes par frame pour les écritures antérieures des shaders » (groupes de barrières)
 expliquent peut-être — chaque attente stoppe l'alimentation de la carte.
 
+### 6.2 octodecies ÷4 les pixels ne paie que 6 ms : la frame coûte ~24,7 µs par record (27/11, 09:50)
+
+Deux sondes de configuration, mêmes touches scriptées, fenêtre 240-350 s :
+
+- **rt4** (`20261127-053927-rt4`, `GTA6_RT_SCALE=0.25`) : 231,5 ms médian @ 4 807 draws
+  (préparer 121,2 dont copies 61,5 et textures 47,3 ; carte 86,5 ; copy-back 37,8 /
+  45,3 Mo). Contre la même code à 0,5 (`rt2-refonce`, OFF : 237,1 @ 4 799 ; carte 100,6 ;
+  copy-back 42,7/49,5) : la carte perd 14 ms, copy-back 5, mais la frame ne perd que
+  **5,6 ms** — le travail pixel n'est pas ce qui lie.
+- **rt4-noheap** (`20261127-054624-rt4-noheap`, + `GTA6_HEAP_TEXTURES=0`) : 201,7 ms @
+  4 161 draws — mais par draw c'est identique (48,2 → 48,5 µs) : les −30 ms sont
+  −646 draws de marche, pas le levier. `texturesMs` ne bouge pas (45,9) : la passe
+  éteinte (`heap_textures`, textures prises par index calculé) n'est pas le flux
+  « textures » du prepare (c'est le refresh) ; cohérent avec TEXTURE_STAGE_MB fermé.
+  **Inerte — fermé.**
+
+Le modèle qui en sort : **frame ≈ 10 ms fixes + ~46 ns par draw**, soit 231,5 ms /
+9 362 records (5 505 indirect + 3 857 dispatch) ≈ **24,7 µs par record** — exactement
+les coûts par commande du sondage invasif (25,6 indirect, 21,5 dispatch). Et les lignes
+« usual frame » le confirment : le thread de submit est « at work » ~205 ms sur une
+frame de 242 (préparer 130, copies 68, copy-back 41, attente carte ~0). La frame est la
+longueur de la chaîne des records ; la seule porte qui reste est le COÛT PAR RECORD.
+
+La première sonde de cette porte : les **fenêtres** (`GTA6_INDIRECT_WINDOW=1`, off par
+défaut — les smokes `rt2-bindjump-smoke5-win` n'avaient mesuré que des compteurs :
+1 066 records/frame lus d'une fenêtre, ~560 passes de clamp pour 4 439 records, contre
+une passe par record sans fenêtres). Verdict de frame en vol.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
