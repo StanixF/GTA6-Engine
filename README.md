@@ -968,6 +968,29 @@ défaut — les smokes `rt2-bindjump-smoke5-win` n'avaient mesuré que des compt
 1 066 records/frame lus d'une fenêtre, ~560 passes de clamp pour 4 439 records, contre
 une passe par record sans fenêtres). Verdict de frame en vol.
 
+### 6.2 nonagesimus Les fenêtres paient : −19 à −21 % à draws égaux, la carte retombe à 30 ms (27/11, 10:20)
+
+Deux runs `GTA6_INDIRECT_WINDOW=1` + `GTA6_RT_SCALE=0.25` (touchés scriptés, fenêtre
+240-350 s) contre rt4 sans fenêtres, draws quasi égaux :
+
+| run | ms médian | draws | carte | préparer | copies | copy-back |
+|---|---|---|---|---|---|---|
+| rt4 (sans fenêtres) | 231,5 | 4 807 | 86,5 | 121,2 | 61,5/93,9 Mo | 37,8/45,3 Mo |
+| `rt4-win` | 187,0 | 4 791 | 29,4 | 134,8 | 76,9/96,9 Mo | 40,4/45,6 Mo |
+| `rt4-win2` | 183,2 | 4 782 | 32,8 | 132,5 | 76,8/94,9 Mo | 40,1/45,9 Mo |
+
+**Payé : −44 à −48 ms.** La carte s'effondre (86,5 → 29-33 ms) : les ~3 900 dispatchs de
+clamp par frame sortent de ses listes (les compteurs de rt4-win : 2 430 records/frame lus
+d'une fenêtre, ~1 550 passes de clamp pour 4 951 commandes, contre une passe par record ;
+couverture 49 %, manques : 1 074 « off the window's walk », 369 « past the end », 98
+« no window »). En échange le prepare grossit de ~12 ms (le clamp par passe et
+`bound_ahead` coûtent plus cher que par record). Le reste de la chaîne ne bouge pas :
+**l'échine est toujours le thread de submit — préparer 132,5 (copies 76,8 + refresh
+textures 49,8), copy-back 40,1 pour 45,9 Mo relus, attente carte ~0.** Il manque encore
+−116 ms pour le but (67 ms) ; les portes suivantes, une à la fois : COPY_PLAIN sur les
+copies (env, déjà prouvé sûr), le copy-back décalé hors de l'échine (sériel
+« one after the other », host.rs ~2455), le refresh des textures.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
