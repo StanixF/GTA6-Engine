@@ -991,6 +991,16 @@ textures 49,8), copy-back 40,1 pour 45,9 Mo relus, attente carte ~0.** Il manque
 copies (env, déjà prouvé sûr), le copy-back décalé hors de l'échine (sériel
 « one after the other », host.rs ~2455), le refresh des textures.
 
+Suite de nonagesimus — `GTA6_COPY_PLAIN=1` ajouté aux fenêtres (`rt4-win-plain`,
+`20261127-060626`, 184,2 ms @ 4 782 draws, draws égaux à win2) : les copies du prepare
+baissent 76,8 → 66,6 ms (−13 %) et **la frame ne bouge pas** (183,2 → 184,2). Les
+copies du prepare ne sont donc pas dans la partie exposée de la chaîne (elles se
+recouvrent avec la carte et l'atterrissage) — contrairement au verdict d'alors, le
+modèle affiné dit : la frame exposée ≈ refresh textures 49,9 + clamp/walk ~9 +
+copy-back 39,9 + la queue de la carte. La porte suivante mesurée : le détilage GPU des
+textures (`GTA6_GPU_DETILE=1`, chemin complet par défaut de `setup_stage`), qui doit
+sortir le refresh CPU de l'échine vers une carte à 36,9 ms occupée sur 184.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
