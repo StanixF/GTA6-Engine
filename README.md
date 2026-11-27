@@ -797,6 +797,9 @@ quantifié. En toute fin de run le jeu atteint l'état le plus profond (9 128 dr
 listes carte 454-494 ms, frames ~700 ms — l'état lourd reste lourd, mais il n'existait dans
 aucun run antérieur pour comparaison directe.
 
+**Gravure** (`82cc268`) : le diviseur 2 est le défaut livré (mesuré deux fois, image vérifiée
+entière et proportionnée par captures ; `GTA6_RT_SCALE=1` remet tout à la taille du titre).
+
 **Le levier suivant est donc CPU** : le prepare (bind 135 ms dont `buffer_srv` 22,
 `execute_indirect` ~85, copies 78, textures 48). Le découpage de la carte est en place pour
 que chaque coupe CPU se voie ensuite.
