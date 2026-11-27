@@ -922,6 +922,24 @@ noyau par frame (21,9 ms du submit), 6,9 Go vérifiés dont **6,79 Go inchangés
 (streaming), pas de la redite ; au chargement la même machinerie ne copie que 1-2 Mo.
 La piste des deltas est donc fermée : il n'y a pas de redite à récupérer côté copies.
 
+### 6.2 septdecies Rien dans les copies, rien dans le « une fois par soumission » (27/11, 08:20)
+
+`GTA6_REFRESH_ONCE` (le `current` du Batch : sauter un rafraîchissement déjà fait dans
+la même soumission, mode `alt` = alterné toutes les 20 s dans le MÊME run, même scène)
+était construit et jamais mesuré. **Mesure** (`20261127-074500-rt2-refonce`, phase ON vs
+OFF alternées) : ON 236,1 ms / copies 60,9 ms 96,2 Mo — OFF 237,1 ms / copies 63,5 ms
+97,0 Mo — **plat** (−1 ms, −2,6 ms de copies). L'union par (copie, soumission) du
+`Batch::add` couvrait déjà la redonde intra-soumission : le compteur `Skipped` reste à
+zéro parce qu'il n'y a presque rien à sauter. Fermé.
+
+Le levier Sync/Check (17-24 ms de nos listes carte) est **faible aussi** : le coût est
+le HACHAGE des octets — 17 098 pièces de 64 KiB ≈ 1,09 Go hachés deux fois par frame
+(sync puis check) — et grossir `PIECE` ne réduit pas les octets, seulement les frais par
+pièce ; les octets sont déjà restreints aux ranges déclarés du titre. Reste comme
+suspect concret du prochain tour : les **35-50 ms d'inactif de la carte**, que les « 5
+attentes par frame pour les écritures antérieures des shaders » (groupes de barrières)
+expliquent peut-être — chaque attente stoppe l'alimentation de la carte.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
