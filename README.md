@@ -1167,6 +1167,32 @@ titre), le drain du settle (gpuMs 61-63), le back à côté (44-46), la carte
 ~69 % occupée. L'objectif des 67 ms demande le chantier du settle
 (nonagesimus quintus) et la carte ensemble.
 
+### 6.2 nonagesimus septimus Sauter le settle paie : 170,1-172,7 → 144,6-148,4 ms, gpuMs 61 → 3 (27/11, ~13:15)
+
+`GTA6_STALE_RISK=1` (hors arbre puis engagé) : ne plus exécuter du tout le
+settle WHY_STALE (nonagesimus quintus) — les refreshes lisent la mémoire du
+titre pendant que les vols peuvent écrire, et au lieu de drainer la ligne de
+vols entière (56,8 ms mesurés, gpuMs 61-63), on accepte la lecture. Trois runs
+(fenêtre 280-350) : **144,6, 169,2, 148,4 ms médianes** contre 170,1-172,7 —
+**−22 ms sur les deux stables**, le deuxième porte la longue frame de 2 364 ms
+à 350,4 s (la carte sur ses propres 1 376 listes) : le motif de dérive de fin
+de run connu, présent dans toutes les queues de run, pas le risque. gpuMs
+61-63 → **0,0-3,1** (le drain a disparu, la carte n'attend plus) ; draws
+5 130, dropped 348 — égaux, pas d'emballement ; preparing 114,0 (copies
+87,5 — le poste se re-charge puisque le mur baisse), back 58,6.
+
+**Le risque nommé, accepté** : sur une plage occupée, les octets du titre
+arrivent à la carte un submission en retard — si un draw lit la plage dans la
+même chaîne, il peut voir les octets d'avant la mise à jour. Trois runs sans
+crash ni dérive de dropped ne prouvent pas l'image juste ; l'env reste
+**désactivé par défaut**. La suite qui vérifie (gardeurs par pièce de 64 KiB
+à la fill_ahead, repli au settle au premier vrai conflit, ~150 lignes) est
+l'alternative propre si une corruption se montre.
+
+Reste sur le mur à ~145-148 : preparing 114,0 dont copies 87,5 (memmove de
+~116 Mo + les étapes du titre), textures 15,1, back 58,6 à côté, la carte
+désormais presque libre (gpuMs 3). Le prochain mur est l'hôte préparateur.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
