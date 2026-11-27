@@ -167,6 +167,10 @@ struct Last {
     /// them (`GTA6_TEXTURE_PARTIAL`). All of them present: the partial path
     /// may run; any missing: the whole path runs, as before.
     hashes: Vec<Option<blake3::Hash>>,
+    /// A hash a page of the texture's memory, as the last whole read held
+    /// it (`GTA6_TEX_PAGEHASH`). All the pages present: the named-pages
+    /// check may run; any missing: the whole path runs, as before.
+    pages: HashMap<usize, blake3::Hash>,
 }
 
 #[cfg(feature = "diagnostics")]
@@ -594,6 +598,16 @@ fn waited<T>(slot: usize, f: impl FnOnce() -> T) -> T {
 pub(crate) static REFRESH_STEPS: [std::sync::atomic::AtomicU64; 3] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+/// Bytes hashed a frame by each of the refresh's paths, all threads:
+/// [0] the write watch's whole read, [1] the guard's in-place read,
+/// [2] a partly mapped texture's read, [3] the named-pages checks (the
+/// pages they hashed before passing the texture over or skipping it);
+/// [4] page maps filled, [5] page maps dropped (a count each); [6] the
+/// guard path's whole hashes (a count each — the textures it hashed may
+/// repeat within a frame, one hash per submission that had them due).
+pub(crate) static REFRESH_HASHED: [std::sync::atomic::AtomicU64; 7] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+
 /// `f`'s result, its time added to [`REFRESH_STEPS`]' place `slot`.
 fn stepped<T>(slot: usize, f: impl FnOnce() -> T) -> T {
     let started = std::time::Instant::now();
@@ -634,6 +648,29 @@ fn with_read<R>(size: usize, f: impl FnOnce(&mut [u8]) -> R) -> R {
 fn through_copy() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("GTA6_TEXTURE_COPY").is_some_and(|v| v == "1"))
+}
+
+/// How many frames apart a view-memory texture's whole hash is taken (the
+/// turn; `GTA6_TEX_HASH_EVERY`, default 8, the delivered behaviour). The
+/// turn is what finds writes the guards cannot see; its cost is the view
+/// textures' bytes over this, a frame — hashed whole.
+fn hash_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var("GTA6_TEX_HASH_EVERY")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&v| v >= 1)
+            .unwrap_or(8)
+    })
+}
+
+/// Whether a texture with no detector at all (neither write watched nor a
+/// guarded view) is hashed at its turn only (`GTA6_TEX_TURN=1`; off by
+/// default: it is hashed at every refresh, the delivered behaviour).
+fn turn_unwatched() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_TEX_TURN").is_some_and(|v| v == "1"))
 }
 
 /// Calls `f` with the `size` bytes of title memory at `memory`, read
@@ -1272,6 +1309,120 @@ impl Staging {
         *ON.get_or_init(|| std::env::var_os("GTA6_TEXTURE_PARTIAL").is_some_and(|v| v == "1"))
     }
 
+    /// Whether the named-pages check may run (`GTA6_TEX_PAGEHASH=1`; off by
+    /// default: the whole paths stay the delivered behaviour). The write
+    /// watch names the pages written since the last ask; a texture the
+    /// title writes anew every frame with the same bytes (its own
+    /// re-writes, or our landing's) is hashed whole for it at every
+    /// refresh — 140 MB a frame hashed for a few changed. With the check,
+    /// only the named pages are hashed against the map the last whole read
+    /// recorded; all of them as they were: the texture is as it was, and
+    /// the whole read, hash, detile and upload are passed over.
+    fn pagehash() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GTA6_TEX_PAGEHASH").is_some_and(|v| v == "1"))
+    }
+
+    /// The number of pages of the texture's watched memory.
+    fn page_count(&self) -> usize {
+        (self.layout.size as usize).div_ceil(crate::watch::PAGE)
+    }
+
+    /// The span of the texture's page `local` in its memory: the last page
+    /// is as long as the memory left.
+    fn page_span(&self, local: usize) -> (usize, usize) {
+        let page = crate::watch::PAGE;
+        let from = local * page;
+        (from, (from + page).min(self.layout.size as usize))
+    }
+
+    /// Whether every page of `named` (global page numbers from the guard)
+    /// still holds the bytes the map recorded, read in place — the caller
+    /// holds title memory reading and the memory is committed. False at the
+    /// first page that differs.
+    fn named_pages_unchanged_inplace(&self, named: &[usize], last: &Last) -> bool {
+        let base = (self.memory as usize) / crate::watch::PAGE;
+        for &page in named {
+            let local = page.saturating_sub(base);
+            if local >= self.page_count() {
+                continue;
+            }
+            let (from, to) = self.page_span(local);
+            // SAFETY: committed memory of the texture's layout size, read
+            // while title memory reading is held (the caller's `_mapped`).
+            let bytes = unsafe {
+                std::slice::from_raw_parts((self.memory as usize + from) as *const u8, to - from)
+            };
+            let hash = stepped(1, || blake3::hash(bytes));
+            if last.pages.get(&local) != Some(&hash) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether every page of `named` (global page numbers from the watch)
+    /// still holds the bytes the map recorded: read through the kernel, one
+    /// page at a time (a page that is not there reads as zeros, as the
+    /// whole read would have it), hashed, held against `last`'s map. False
+    /// at the first page that differs.
+    fn named_pages_unchanged(&self, named: &[usize], last: &mut Last) -> bool {
+        let base = (self.memory as usize) / crate::watch::PAGE;
+        let mut same = true;
+        for &page in named {
+            let local = page.saturating_sub(base);
+            if local >= self.page_count() {
+                continue;
+            }
+            let (from, to) = self.page_span(local);
+            with_read(to - from, |read| {
+                crate::host::copy_mapped(
+                    read.as_mut_ptr(),
+                    (self.memory as usize + from) as *const u8,
+                    to - from,
+                    false,
+                );
+                let hash = stepped(1, || blake3::hash(read));
+                if last.pages.get(&local) != Some(&hash) {
+                    same = false;
+                }
+            });
+            if !same {
+                break;
+            }
+        }
+        same
+    }
+
+    /// Records in `last`'s map the hashes of the pages the read buffer
+    /// holds: the named pages anew (the map's other entries stay as the
+    /// last whole read left them — pages not named since have not been
+    /// written), and, while the map is not full, every page's (the first
+    /// whole read under the switch fills it).
+    fn record_pages(&self, read: &[u8], named: &[usize], last: &mut Last) {
+        if !Self::pagehash() {
+            return;
+        }
+        let base = (self.memory as usize) / crate::watch::PAGE;
+        if last.pages.len() != self.page_count() {
+            REFRESH_HASHED[4].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            last.pages.clear();
+            for local in 0..self.page_count() {
+                let (from, to) = self.page_span(local);
+                last.pages.insert(local, blake3::hash(&read[from..to]));
+            }
+            return;
+        }
+        for &page in named {
+            let local = page.saturating_sub(base);
+            if local >= self.page_count() {
+                continue;
+            }
+            let (from, to) = self.page_span(local);
+            last.pages.insert(local, blake3::hash(&read[from..to]));
+        }
+    }
+
     /// Each subresource's byte span in the texture's watched memory, in
     /// subresource order, read from the console layout the way
     /// [`Staging::held_levels`] reads it: the tail block first (all the
@@ -1730,10 +1881,34 @@ impl Staging {
         let last = &mut *last;
         if let Some((now, written)) = waited(1, || crate::watch::writes(start, start + size, false))
         {
-            if last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked) {
+            let asked_before = last.asked;
+            if asked_before != 0 && written.iter().all(|&(_, w)| w <= asked_before) {
                 return 0;
             }
             last.asked = now;
+            // Pages nommées (`GTA6_TEX_PAGEHASH=1`): the pages written since
+            // the texture's last refresh, read one by one through the
+            // kernel and hashed against the map the last whole read
+            // recorded. All as they were: the texture is as it was — the
+            // whole read, hash, detile and upload are passed over. One page
+            // different (or the map not full): the whole path runs, and
+            // records the named pages from its read.
+            let named: Vec<usize> = if Self::pagehash() {
+                written
+                    .iter()
+                    .filter(|&(_, w)| *w > asked_before)
+                    .map(|&(p, _)| p)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            if !named.is_empty()
+                && last.pages.len() == self.page_count()
+                && self.named_pages_unchanged(&named, last)
+            {
+                REFRESH_HASHED[3].fetch_add((named.len() * crate::watch::PAGE) as u64, Relaxed);
+                return 0;
+            }
             // Plages sales (`GTA6_TEXTURE_PARTIAL=1`): the watch names the
             // pages the title wrote, and only the subresources under them
             // are hashed, detiled and (by the upload) copied. The per-
@@ -1761,6 +1936,11 @@ impl Staging {
                     });
                     #[cfg(feature = "diagnostics")]
                     crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+                    // The named pages' map, as the whole path keeps it: the
+                    // partial path read the whole memory too.
+                    if !named.is_empty() {
+                        self.record_pages(read, &named, last);
+                    }
                     let mut due = 0usize;
                     for &i in &dirty {
                         let (from, to) = extents[i as usize];
@@ -1806,10 +1986,27 @@ impl Staging {
                 });
                 #[cfg(feature = "diagnostics")]
                 crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+                REFRESH_HASHED[0].fetch_add(size as u64, Relaxed);
+                // The named pages' hashes, from the bytes just read: the
+                // map's other entries stay as the last whole read left them
+                // (pages not named since have not been written); a map not
+                // yet full fills whole (the first read under the switch).
+                // Recorded before the hash is judged, so that a page read
+                // torn (its hash differed, the whole read's did not) is
+                // recorded as the whole read holds it, and the map does not
+                // differ from the memory at the next refresh.
+                if !named.is_empty() {
+                    self.record_pages(read, &named, last);
+                }
                 let Some(hash) = hash_changed(last, read) else {
                     return false;
                 };
                 if !commit_detile(last, hash, || self.detile(read)) {
+                    // The staging may mix old and new bytes: the map said
+                    // the memory is as recorded, but the staging is not —
+                    // the whole path must run again until the detile holds.
+                    REFRESH_HASHED[5].fetch_add(1, Relaxed);
+                    last.pages.clear();
                     return false;
                 }
                 if Self::partial()
@@ -1843,18 +2040,36 @@ impl Staging {
         // texture's address, so the textures take turns.
         // `GTA6_TEXTURE_GUARD=0` hashes at every check, as before.
         static GUARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let mut named: Vec<usize> = Vec::new();
+        let mut turn = false;
+        let mut watched = false;
         if *GUARD.get_or_init(|| std::env::var_os("GTA6_TEXTURE_GUARD").is_none_or(|v| v != "0"))
             && let Some((now, written)) =
                 waited(1, || crate::watch::writes(start, start + size, true))
         {
-            const HASH_EVERY: u64 = 8;
-            let unwritten = last.asked != 0 && written.iter().all(|&(_, w)| w <= last.asked);
+            watched = true;
+            let asked_before = last.asked;
+            let unwritten = asked_before != 0 && written.iter().all(|&(_, w)| w <= asked_before);
             last.asked = now;
-            let turn = crate::frame::current()
+            turn = crate::frame::current()
                 .wrapping_add((start >> 16) as u64)
-                .is_multiple_of(HASH_EVERY);
+                .is_multiple_of(hash_every());
             if unwritten && !turn {
                 return 0;
+            }
+            // Pages nommées (`GTA6_TEX_PAGEHASH=1`): the pages the guard saw
+            // written since the texture's last refresh. Checked in place
+            // once title memory reading is held, against the map the last
+            // whole read recorded; all as they were: the texture is as it
+            // was. Off the turn only: the turn's whole hash is what finds
+            // writes the guard cannot see.
+            if Self::pagehash() {
+                named.extend(
+                    written
+                        .iter()
+                        .filter(|&(_, w)| *w > asked_before)
+                        .map(|&(p, _)| p),
+                );
             }
         }
         // From here on the texture's memory may be read in place. Held until
@@ -1874,7 +2089,37 @@ impl Staging {
         } else {
             waited(2, crate::watch::title_memory_reading)
         };
-        if !committed(self.memory, size) {
+        let all_there = committed(self.memory, size);
+        // Pages nommées (`GTA6_TEX_PAGEHASH=1`), the guard's: the texture
+        // was written as the guard saw; if the pages it named still hold
+        // the recorded bytes, the texture is as it was — the whole read,
+        // hash, detile and upload are passed over. Fully mapped only: a
+        // partly mapped texture's unnamed pages may have arrived.
+        if !turn
+            && !named.is_empty()
+            && last.pages.len() == self.page_count()
+            && all_there
+            && self.named_pages_unchanged_inplace(&named, last)
+        {
+            REFRESH_HASHED[3].fetch_add((named.len() * crate::watch::PAGE) as u64, Relaxed);
+            return 0;
+        }
+        // No detector at all (`watched` false: the memory is neither write
+        // watched nor a view the guards hold — the title's own heaps): the
+        // texture would be hashed whole at every refresh, 140 MB a frame
+        // for bytes that do not change. `GTA6_TEX_TURN=1` hashes it at its
+        // turn only, one frame in hash_every() by its address, as the views
+        // are: a change is seen with at most that delay, and the standing
+        // hash falls by as much.
+        if !watched
+            && turn_unwatched()
+            && !crate::frame::current()
+                .wrapping_add((start >> 16) as u64)
+                .is_multiple_of(hash_every())
+        {
+            return 0;
+        }
+        if !all_there {
             // Partly mapped: a streamed texture with only some mips' pages
             // there, the usual state while it streams in. Read through the
             // copy, which stands unmapped pages (zeros), and upload what
@@ -1889,6 +2134,7 @@ impl Staging {
             last.partial = Some(frame);
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+            REFRESH_HASHED[2].fetch_add(size as u64, Relaxed);
             let changed = with_read(size, |read| {
                 stepped(0, || {
                     crate::host::copy_mapped(read.as_mut_ptr(), self.memory, size, false)
@@ -1927,18 +2173,35 @@ impl Staging {
         // SAFETY: committed memory of the texture's layout size, and it
         // stays committed while `_mapped` is held.
         let tiled = unsafe { std::slice::from_raw_parts(self.memory, size) };
+        // The named pages' hashes, from the bytes as read (the map's other
+        // entries stay as the last whole read left them; a map not yet full
+        // fills whole). Recorded before the hash is judged, so that the map
+        // does not differ from the memory at the next refresh.
+        if !named.is_empty() {
+            self.record_pages(tiled, &named, last);
+        }
         let hash = stepped(1, || blake3::hash(tiled));
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::TexHashed, size as u64);
+        REFRESH_HASHED[1].fetch_add(size as u64, Relaxed);
+        REFRESH_HASHED[6].fetch_add(1, Relaxed);
         if last.hash == Some(hash) {
             return size;
         }
         #[cfg(feature = "diagnostics")]
         if commit_detile(last, hash, || self.detile(tiled)) {
             crate::copystat::add(crate::copystat::C::TexChanged, size as u64);
+        } else {
+            // The staging may mix old and new bytes: the map said the
+            // memory is as recorded, but the staging is not — the whole
+            // path must run again until the detile holds.
+            REFRESH_HASHED[5].fetch_add(1, Relaxed);
+            last.pages.clear();
         }
         #[cfg(not(feature = "diagnostics"))]
-        let _ = commit_detile(last, hash, || self.detile(tiled));
+        if !commit_detile(last, hash, || self.detile(tiled)) {
+            last.pages.clear();
+        }
         size
     }
 
@@ -2544,6 +2807,7 @@ mod change_tests {
             asked: 42,
             partial: Some(10),
             hashes: Vec::new(),
+            pages: std::collections::HashMap::new(),
         };
         let mut calls = 0;
         assert!(!commit_partial_detile(

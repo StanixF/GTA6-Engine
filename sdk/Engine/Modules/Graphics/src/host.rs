@@ -9345,11 +9345,25 @@ impl Meter {
             let [reading, hashing, detiling] = [0, 1, 2].map(|i| {
                 crate::texture::REFRESH_STEPS[i].swap(0, Ordering::Relaxed) as f64 / 1000.0 / frames
             });
+            let [
+                by_watch,
+                by_guard,
+                by_partial,
+                skipped,
+                filled,
+                dropped,
+                hashes,
+            ] = [0, 1, 2, 3, 4, 5, 6].map(|i| {
+                crate::texture::REFRESH_HASHED[i].swap(0, Ordering::Relaxed) as f64 / frames
+            });
             if all >= 1.0 {
                 tracing::info!(
                     "texture refreshes per frame, all threads: {all:.1} ms, of them {own:.1} ms waiting for a texture another thread \
                      is refreshing, {asking:.1} ms asking the write watch and the guards, {still:.1} ms waiting for title memory to \
-                     hold still (the runtime remapping it); the work is {reading:.1} ms reading, {hashing:.1} ms hashing, {detiling:.1} ms detiling"
+                     hold still (the runtime remapping it); the work is {reading:.1} ms reading, {hashing:.1} ms hashing, {detiling:.1} ms detiling; \
+                     hashed MB by path: write-watch {by_watch:.0}, guard {by_guard:.0}, partly mapped {by_partial:.0}; \
+                     the named-pages check skipped {skipped:.0} MB, maps filled {filled:.0}, dropped {dropped:.0}; \
+                     the guard path hashed whole {hashes:.0} textures a frame"
                 );
             }
             let [through, left] = [0, 1]

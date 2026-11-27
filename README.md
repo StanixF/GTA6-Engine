@@ -1062,6 +1062,42 @@ La run elle-même est polluée par la dérive (médiane 270,3 sur 280-350 contre
 192,5 à 07:08, mais min 180,6 contre 177,5 — les meilleures frames sont
 égales, l'instrumentation est innocente) ; la ventile, elle, est robuste.
 
+### 6.2 nonagesimus quartus Le tour des textures sans détecteur paie : −11 à −18 ms, le refresh textures 50 → 13 ms (27/11, 13:45)
+
+Le census par chemin (compteurs `REFRESH_HASHED`, la ligne de frame dit
+« hashed MB by path ») a nommé le vrai porteur des 42 ms de hachage :
+**191-193 textures hachées ENTIÈRES à chaque frame par le chemin guard —
+139,9 MB/frame, ~730 Ko l'une — dont la mémoire n'est NI write-watchée NI une
+vue** (`writes(guarded=true)` rend `None` : `is_view` ne voit que du
+MEM_MAPPED ; ces heaps privés du titre n'ont pas non plus de write-watch).
+Aucun détecteur sauf le hachage, donc hachage à chaque refresh « au cas où » —
+à ~98,5 % d'octets inchangés (le changé mesuré : 0,2-2 MB/frame). Le chemin
+write-watch, lui, est mort (0-55 Ko/frame) : le pagehash qui y était posé ne
+pouvait rien (`rt4-win-pagehash2/3`, plats, `maps filled 0`) ; le turn des vues
+non plus (`rt4-win-he64`, plat, HASH_EVERY=64) car les vues ne portent rien.
+
+**Le fix : `GTA6_TEX_TURN=1`** (défaut OFF) — une texture sans détecteur
+n'est hachée entière qu'à son tour, un frame sur `GTA6_TEX_HASH_EVERY`
+(défaut 8) par son adresse, le compromis déjà délivré des vues. Un changement
+réel est vu avec au plus ce retard. Deux runs (`rt4-win-turn`, `rt4-win-turn2`) :
+
+- **175,9 et 181,0 ms médians sur 280-350** contre 188-194 pour toutes les
+  runs récentes sans le turn — **−11 à −18 ms** ;
+- texturesMs 50 → **12,6-12,8**, texturesMB 140 → **19-23** (139,9/8 ≈ 17,5 :
+  la rotation tient son compte), hachages entiers 191 → 25-30 par frame ;
+- preparing 140 → 99-103 (le refresh est dedans), et la carte, elle, monte :
+  gpuMs 27-33 → **55-62** — elle devient le poste exposé suivant.
+
+Le pagehash par pages nommées reste posé (`GTA6_TEX_PAGEHASH=1`, défaut OFF,
+plat seul) : il deviendra le consommateur naturel des pages si un jour une
+garde Windows est posée sur ces heaps sans détecteur — le chantier qui
+supprimerait même le retard du tour.
+
+Le visuel : le retard du tour est de 8 frames (~1,5 s à ces fps) pour les
+textures sans détecteur qui changent ; le changé mesuré est minuscule, et le
+même compromis tourne déjà sur les vues. À juger à l'œil à la prochaine
+session branchée.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
