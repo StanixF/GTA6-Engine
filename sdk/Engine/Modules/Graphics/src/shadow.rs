@@ -3894,6 +3894,25 @@ struct Entry {
 /// Title buffers by (start address, resource), with their copy once made.
 static BUFFERS: Mutex<BTreeMap<(u64, usize), Entry>> = Mutex::new(BTreeMap::new());
 
+/// Bumped whenever BUFFERS changes: a buffer registered or released, a
+/// buffer's copy made or let go. The per-thread cache of [`lookup`]
+/// (`FOUND`) holds answers only for one generation.
+static BUFFERS_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    /// What this thread last found in BUFFERS, per (address, end, any),
+    /// for the generation its map names. The recording threads look the
+    /// same buffers of a draw up again and again, and the one mutex made
+    /// them queue on it (the profiled run's futex waits under
+    /// `readable`). Answers found outside a buffer ([`loose`]) are not
+    /// kept: LOOSE has no generation of its own. A lookup linearizes at
+    /// its read of the generation, as it linearized at the mutex before.
+    static FOUND: std::cell::RefCell<(
+        u64,
+        std::collections::HashMap<(u64, u64, bool), Option<std::sync::Arc<Shadow>>>,
+    )> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+}
+
 fn buffers() -> std::sync::MutexGuard<'static, BTreeMap<(u64, usize), Entry>> {
     BUFFERS.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -3907,11 +3926,13 @@ pub(crate) fn register(resource: usize, start: u64, len: u64) {
             shadow: None,
         },
     );
+    BUFFERS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The title released it; lists that still hold its copy keep it alive.
 pub(crate) fn unregister(resource: usize, start: u64) {
     buffers().remove(&(start, resource));
+    BUFFERS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The title buffer holding `address`, as (start, length), without making
@@ -3952,6 +3973,7 @@ pub(crate) fn in_place_let_go(at: u64, len: u64) -> u64 {
         }
     }
     let n = gone.len() as u64;
+    BUFFERS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     for shadow in gone {
         crate::host::retire(shadow);
     }
@@ -4005,6 +4027,18 @@ pub(crate) fn find_any(address: u64, len: u64) -> Option<Arc<Shadow>> {
 
 fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
     let end = address.checked_add(len.max(1))?;
+    let generation = BUFFERS_GEN.load(std::sync::atomic::Ordering::Relaxed);
+    let found = FOUND.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.0 != generation {
+            c.0 = generation;
+            c.1.clear();
+        }
+        c.1.get(&(address, end, any)).cloned()
+    });
+    if let Some(found) = found {
+        return found;
+    }
     let mut map = buffers();
     let key = map
         .range(..=(address, usize::MAX))
@@ -4081,8 +4115,15 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
                 .push(Arc::downgrade(&shadow));
         }
         entry.shadow = Some(shadow);
+        // An entry gained its copy: what other threads read as nothing
+        // (their cache missed this range) is a copy from here on.
+        BUFFERS_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    entry.shadow.clone()
+    let found = entry.shadow.clone();
+    FOUND.with(|c| {
+        c.borrow_mut().1.insert((address, end, any), found.clone());
+    });
+    found
 }
 
 /// Titles also use memory outside any buffer object as GPU memory (
