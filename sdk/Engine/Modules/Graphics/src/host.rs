@@ -3535,6 +3535,19 @@ mod fill_check {
     }
 }
 
+/// `GTA6_STALE_RISK=1` (off by default): the settle for refreshes that read
+/// title memory flights in the air may write is skipped, to measure what
+/// the drain costs and whether the title's own ordering tolerates the
+/// refreshes reading under the flights' writes — the question
+/// [`stale_under_flights`] answers yes to by settling. The fills' answer
+/// was yes (`fill_ahead`: the bytes were the same after every wait); the
+/// checked version of the same for refreshes is the change this
+/// experiment sizes.
+fn stale_risk() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_STALE_RISK").is_some_and(|v| v == "1"))
+}
+
 /// With flights in the air, after the submission's write-watch asking:
 /// whether `runs` refresh a range of a host copy that a flight's shaders
 /// may write and that the title wrote since it was last copied. The
@@ -6405,13 +6418,19 @@ impl Host {
             // may write too, and this submission refreshes it. The flights
             // are settled, and the asking made again: the copy-back wrote
             // title memory, which other copies of it must see.
-            if behind && stale_under_flights(runs) {
+            // `GTA6_STALE_RISK=1` skips the settle: the measured experiment
+            // of what the drain costs and whether the title's own ordering
+            // tolerates the refreshes reading under the flights' writes (the
+            // fills' `fill_ahead` said yes for the fills). If it does, the
+            // checked version is the next change; if not, the settle is
+            // load-bearing and this says so.
+            if behind && stale_under_flights(runs) && !stale_risk() {
                 let settling = std::time::Instant::now();
                 self.settle(&mut submitted, WHY_STALE);
                 settled += settling.elapsed();
                 crate::watch::ask_once(&ranges);
             }
-        } else if behind && stale_under_flights(runs) {
+        } else if behind && stale_under_flights(runs) && !stale_risk() {
             let settling = std::time::Instant::now();
             self.settle(&mut submitted, WHY_STALE);
             settled += settling.elapsed();
