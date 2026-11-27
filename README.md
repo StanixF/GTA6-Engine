@@ -1098,6 +1098,57 @@ textures sans détecteur qui changent ; le changé mesuré est minuscule, et le
 même compromis tourne déjà sur les vues. À juger à l'œil à la prochaine
 session branchée.
 
+### 6.2 nonagesimus quintus Le profil nomme le mur : le drain du settle, pas la carte ; quatre probes fermés (27/11, ~12:30)
+
+Le profil CPU de l'état « tour » (`-Profile`, run
+`20261127-094637-rt4-win-turn-profile`, 192 ms de frame sous l'overhead de
+l'échantillonneur) : la frame est dominée par des **attentes**, pas par du
+calcul — `queue::worker` 37,9 ms (il attend les étapes du titre), event du
+titre 27,0, `frame::wait` 25,2, `queue::lock` 10,2 ; le CPU réel du rôle
+submit est ~18 ms (lectures noyau 6,4, blake3 2,3, gardes ~4). Les lignes à
+la seconde disent le reste : la carte ~69 % occupée, le thread soumetteur
+**attend la carte 60,7 ms dont 56,8 pour « title memory changed under shader
+writes »** — le settle WHY_STALE de `prepare` (host.rs ~6408) : les refresh
+d'une soumission lisent de la mémoire que des vols en l'air peuvent écrire,
+et leurs copies sont hors write-watch (heaps privées du titre) → drain
+COMPLET de la ligne de vols par `relay_wait`, une fois par frame. Le
+« gpuMs » de la ligne de frame EST cette attente-là : le mur est la
+**sérialisation**, pas la carte.
+
+Quatre probes fermés ce tour, un changement à la fois (fenêtre 280-350) :
+
+- **`GTA6_WIDE_REFRESH=1`** (étaler les ~60 refresh de copies par soumission
+  sur les threads wide, 98,5 % oisifs) : **plat** — 178,7 (méd.) contre
+  175,9/181,0. Les copies noyau ne sont pas le mur (le profil les voit à
+  ~7 ms). FERMÉ.
+- **`GTA6_RT_SCALE=0.125`** : le facteur est **borné à 4** (`factor()`,
+  `.clamp(1, 4)` dans `rtscale.rs`) — 191,2, identique à 0,25. La résolution
+  est épuisée. FERMÉ.
+- **`GTA6_CARD_REHASH_RUNS=1`** (joindre les 199 hash-passes de la carte en
+  moins de dispatchs) : **pire** — 185,1 (méd.) et gpuMs 55,6 → 63,3 : les
+  runs joints hachent aussi les trous entre plages, la carte fait plus
+  d'octets pour moins de dispatchs. FERMÉ (la leçon vaut pour joindre les
+  87 compare-passes : même gymnastique, mêmes trous).
+- **`GTA6_TARGETED_STALE=1`** (le settle WHY_STALE attendu seulement jusqu'à
+  l'atterrissage des vols dont les écritures déclarées touchent les spans
+  rafraîchis — `flight.back` porte les plages par vol, le relay atterrit en
+  ordre de fence, `line.written` ne nomme que l'air restant) : le
+  mécanisme tient (l'attente WHY_STALE tombe à 1,7-23 ms en cours de run)
+  mais **la frame devient instable** : 207,8/467 (moy.) p90 982,6 puis
+  190,0/447,7 p90 346,9 contre 175,9/181,0 stables. Le drain complet
+  n'est pas un accident : c'est le **métronome** qui garde la file d'air
+  peu profonde ; un settle partiel creuse l'air, les soumissions suivantes
+  rencontrent plus de vols (draws tentés 5 501/moy. contre ~4 900, dropped
+  518), les waits cascades et les pics de pipelines referont le mur
+  ailleurs. REVERTÉ, FERMÉ EN L'ÉTAT.
+
+Le chantier nommé pour la suite (gros, pas pour une fin de session) :
+rendre le drain avoidable SANS creuser l'air — la voie des **gardes** sur
+les pages des copies sous écritures en vol (le motif `fill_ahead` prouvé
+pour les fills : lire sans attendre, vérifier à l'atterrissage) appliqué aux
+refresh, ou un métronome alternatif. En attendant : le prochain poste
+mesuré reste la carte (55-62), puis le back (42-48 Mo à côté).
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
