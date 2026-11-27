@@ -780,6 +780,27 @@ it made the frame worse), so the next lever is shrinking the card's work — the
 (`vibe/rt-scale-rescue`, 675656b) shrinks every eligible target except the presented pair, which
 is exactly a per-pass resolution cut; and the loading win is real and kept.
 
+### 6.2 undecies RT_SCALE ciblé adopté : la carte libérée, le prepare CPU exposé (27/11, 03:00)
+
+Le WIP de `vibe/rt-scale-rescue` fusionné dans main (`ab9cfad`, 255 tests verts, clippy verte) :
+chaînes de mips tronquées à la taille réduite, jumeaux host-keyed, copies inter-grilles par mip,
+et l'exclusion de la paire présentée (3840×2160, f28/f29) qui ne rétrécit jamais — l'instrument
+« never shrank » ne cite plus qu'elle, donc le zoom passé n'a plus de mécanisme possible ; les
+captures du run n'ont pas pu s'écrire (répertoire absent, créé depuis — verdict visuel au
+prochain run).
+
+Run `20261127-025856-rt2-targeted3-game` (RT_SCALE=0,5, échantillons toutes les ~2 s) :
+à l'état ~4 700 draws, **les listes de la carte tombent à 43-140 ms (contre 205 ms au contrôle)**,
+frames 244-293 ms, et le goulot a déménagé : **le prepare du thread submit tient 128-180 ms**
+(l'enregistrement toutes threads : 423 ms en 34 143 appels) — c'est le coût de traduction CPU,
+quantifié. En toute fin de run le jeu atteint l'état le plus profond (9 128 draws, t≈352 s) :
+listes carte 454-494 ms, frames ~700 ms — l'état lourd reste lourd, mais il n'existait dans
+aucun run antérieur pour comparaison directe.
+
+**Le levier suivant est donc CPU** : le prepare (bind 135 ms dont `buffer_srv` 22,
+`execute_indirect` ~85, copies 78, textures 48). Le découpage de la carte est en place pour
+que chaque coupe CPU se voie ensuite.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
