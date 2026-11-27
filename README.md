@@ -860,14 +860,18 @@ vidé à la soumission dans `tables_done` et à la coupe dans `replay`) et saute
 même kind. Le kind est dans la clé (un SRV puis un UAV du même slot doit re-servir, pour la
 copie de retour) ; le record aussi (le titre peut réécrire le slot en cours de liste).
 
-**Mesure** (`20261127-043803-20261127-053500-rt2-served`, RT_SCALE 0,5, même méthode que la
-baseline) : le postes CPU baisse — copies 80,2 → 62,8 ms (−16 % par draw, MB copies
-inchangés à draws près), prepare 136,6 → 123,2 ms — mais la frame médiane suit le nombre de
-draws (4776 → 4445), pas le levier : 263,4 → 244,8 ms, soit 55,2 → 55,1 µs/draw, identique.
-La frame est GPU-bound (gpuMs 105 < prepare 123) : l'économie d'enregistrement tombe dans le
-creux des attentes noyau. Gardé pour ce qu'il prépare — le prepare est devenu le premier
-poste de la frame ; le jour où un levier GPU réduit gpuMs, ce creux-là sera le chemin
-critique — et parce que sa sémantique est celle que les copies tiennent déjà.
+**Mesure** (`20261127-043803-rt2-served`, puis **`-044708-rt2-served2`**, RT_SCALE 0,5,
+même méthode que la baseline) : le premier run a marché un chemin à −7 % de draws
+(4 445 contre 4 776) — médiane 244,8 ms, et µs/draw identique à la baseline, verdict
+illisible. Le deuxième run retombe sur le chemin de la baseline (4 820 draws) :
+**263,4 → 245,0 ms, −18,4 ms (−7 %) à draws égaux** — prepare 136,6 → 123,2 ms (copies
+80,2 → 66,1, −18 % par draw, Mo copiés inchangés à draws près), gpu 103,7 → 106,6
+(bruit), retour 45,5 → 42,6. Le gain du prepare paraît dans la frame : prepare, GPU et
+retour se suivent à ~25 ms de recouvrement près — les trois phases sont sur le chemin
+critique, la frame n'est pas « GPU-bound » au sens fort ; l'économie d'enregistrement
+n'est pas tombée dans un creux. Correction du verdict du premier run : le levier vaut
+~18 ms/frame, pas 0. Leçon de méthode gravée : un seul run candidat ne tranche jamais —
+les chemins varient de ±7 % de draws ; comparer à draws égaux ou prendre un deuxième run.
 
 ### 6.3 Cause identifiée sur les textures
 
