@@ -1209,6 +1209,25 @@ ne sont plus du memmove (CPU ~1-7 ms au profil) : ils comptent l'attente des
 étapes qui traversent la phase. Le levier suivant est structurel : raccourcir
 la chaîne sérielle titre ↔ nos fences, pas un knob.
 
+### 6.2 nonagesimus nonus Les fences du titre posées à la déclaration : le mécanisme tient, la frame ne bouge pas (27/11, ~14:10)
+
+La mesure `fence::pace` (une ligne par 256 frames) a nommé le suspect : les
+17 signaux de queue du titre par frame étaient posés **155,9 ms et 1,07
+frame après l'appel** (derrière la ligne des vols), et ses threads de rendu
+attendent 137 ms/frame sur des événements internes. `GTA6_EARLY_SIGNAL=1`
+(hors arbre puis engagé) pose la valeur **dès la déclaration**, même queue
+tenue (`queue::signal` avant `hold`, puis `late_signal`) — la pace en jeu
+passe à **0,0 ms et 0,00 frame** (12 signaux/frame), l'ordre GPU reste
+positionnel. Deux runs : **146,0 et 148,5 ms médianes** contre 144,6-148,4 —
+**PLAT**. Conclusion : la latence des valeurs de fence n'est pas le mur ; les
+137 ms d'attente des threads du titre tiennent à la chaîne d'événements
+interne du titre lui-même, pas aux fences que nous posons. Le knob reste,
+désactivé par défaut (sa classe de risque — lire sous les vols — est plus
+large que `STALE_RISK` et n'achète rien). L'état à ~146-148 : CPU réel
+~80 ms/frame (submit 20, record 50), le reste en attentes internes du titre ;
+la carte libre. Le mur suivant est double : notre CPU de traduction par
+appel, et la chaîne interne du titre — pas un knob.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe

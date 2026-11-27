@@ -1208,6 +1208,14 @@ extern "system" fn signal(this: This, fence: This, value: u64) -> HRESULT {
     }
     #[cfg(all(windows, feature = "diagnostics"))]
     crate::fence::pace::signal_called(fence as usize, value);
+    // Set as declared (`GTA6_EARLY_SIGNAL=1`), even behind what the queue
+    // holds: the card runs what it has in the order it was given, so the
+    // value only arrives sooner to the title's CPU, which reads its
+    // fences straight from memory and paces its render threads on them.
+    #[cfg(windows)]
+    if crate::host::early_queue_signal(fence as usize, value) {
+        return S_OK;
+    }
     // A queue that waits signals after what it holds.
     #[cfg(windows)]
     if hold(this, || Held::Signal(fence as usize, value)) {

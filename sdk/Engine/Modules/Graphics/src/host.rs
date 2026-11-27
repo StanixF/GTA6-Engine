@@ -3594,12 +3594,50 @@ fn stale_under_flights(runs: &[&HostList]) -> bool {
         .any(|(shadow, from, to)| shadow.stale_under_writes(*from, *to - *from))
 }
 
+/// `GTA6_EARLY_SIGNAL=1` (off by default): a queue signal of the title is
+/// set the moment it is declared instead of when the flights in the air
+/// are settled. Every flight a signal sits behind is already sent to the
+/// card (the line holds sent flights), so the card runs the lists and
+/// would reach the value in the same order; only the CPU-visible value
+/// arrives a line's depth sooner — measured at 1.07 frames and 155.9 ms
+/// after the title's call, one line every 256 frames of `fence::pace`.
+/// The title reads its fences straight from memory, and its render
+/// threads' 137 ms of internal waits pace on those values. The risk, of
+/// the same class [`stale_risk`] accepted: what the title reads behind
+/// the value may not be merged from the card's writes yet — its bytes are
+/// then one submission old.
+fn early_signal() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var_os("GTA6_EARLY_SIGNAL").is_some_and(|v| v == "1");
+        if on {
+            tracing::info!("queue signals are set as they are declared, not when the flights settle (GTA6_EARLY_SIGNAL=1)");
+        }
+        on
+    })
+}
+
+/// Whether a queue signal of the title is set as it is declared
+/// ([`early_signal`]), even when its queue holds unrun parts; false says
+/// the caller follows the usual paths.
+pub(crate) fn early_queue_signal(fence: usize, value: u64) -> bool {
+    if !late() || !early_signal() {
+        return false;
+    }
+    crate::fence::set(fence as crate::object::This, value);
+    true
+}
+
 /// A fence signal on a queue ([`late`]): goes behind the flights in the
 /// air, if there are any, and is set when they are settled. Whether it
 /// did; if not the caller sets the fence now.
 pub(crate) fn late_signal(fence: usize, value: u64) -> bool {
     if !late() {
         return false;
+    }
+    if early_signal() {
+        crate::fence::set(fence as crate::object::This, value);
+        return true;
     }
     let mut line = line();
     if line.line.is_empty() && !line.settling {
