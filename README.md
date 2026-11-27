@@ -817,6 +817,35 @@ bind — répond désormais de son cache par thread à la génération qu'il a v
 exclue du rétrécissement tient. Le reste du prepare : `execute_indirect` ~85 ms et les copies
 78 ms, puis la contention résiduelle `HostHeap::note_buffer`.
 
+### 6.2 terdecies Le saut de bind entier est mort : l'état du titre change ~26 000 fois par frame (27/11, 04:20)
+
+L'hypothèse suivante du prepare : les records indirects consécutifs identiques pourraient
+sauter leur bind — ce que le dernier bind a relié (pipeline, racines, tables, constantes,
+vues, tampons sommet/index) est encore sur la liste D3D12, qui garde son état d'un
+`ExecuteIndirect` au suivant. Le mécanisme est écrit et juste (génération d'état par liste,
+bumpée par chaque `set` du titre ayant effectivement changé quelque chose, comparé valeur à
+valeur ; `GTA6_BIND_JUMP=1`, éteint par défaut ; unitaire `a_bind_is_skippable_only_until_\
+the_title_touches_its_state`) — et l'instrument le disqualifie en jeu.
+
+**Ce que les smokes ont mesuré** (`rt2-bindjump-smoke2/4`, puis `-smoke5-win` avec
+`GTA6_INDIRECT_WINDOW=1` et `GTA6_WINDOW_JUMP=1`, RT_SCALE 0,5, touches scriptées, mêmes
+compteurs) : **0 record servi sans bind**, fenêtres ouvertes ou non — et l'état change
+**~26 000 fois par frame** sans fenêtres (tables 11 700, constantes 8 000, vues 5 900,
+pipeline 3 350, heaps 200 ; vertex/index/cibles négligeables), encore 15 500-19 300 fois
+avec fenêtres (1 066 records lus d'une fenêtre par frame, 0 saut quand même). Le titre
+établit son état bind par bind : tables, vues et constantes différentes d'un record au
+suivant. Les records consécutifs identiques que l'hypothèse exige n'existent pas dans ce
+titre — le bind par record est du travail réel, pas de la redite.
+
+**Ce qui reste debout après la mesure** : rendre le bind proportionnel à ce qui change, pas
+le supprimer — le compteur par source (`TOUCH_BY`) dit où : les tables (11,7 k changements
+d'un handle par frame, à comparer au miroir par entrée de `table_entry`), puis les
+constantes (8 k) et les vues racines (5,9 k) dont l'émission est le seul travail que la
+changement exige. Les copies (78 ms) et `HostHeap::note_buffer` restent les autres postes
+du prepare. La génération d'état et ses compteurs restent en place, éteints par défaut
+(`GTA6_BIND_JUMP=1` ne sert plus qu'à relire le verdict), et la baseline 269 ms ne bouge
+pas : le saut est inerte tant que la porte est fermée.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe

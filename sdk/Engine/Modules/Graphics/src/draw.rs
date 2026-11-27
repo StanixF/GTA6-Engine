@@ -25,7 +25,7 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 
 /// A root argument as the title set it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 enum Root {
     #[default]
     None,
@@ -37,7 +37,7 @@ enum Root {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct VertexView {
     address: u64,
     size: u32,
@@ -45,7 +45,7 @@ pub(crate) struct VertexView {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct IndexView {
     address: u64,
     size: u32,
@@ -277,6 +277,75 @@ fn jump_window(
     (fit > 1).then_some((step, fit))
 }
 
+/// Whether an indirect record whose bind state the title has not touched
+/// since the list's last bind skips that bind ([`State::bind_may_jump`];
+/// `GTA6_BIND_JUMP=1`; off by default).
+///
+/// The profile named the per-record bind as the translator's remaining
+/// cost (the prepare held 83-131 ms: `execute_indirect` ~85, bind ~135):
+/// the title issues its mesh and tiled-lighting records one call each,
+/// and every call restated the same state on the list — tables walked,
+/// constants and root views set again, vertex and index buffers
+/// restated — for records that changed none of it. What the state
+/// generation sees ([`State::touch`]) is the whole of what a bind
+/// restates; what it cannot see is a change made by no intercepted call:
+/// descriptor words or texture pixels rewritten in title memory between
+/// two records stay stale until the next bind (the refresh copies are
+/// not of it: they are deduplicated by range and run at submission).
+/// A dispatch never jumps: the clamp of each one binds a compute state
+/// of its own, which only its bind restates.
+/// Off for the rest of the run from the first error the card's driver
+/// reports to the system (`crate::drvwatch`), like [`windows`].
+fn bind_jump() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_BIND_JUMP").is_some_and(|v| v == "1"))
+        && !crate::drvwatch::tripped()
+}
+
+/// Diagnostics of [`bind_jump`]: indirect records since the last line
+/// served with no bind, and of those, how many set the pipeline again
+/// (their clamp had taken it off the list); then the state changes a
+/// frame ([`State::touch`]) — the records the jump cannot serve are the
+/// ones between two of those.
+#[cfg(feature = "diagnostics")]
+pub(crate) static BIND_JUMPS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Diagnostics of the state changes: per title set (pipeline, heaps,
+/// table, view, constants, vertex, vertex clear, index, targets) how many
+/// changed anything, a frame.
+#[cfg(feature = "diagnostics")]
+pub(crate) static TOUCH_BY: [std::sync::atomic::AtomicU64; 9] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 9];
+
+/// The line of [`BIND_JUMPS`], per frame over `frames` frames.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn bind_jump_line(frames: f64) {
+    let n: Vec<f64> = BIND_JUMPS
+        .iter()
+        .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames.max(1.0))
+        .collect();
+    let t: Vec<f64> = TOUCH_BY
+        .iter()
+        .map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed) as f64 / frames.max(1.0))
+        .collect();
+    tracing::info!(
+        "indirect records per frame served with no bind (GTA6_BIND_JUMP=1): {:.0}, of which {:.0} set the pipeline their clamp had taken off the list; the state changed {:.0} times a frame: pipeline {:.0}, heaps {:.0}, tables {:.0}, views {:.0}, constants {:.0}, vertex {:.0}, vertex clear {:.0}, index {:.0}, targets {:.0}",
+        n[0],
+        n[1],
+        n[2],
+        t[0],
+        t[1],
+        t[2],
+        t[3],
+        t[4],
+        t[5],
+        t[6],
+        t[7],
+        t[8]
+    );
+}
+
 /// Diagnostics of [`windows`]: indirect commands since the last line, by
 /// what became of their clamp. In order: read from a window (no pass of
 /// ours); then clamped by a pass of ours because: it is a dispatch; it
@@ -372,6 +441,14 @@ pub(crate) struct State {
     /// Graphics, compute.
     host_roots: [usize; 2],
     host_heaps: [usize; 2],
+    /// Bumped by every title state change a bind restates on the host
+    /// list ([`State::touch`]): a bind is skippable when it has not moved
+    /// since the last one ([`State::bind_may_jump`]).
+    bind_gen: u64,
+    /// The [`State::bind_gen`] the last successful bind on this list saw;
+    /// 0 when no bind has run on the host list now recording (after its
+    /// making, or a cut's [`State::replay`]): there is nothing to skip to.
+    bound_gen: u64,
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), u32>,
@@ -691,6 +768,30 @@ impl State {
         self.pipeline = pipeline as usize;
     }
 
+    /// A change of the title's state that a bind restates on the host
+    /// list: after it, what the last bind restated is no longer the state
+    /// to draw with ([`State::bind_may_jump`]).
+    fn touch(&mut self) {
+        #[cfg(feature = "diagnostics")]
+        BIND_JUMPS[2].fetch_add(1, Ordering::Relaxed);
+        self.bind_gen = self.bind_gen.wrapping_add(1);
+    }
+
+    /// Diagnostics: which title set changed the state, by source.
+    #[cfg(feature = "diagnostics")]
+    fn touched(&mut self, source: usize) {
+        TOUCH_BY[source].fetch_add(1, Ordering::Relaxed);
+        self.touch();
+    }
+
+    /// Whether a bind would restate exactly what the last bind on this
+    /// list restated: no title state change since it ([`State::touch`]),
+    /// and a bind has run — 0 is also the value no bind has seen, after
+    /// the list was made or its continuation replayed.
+    fn bind_may_jump(&self) -> bool {
+        self.bound_gen != 0 && self.bound_gen == self.bind_gen
+    }
+
     /// A title copy may run after the source refresh that filled the last
     /// indirect window. Its next draw must miss the window and refresh the
     /// changed arguments rather than read the old clamped scratch.
@@ -719,10 +820,15 @@ impl State {
     }
 
     pub(crate) fn set_pipeline(&mut self, pipeline: This) {
-        self.pipeline = pipeline as usize;
+        let pipeline = pipeline as usize;
+        if self.pipeline != pipeline {
+            self.touched(0);
+            self.pipeline = pipeline;
+        }
     }
 
     pub(crate) fn set_heaps(&mut self, heaps: &[This]) {
+        self.touched(1);
         self.heaps = [0; 2];
         for &h in heaps {
             if !h.is_null() {
@@ -741,32 +847,57 @@ impl State {
     }
 
     pub(crate) fn set_table(&mut self, compute: bool, slot: u32, handle: u64) {
-        set(self.roots(compute), slot, Root::Table(handle));
+        let root = Root::Table(handle);
+        if self.roots_ref(compute).get(slot as usize) != Some(&root) {
+            self.touched(2);
+            set(self.roots(compute), slot, root);
+        }
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64) {
-        set(self.roots(compute), slot, Root::View(address));
+        let root = Root::View(address);
+        if self.roots_ref(compute).get(slot as usize) != Some(&root) {
+            self.touched(3);
+            set(self.roots(compute), slot, root);
+        }
     }
 
     pub(crate) fn set_constants(&mut self, compute: bool, slot: u32, values: &[u32], offset: u32) {
-        let roots = self.roots(compute);
-        let s = slot as usize;
-        if !matches!(roots.get(s), Some(Root::Constants(_))) {
-            set(roots, slot, Root::Constants(Vec::new()));
-        }
-        if let Root::Constants(c) = &mut roots[s] {
-            let end = offset as usize + values.len();
-            if c.len() < end {
-                c.resize(end, 0);
+        let changed = {
+            let roots = self.roots(compute);
+            let s = slot as usize;
+            if !matches!(roots.get(s), Some(Root::Constants(_))) {
+                set(roots, slot, Root::Constants(Vec::new()));
             }
-            c[offset as usize..end].copy_from_slice(values);
+            let mut changed = false;
+            if let Root::Constants(c) = &mut roots[s] {
+                let end = offset as usize + values.len();
+                if c.len() < end {
+                    c.resize(end, 0);
+                }
+                changed = c[offset as usize..end] != *values;
+                if changed {
+                    c[offset as usize..end].copy_from_slice(values);
+                }
+            }
+            changed
+        };
+        if changed {
+            self.touched(4);
         }
     }
 
     pub(crate) fn set_vertex_buffers(&mut self, start: u32, views: &[VertexView]) {
         for (i, v) in views.iter().enumerate() {
+            let mut changed = false;
             if let Some(slot) = self.vertex.get_mut(start as usize + i) {
-                *slot = *v;
+                changed = *slot != *v;
+                if changed {
+                    *slot = *v;
+                }
+            }
+            if changed {
+                self.touched(5);
             }
         }
     }
@@ -778,16 +909,25 @@ impl State {
             .skip(start as usize)
             .take(count as usize)
         {
-            *slot = VertexView::default();
+            if *slot != VertexView::default() {
+                *slot = VertexView::default();
+                TOUCH_BY[6].fetch_add(1, Ordering::Relaxed);
+                self.bind_gen = self.bind_gen.wrapping_add(1);
+            }
         }
     }
 
     pub(crate) fn set_index_buffer(&mut self, view: Option<&IndexView>) {
-        self.index = view.copied().unwrap_or_default();
+        let index = view.copied().unwrap_or_default();
+        if self.index != index {
+            self.touched(7);
+            self.index = index;
+        }
     }
 
     /// Render targets and depth, set on the host list at once.
     pub(crate) fn set_targets(&mut self, list: &HostList, handles: &[u64], depth: u64) {
+        self.touched(8);
         let Some(host) = crate::host::host() else {
             return;
         };
@@ -1030,6 +1170,8 @@ impl State {
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
+        // The continuation list has nothing on it: no bind to skip to.
+        self.bound_gen = 0;
         if self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -1493,6 +1635,9 @@ impl State {
         // Depth textures it writes through unordered access: their colour
         // twins hold what they lack from here on.
         list.twins_written();
+        // The restatement is on the list: a record that changes none of
+        // the state it restated may skip its own bind ([`bind_jump`]).
+        self.bound_gen = self.bind_gen;
         true
     }
 
@@ -3740,11 +3885,41 @@ impl State {
         {
             self.last_indirect = (args.id(), offset);
         }
-        let ran = match kind {
-            DRAW | INDEXED => self.prepare(list, kind == INDEXED),
-            MESH => self.prepare_for(list, false, true),
-            DISPATCH => self.bind(list, p, true),
-            _ => false,
+        // Consecutive records whose bind state the title has not touched
+        // ([`bind_jump`]): what the last bind restated is still on the
+        // list, and the record asks for nothing else — its bind is
+        // skipped. The clamp of a fresh record has taken the pipeline off
+        // the list (`host_pipeline` 0): only it is set again here, the
+        // graphics state it left intact needs nothing. A dispatch never
+        // jumps: its own clamp bound a compute state of its own, which
+        // only its bind restates.
+        let jumped = bind_jump() && kind != DISPATCH && self.bind_may_jump();
+        let ran = if jumped {
+            #[cfg(feature = "diagnostics")]
+            {
+                BIND_JUMPS[0].fetch_add(1, Ordering::Relaxed);
+            }
+            if self.host_pipeline == 0 {
+                #[cfg(feature = "diagnostics")]
+                {
+                    BIND_JUMPS[1].fetch_add(1, Ordering::Relaxed);
+                }
+                // SAFETY: an open list and a live pipeline.
+                unsafe { list.list.SetPipelineState(&p.pso) };
+                self.host_pipeline = p.pso.as_raw() as usize;
+                list.used_pipeline(&p.name);
+                // The title may release the pipeline before it submits the list.
+                list.keep(&p.pso);
+                list.keep(&p.root);
+            }
+            true
+        } else {
+            match kind {
+                DRAW | INDEXED => self.prepare(list, kind == INDEXED),
+                MESH => self.prepare_for(list, false, true),
+                DISPATCH => self.bind(list, p, true),
+                _ => false,
+            }
         };
         if !ran {
             why("prepare failed");
@@ -4146,6 +4321,43 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bind_is_skippable_only_until_the_title_touches_its_state() {
+        let mut s = State::default();
+        // No bind has run on the list: never a jump, whatever the state.
+        assert!(!s.bind_may_jump());
+        // The title's state changes bump the generation; a bind then
+        // makes the restatement skippable, until the next change.
+        s.set_pipeline(1 as This);
+        s.bound_gen = s.bind_gen;
+        assert!(s.bind_may_jump());
+        s.set_constants(false, 3, &[7], 0);
+        assert!(!s.bind_may_jump());
+        s.set_view(true, 4, 0x1000);
+        s.set_table(true, 5, 0x2000);
+        s.set_heaps(&[]);
+        s.set_vertex_buffers(0, &[]);
+        s.clear_vertex_buffers(0, 0);
+        s.set_index_buffer(None);
+        s.bound_gen = s.bind_gen;
+        assert!(s.bind_may_jump());
+        // A set of the values already held changes nothing: the bind the
+        // last one restated is still the state to draw with.
+        let seen = s.bind_gen;
+        s.set_constants(false, 3, &[7], 0);
+        s.set_index_buffer(None);
+        assert_eq!(s.bind_gen, seen);
+        assert!(s.bind_may_jump());
+        // Every kind of change breaks it, a bind restores it.
+        s.set_pipeline(2 as This);
+        assert!(!s.bind_may_jump());
+        s.bound_gen = s.bind_gen;
+        assert!(s.bind_may_jump());
+        // A cut's replay leaves the continuation list with nothing on it.
+        s.bound_gen = 0;
+        assert!(!s.bind_may_jump());
+    }
 
     #[test]
     fn a_lone_record_opens_a_window_at_the_remembered_step() {
