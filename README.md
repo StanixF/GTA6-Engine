@@ -728,6 +728,32 @@ liste lus sur le thread de rendu — frames 646-661 ms contre 314) : la porte es
 ponctuel, pas un mode de marche. La table elle-même reste juste (le travail carte mesuré à son horloge ne
 bouge pas : 201-202 ms).
 
+### 6.2 nonies Le coût du traducteur profilé, deux contentions levées (27/11, 01:30 - 02:45)
+
+La carte n'étant pas saturée en jeu (34 % d'eng3D au compteur Windows pendant les 3 fps de l'utilisateur),
+le sosie Xenia de la couche a été profilé : le profiler par échantillonnage embarqué (`GTA6_PROFILE=1`,
+`run-direct-diag.ps1 -Profile`, 500 Hz, rapport `cpu-profile.txt` + `.folded` dans le dossier du run).
+
+**Ce que le profil a nommé** (run `20261127-013935-rt2-profile-rec2`, 4 779 draws, frame ~165 ms) :
+enregistrement 6 threads = 636 ms ensemble dont **177 ms CPU** (le reste : threads du titre parqués) ;
+en tête `State::bind` 171 ms dont **77 ms de file d'attente sur le mutex du tas hôte**, `shadow::lookup` 39,
+`execute_indirect` 78, `HostHeap::mirror` 66. Les stacks `.folded` montrent la chaîne : chaque draw indirect
+descend `prepare_for → bind → readable → buffer_copy → shadow::find → BUFFERS Mutex contended → futex_wait`.
+
+**Deux passes, chacune mesurée avant-après (un changement à la fois)** :
+
+| Passe | Commit | Avant | Après | Frames lourdes in-game |
+| --- | --- | --- | --- | --- |
+| Table des enregistrements de slots en atomiques, chemin rapide de `mirror` sans verrou | `05ecf76` | bind 171 ms, futex 77 | bind 135, futex ~2 | 326-409 → **253-278 ms** |
+| Génération globale + cache par thread dans `shadow::lookup` (le hit quitte le mutex) | `bd1aa35` | lookup 44,5 ms | lookup 34 | 245-284 (bruit, la scène varie) |
+
+La leçon de conception tient : chaque lookup se linéarise à sa lecture de génération, comme il se linéarisait
+au verrou avant — la fidélité des réponses est la même, la file d'attente part. Rendements décroissants
+cependant : le CPU d'enregistrement total reste ~172 ms/frame (le chemin de bind reste ~140 ms dont
+`buffer_srv` 22, et `execute_indirect` ~85). La suite logique du même motif : les registres restants qui se
+font disputer (`resource::texture_at`, `HostHeap::keep`, le mutex de `mirror` côté lent), puis la
+préparation (copies 78 ms + textures 48 ms par frame). Le WIP RT_SCALE abandonné est snapshoté sur
+`vibe/rt-scale-rescue` (675656b).
 
 ### 6.3 Cause identifiée sur les textures
 
