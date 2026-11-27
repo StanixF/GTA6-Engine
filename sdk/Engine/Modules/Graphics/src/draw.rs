@@ -452,6 +452,16 @@ pub(crate) struct State {
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), u32>,
+    /// Table slots this list has already served through
+    /// [`State::table_entry`]: (heap start, slot, kind, record). The copy a
+    /// buffer view asks for is recorded once per exact range a list holds
+    /// ([`HostList::defer_refresh`]), and the states a texture view asks
+    /// for are list-wide: a later draw binding the same record the same
+    /// way asks again for nothing. A record the title rewrites mid-list
+    /// (another view, another generation) reads as another key and is
+    /// served again; a slot bound as a shader resource and then as
+    /// unordered access is served for each kind, for the copy back.
+    served: std::collections::HashSet<(u64, u32, ResourceType, u64)>,
     /// The dynamic slots the list holds: title heap, first, count; given
     /// back when the list has run, is reset or released.
     dynamic: Vec<(usize, u32, u32)>,
@@ -518,6 +528,9 @@ impl State {
     /// shortcut: a list the title runs a second time without a reset then
     /// reads slots others may have taken (logged once).
     pub(crate) fn tables_done(&mut self) {
+        // Served slots are a fact of the list's recorded commands: none of
+        // them survive a submission, whatever the dynamic slots did.
+        self.served.clear();
         if self.tables_gone && self.dynamic.is_empty() {
             return;
         }
@@ -1172,6 +1185,9 @@ impl State {
         self.host_heaps = [0; 2];
         // The continuation list has nothing on it: no bind to skip to.
         self.bound_gen = 0;
+        // What the list served before the cut is thrown away with the
+        // commands that asked for it.
+        self.served.clear();
         if self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -3135,7 +3151,7 @@ impl State {
         }
     }
 
-    fn table_entry(&self, list: &HostList, u: &UsedResource, compute: bool) {
+    fn table_entry(&mut self, list: &HostList, u: &UsedResource, compute: bool) {
         let Some(Root::Table(table)) = self.roots_ref(compute).get(usize::from(u.slot)) else {
             return;
         };
@@ -3146,6 +3162,20 @@ impl State {
         let (Some(host), Some(index)) = (heap.host(), heap.index(handle)) else {
             return;
         };
+        // Served already, this list, the same record as the same kind: the
+        // view's copy is recorded once per exact range and its states hold
+        // for the list ([`State::served`]). The record's own words decide,
+        // not the slot alone: the title may rewrite it between draws.
+        // SAFETY: a descriptor slot in title memory.
+        let [_, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+        if !self.served.insert((
+            heap.start,
+            index,
+            u.kind,
+            u64::from(generation) << 32 | u64::from(i),
+        )) {
+            return;
+        }
         if let Some(view) = host.mirror(index, handle, true) {
             readable(list, u.kind, &view);
             // Up to date by this draw: not the texture pass's to make.

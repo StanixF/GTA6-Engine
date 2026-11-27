@@ -846,6 +846,29 @@ du prepare. La génération d'état et ses compteurs restent en place, éteints 
 (`GTA6_BIND_JUMP=1` ne sert plus qu'à relire le verdict), et la baseline 269 ms ne bouge
 pas : le saut est inerte tant que la porte est fermée.
 
+### 6.2 quaterdecies Chaque table servie une fois par liste : le readable répétait ce que les copies dédupliquent déjà (27/11, 05:50)
+
+Le profil du bind en jeu (`20261127-042335-rt2-bind3-profile`) place sous `State::bind`
+(131 ms `with`) la chaîne `readable` + `buffer_srv` + `buffer_copy` à ~56 ms : pour chaque
+entrée de table, chaque draw, la recherche de l'ombre du buffer et la demande de
+rafraîchissement — alors que `HostList::defer_refresh` **déduplique déjà par liste**
+(l'ensemble `refreshed`, clé (ombre, adresse, longueur)) : la copie n'est enregistrée qu'une
+fois, tout le reste est refait pour rien. `table_entry` insère donc le slot servi — clé
+(début de heap, index, kind, record i+génération) — dans un ensemble par liste (`State::served`,
+vidé à la soumission dans `tables_done` et à la coupe dans `replay`) et saute `mirror`,
+`readable` et `texture_slot_tabled` quand la même entrée revient avec le même record et le
+même kind. Le kind est dans la clé (un SRV puis un UAV du même slot doit re-servir, pour la
+copie de retour) ; le record aussi (le titre peut réécrire le slot en cours de liste).
+
+**Mesure** (`20261127-043803-20261127-053500-rt2-served`, RT_SCALE 0,5, même méthode que la
+baseline) : le postes CPU baisse — copies 80,2 → 62,8 ms (−16 % par draw, MB copies
+inchangés à draws près), prepare 136,6 → 123,2 ms — mais la frame médiane suit le nombre de
+draws (4776 → 4445), pas le levier : 263,4 → 244,8 ms, soit 55,2 → 55,1 µs/draw, identique.
+La frame est GPU-bound (gpuMs 105 < prepare 123) : l'économie d'enregistrement tombe dans le
+creux des attentes noyau. Gardé pour ce qu'il prépare — le prepare est devenu le premier
+poste de la frame ; le jour où un levier GPU réduit gpuMs, ce creux-là sera le chemin
+critique — et parce que sa sémantique est celle que les copies tiennent déjà.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
