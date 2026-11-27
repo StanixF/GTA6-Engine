@@ -344,8 +344,11 @@ pub(crate) struct State {
     target_handles: Vec<u64>,
     depth_handle: u64,
     targets_set: bool,
-    viewports: Vec<D3D12_VIEWPORT>,
-    scissors: Vec<RECT>,
+    /// The title's rectangles, as it named them (the host's are derived
+    /// from these at every restatement: [`State::apply_viewports`],
+    /// [`State::apply_scissors`]).
+    raw_viewports: Vec<D3D12_VIEWPORT>,
+    raw_scissors: Vec<RECT>,
     blend: Option<[f32; 4]>,
     stencil: Option<u32>,
     depth_bounds: Option<[f32; 2]>,
@@ -391,6 +394,41 @@ impl Drop for State {
         for &(heap, first, n) in &self.dynamic {
             crate::descriptor::release_dynamic(heap, first, n);
         }
+    }
+}
+
+/// A pass binds a target the scale would shrink but whose host texture was
+/// made elsewhere and never noted (`rtscale::shape` says none): the pass
+/// keeps the title's viewports and its piece of the frame comes out
+/// cropped. Name the shapes, once each, so the making path is found.
+#[cfg(feature = "diagnostics")]
+fn unshrunk_target(texture: &ID3D12Resource, kind: &str) {
+    use std::collections::BTreeSet;
+    use std::sync::{Mutex, OnceLock};
+    static SAID: OnceLock<Mutex<BTreeSet<(u64, u32, u32, u32)>>> = OnceLock::new();
+    // SAFETY: a live resource; the description is only read.
+    let d = unsafe { texture.GetDesc() };
+    if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || d.SampleDesc.Count > 1
+        || d.Width < 1920
+        || d.Height < 1080
+        || (d.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET).0 == 0
+    {
+        return;
+    }
+    let key = (d.Width, d.Height, d.Format.0 as u32, d.Flags.0 as u32);
+    let said = SAID.get_or_init(|| Mutex::new(BTreeSet::new()));
+    let mut seen = said.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.insert(key) {
+        tracing::info!(
+            kind,
+            width = d.Width,
+            height = d.Height,
+            format = d.Format.0,
+            flags = d.Flags.0,
+            samples = d.SampleDesc.Count,
+            "a pass writes a target the scale never shrank (GTA6_RT_SCALE)"
+        );
     }
 }
 
@@ -758,7 +796,13 @@ impl State {
         self.depth_handle = depth;
         self.targets_set = true;
         self.targets.clear();
+        use windows::core::Interface as _;
         let mut rtvs = Vec::new();
+        // The grid of each target about to be bound, read from its host
+        // resource - the key `rtscale::note` records. The title's pointer
+        // names no grid: reading it here left every viewport on the title's
+        // grid, the cropped frame of 26/11.
+        let mut grids: Vec<Option<crate::rtscale::Grid>> = Vec::new();
         for &h in handles {
             let Some(record) = crate::descriptor::rtv_record(h) else {
                 once!(
@@ -783,6 +827,12 @@ impl State {
                 continue;
             };
             self.targets.push(record.resource as usize);
+            let grid = crate::rtscale::shape(texture.as_raw() as usize);
+            #[cfg(feature = "diagnostics")]
+            if grid.is_none() {
+                unshrunk_target(texture, "target");
+            }
+            grids.push(grid);
             #[cfg(feature = "diagnostics")]
             crate::capture::note_target(record.resource);
             rtvs.push(host.rtv(Some(texture), record.desc().as_ref()));
@@ -792,6 +842,12 @@ impl State {
         let dsv = crate::descriptor::dsv_record(depth).and_then(|record| {
             let texture = crate::resource::host_resource(record.resource)?;
             self.depth = record.resource as usize;
+            let grid = crate::rtscale::shape(texture.as_raw() as usize);
+            #[cfg(feature = "diagnostics")]
+            if grid.is_none() {
+                unshrunk_target(texture, "depth");
+            }
+            grids.push(grid);
             self.depth_state = depth_state(texture, record.depth_desc().as_ref());
             if crate::resource::depth_and_unordered(record.resource) {
                 crate::resource::DEPTH_UNORDERED[1].fetch_add(1, Ordering::Relaxed);
@@ -802,15 +858,41 @@ impl State {
         });
         // Which grid this pass writes on: the targets are known now, and the
         // viewports and scissors that follow are divided by the same number.
-        let mut factors: Vec<u32> = self
-            .targets
+        let factors: Vec<u32> = grids
             .iter()
-            .map(|&r| crate::rtscale::of(r))
+            .map(|grid| grid.map_or(1, |g| g.factor))
             .collect();
-        if self.depth != 0 {
-            factors.push(crate::rtscale::of(self.depth));
+        let bound = crate::rtscale::bound_factor(&factors);
+        if bound == 1 && factors.iter().any(|&f| f > 1) {
+            // Two grids in one pass: one viewport cannot serve both, and
+            // this pass keeps the title's. Say which targets mixed, once
+            // per shape, so the next slice is sized by what really happens.
+            static MIXED: std::sync::OnceLock<
+                std::sync::Mutex<std::collections::BTreeSet<Vec<(u64, u32, u32)>>>,
+            > = std::sync::OnceLock::new();
+            let said =
+                MIXED.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeSet::new()));
+            let key: Vec<(u64, u32, u32)> = grids
+                .iter()
+                .map(|g| g.map_or((0, 0, 0), |g| (g.width, g.height, g.factor)))
+                .collect();
+            let mut seen = said.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.len() < 8 && seen.insert(key) {
+                let names = grids
+                    .iter()
+                    .map(|g| match g {
+                        Some(g) => format!("{}x{} f{}", g.width, g.height, g.factor),
+                        None => "no grid".to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                tracing::info!(
+                    targets = %names,
+                    "a pass writes two grids; its viewports stay the title's (GTA6_RT_SCALE)"
+                );
+            }
         }
-        crate::rtscale::set_current(crate::rtscale::bound_factor(&factors));
+        crate::rtscale::set_current(bound);
         // SAFETY: an open list; the views were just made.
         unsafe {
             list.list.OMSetRenderTargets(
@@ -820,21 +902,41 @@ impl State {
                 dsv.as_ref().map(std::ptr::from_ref),
             )
         };
+        // The rectangles of the pass are restated here, on the grid the
+        // targets chose: named before or after the targets, replayed after
+        // a cut, they land on the same grid either way.
+        self.apply_viewports(list, bound);
+        self.apply_scissors(list, bound);
     }
 
     /// Viewports, scissors, the blend factor and the stencil reference: set
-    /// on the host list at once, and kept for [`State::replay`].
+    /// on the host list at once, and kept (the title's own values) for
+    /// [`State::replay`].
     pub(crate) fn set_viewports(&mut self, list: &HostList, viewports: &[D3D12_VIEWPORT]) {
-        let scale = crate::rtscale::current();
-        if scale > 1 {
+        self.raw_viewports.clear();
+        self.raw_viewports.extend_from_slice(viewports);
+        self.apply_viewports(list, crate::rtscale::current());
+    }
+
+    /// The stored viewports, set on the host list for `factor`'s grid.
+    /// Restated at `set_targets` as well: the title may name its
+    /// rectangles before the targets of the pass (the order in its lists
+    /// is its own), and a rectangle named before them must still land on
+    /// the grid those targets chose.
+    pub(crate) fn apply_viewports(&mut self, list: &HostList, factor: u32) {
+        if self.raw_viewports.is_empty() {
+            return;
+        }
+        if factor > 1 {
             // The title named its rectangle on its own grid; the pass writes
             // a smaller target, so the rectangle is divided by the same
             // number and covers it whole.
-            let scaled: Vec<D3D12_VIEWPORT> = viewports
+            let scaled: Vec<D3D12_VIEWPORT> = self
+                .raw_viewports
                 .iter()
                 .map(|v| {
                     let (x, y, w, h) =
-                        crate::rtscale::viewport(v.TopLeftX, v.TopLeftY, v.Width, v.Height, scale);
+                        crate::rtscale::viewport(v.TopLeftX, v.TopLeftY, v.Width, v.Height, factor);
                     D3D12_VIEWPORT {
                         TopLeftX: x,
                         TopLeftY: y,
@@ -845,39 +947,24 @@ impl State {
                     }
                 })
                 .collect();
-            self.viewports.clear();
-            self.viewports.extend_from_slice(&scaled);
             crate::draw::viewports(list, &scaled);
             return;
         }
-        self.viewports.clear();
-        self.viewports.extend_from_slice(viewports);
-        crate::draw::viewports(list, viewports);
+        crate::draw::viewports(list, &self.raw_viewports);
     }
 
     pub(crate) fn set_scissors(&mut self, list: &HostList, rects: &[RECT]) {
-        let scale = crate::rtscale::current();
-        if scale > 1 && !scissor_test() {
-            let scaled: Vec<RECT> = rects
-                .iter()
-                .map(|r| {
-                    let (left, top, right, bottom) =
-                        crate::rtscale::rect(r.left, r.top, r.right, r.bottom, scale);
-                    RECT {
-                        left,
-                        top,
-                        right,
-                        bottom,
-                    }
-                })
-                .collect();
-            self.scissors.clear();
-            self.scissors.extend_from_slice(&scaled);
-            crate::draw::scissors(list, &scaled);
+        self.raw_scissors.clear();
+        self.raw_scissors.extend_from_slice(rects);
+        self.apply_scissors(list, crate::rtscale::current());
+    }
+
+    /// The stored scissors, set on the host list for `factor`'s grid
+    /// (restated at `set_targets`, like the viewports above).
+    pub(crate) fn apply_scissors(&mut self, list: &HostList, factor: u32) {
+        if self.raw_scissors.is_empty() {
             return;
         }
-        self.scissors.clear();
-        self.scissors.extend_from_slice(rects);
         if scissor_test() {
             // The experiment: every rectangle the title sets is widened to
             // the largest target there is, so nothing is cut by one. What
@@ -888,10 +975,28 @@ impl State {
                 right: 16384,
                 bottom: 16384,
             };
-            crate::draw::scissors(list, &vec![full; rects.len()]);
+            crate::draw::scissors(list, &vec![full; self.raw_scissors.len()]);
             return;
         }
-        crate::draw::scissors(list, rects);
+        if factor > 1 {
+            let scaled: Vec<RECT> = self
+                .raw_scissors
+                .iter()
+                .map(|r| {
+                    let (left, top, right, bottom) =
+                        crate::rtscale::rect(r.left, r.top, r.right, r.bottom, factor);
+                    RECT {
+                        left,
+                        top,
+                        right,
+                        bottom,
+                    }
+                })
+                .collect();
+            crate::draw::scissors(list, &scaled);
+            return;
+        }
+        crate::draw::scissors(list, &self.raw_scissors);
     }
 
     pub(crate) fn set_blend_factor(&mut self, list: &HostList, factor: Option<&[f32; 4]>) {
@@ -932,12 +1037,11 @@ impl State {
             let handles = std::mem::take(&mut self.target_handles);
             self.set_targets(list, &handles, self.depth_handle);
         }
-        if !self.viewports.is_empty() {
-            crate::draw::viewports(list, &self.viewports);
-        }
-        if !self.scissors.is_empty() {
-            let rects = std::mem::take(&mut self.scissors);
-            self.set_scissors(list, &rects);
+        if !self.targets_set {
+            // No targets were bound, so `set_targets` restated nothing:
+            // the rectangles go out here, on the grid now in force.
+            self.apply_viewports(list, crate::rtscale::current());
+            self.apply_scissors(list, crate::rtscale::current());
         }
         if let Some(factor) = self.blend {
             crate::draw::blend_factor(list, Some(&factor));
@@ -2404,6 +2508,27 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
+        // The scale is on, and the title dispatches on its own grid: a
+        // compute that writes a shrunk target covers its top-left corner
+        // only. Say the sizes asked for, once each, so the next slice knows
+        // which dispatches would have to follow the target's grid.
+        if crate::rtscale::factor() > 1 {
+            static SAID: std::sync::OnceLock<
+                std::sync::Mutex<std::collections::BTreeSet<[u32; 3]>>,
+            > = std::sync::OnceLock::new();
+            let said =
+                SAID.get_or_init(|| std::sync::Mutex::new(std::collections::BTreeSet::new()));
+            let mut seen = said.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.len() < 32 && seen.insert([x, y, z]) {
+                tracing::info!(
+                    x,
+                    y,
+                    z,
+                    frame = crate::frame::current(),
+                    "a dispatch the size of the title's grid (GTA6_RT_SCALE)"
+                );
+            }
+        }
         // SAFETY: an open list with everything set.
         unsafe { list.list.Dispatch(x, y, z) };
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
@@ -2473,14 +2598,14 @@ impl State {
             // each): the title draws what it sees through a
             // portal (a window, from inside a room) under the portal's
             // rectangle, and the listing did not say which draws those are.
-            if let Some(r) = self.scissors.first() {
+            if let Some(r) = self.raw_scissors.first() {
                 let _ = write!(
                     text,
                     " scissor [{} {} {} {}]",
                     r.left, r.top, r.right, r.bottom
                 );
             }
-            if let Some(v) = self.viewports.first() {
+            if let Some(v) = self.raw_viewports.first() {
                 let _ = write!(
                     text,
                     " viewport [{} {} {} {} depth {}..{}]",
@@ -2750,9 +2875,9 @@ impl State {
                 right: 1,
                 bottom: 1,
             };
-            crate::draw::scissors(list, &vec![one; self.scissors.len().max(1)]);
-        } else if !self.scissors.is_empty() {
-            crate::draw::scissors(list, &self.scissors);
+            crate::draw::scissors(list, &vec![one; self.raw_scissors.len().max(1)]);
+        } else if !self.raw_scissors.is_empty() {
+            crate::draw::scissors(list, &self.raw_scissors);
         }
     }
 
@@ -2850,7 +2975,7 @@ impl State {
             }
         } else if self.targets.iter().filter(|&&t| t != 0).count() >= 4 {
             let r = self
-                .scissors
+                .raw_scissors
                 .first()
                 .map_or([0; 4], |r| [r.left, r.top, r.right, r.bottom]);
             *census.1.entry(r).or_insert(0) += 1;

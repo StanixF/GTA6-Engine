@@ -2285,6 +2285,55 @@ fn uav_desc(words: &[u32; 10]) -> D3D12_UNORDERED_ACCESS_VIEW_DESC {
     }
 }
 
+/// The title's view names levels of the mip chain; the scale may have cut
+/// the chain to the shrunk size's (`resource.rs`, `host_texture_as`). The
+/// view is kept valid: its first level pulled back into the chain, its
+/// count down to what is left - a level that is gone reads as the last
+/// one there, never an invalid view.
+fn clamp_srv_mips(texture: &ID3D12Resource, desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC) {
+    // SAFETY: a live resource.
+    let mips = u32::from((unsafe { texture.GetDesc() }).MipLevels.max(1));
+    // SAFETY: the union member the view's dimension names.
+    let (first, levels) = unsafe {
+        match desc.ViewDimension {
+            D3D12_SRV_DIMENSION_TEXTURE2D => {
+                let t = &mut desc.Anonymous.Texture2D;
+                (&mut t.MostDetailedMip, &mut t.MipLevels)
+            }
+            D3D12_SRV_DIMENSION_TEXTURE2DARRAY => {
+                let t = &mut desc.Anonymous.Texture2DArray;
+                (&mut t.MostDetailedMip, &mut t.MipLevels)
+            }
+            _ => return,
+        }
+    };
+    if *first >= mips {
+        *first = mips - 1;
+    }
+    let left = mips - *first;
+    if *levels == 0 || *levels > left {
+        *levels = left;
+    }
+}
+
+/// The mip the title's unordered access writes, pulled into the chain the
+/// host texture kept ([`clamp_srv_mips`]).
+fn clamp_uav_mips(texture: &ID3D12Resource, desc: &mut D3D12_UNORDERED_ACCESS_VIEW_DESC) {
+    // SAFETY: a live resource.
+    let mips = u32::from((unsafe { texture.GetDesc() }).MipLevels.max(1));
+    // SAFETY: the union member the view's dimension names.
+    let slice = unsafe {
+        match desc.ViewDimension {
+            D3D12_UAV_DIMENSION_TEXTURE2D => &mut desc.Anonymous.Texture2D.MipSlice,
+            D3D12_UAV_DIMENSION_TEXTURE2DARRAY => &mut desc.Anonymous.Texture2DArray.MipSlice,
+            _ => return,
+        }
+    };
+    if *slice >= mips {
+        *slice = mips - 1;
+    }
+}
+
 /// A buffer view of title memory at `address` on its host copy: the first
 /// element moves by the copy's offset.
 /// Bytes per element of a buffer view.
@@ -3049,6 +3098,9 @@ fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<Kept> {
                 if !fits(texture, desc.as_mut().map(|d| &mut d.Format), false) {
                     return None;
                 }
+                if let Some(d) = desc.as_mut() {
+                    clamp_srv_mips(texture, d);
+                }
                 // Levels on demand (`crate::tiles`): a texture made level by
                 // level is shown from the first level that is the title's
                 // and has memory, if the title's view starts before it (a
@@ -3139,6 +3191,9 @@ fn make(view: &View, at: D3D12_CPU_DESCRIPTOR_HANDLE) -> Option<Kept> {
             };
             if !fits(texture, desc.as_mut().map(|d| &mut d.Format), true) {
                 return None;
+            }
+            if let Some(d) = desc.as_mut() {
+                clamp_uav_mips(texture, d);
             }
             // SAFETY: a live texture and a slot of our heap.
             unsafe {

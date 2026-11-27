@@ -34,6 +34,16 @@ pub(crate) fn shrink(width: u64, height: u32, factor: u32) -> (u64, u32) {
     (u64::from(w), h)
 }
 
+/// The mips a texture of `width` by `height` can carry: the full chain of
+/// its largest side. A shrunk host texture keeps the title's mip count only
+/// while this chain still holds it - the title's views and copies name
+/// every mip, and a chain the shrunken side cannot carry is an invalid
+/// resource (`MipLevels is 12 when Width is 1024`, the run of 20:25).
+pub(crate) fn mips(width: u64, height: u32) -> u32 {
+    let largest = width.max(u64::from(height)).max(1).min(u64::from(u32::MAX)) as u32;
+    32 - largest.leading_zeros()
+}
+
 /// Bytes per row of a placed footprint, for the host's width and not the
 /// title's (256-byte rows, `block` texels per `element` bytes). A copy told
 /// the title's pitch while landing in a shrunk resource writes past every
@@ -71,33 +81,51 @@ pub(crate) fn copy_box(box_: [u32; 6], host_width: u32, host_height: u32, factor
 /// The source region a texture-to-texture copy must use when the two sides
 /// do not share a grid: D3D12 asks for identical regions, so the title's
 /// whole-face copy (no box) is invalid the moment one side is shrunk, and
-/// the only region that matches the destination is the destination's own
-/// size, taken from the source's origin.
+/// the only region that stays valid in both directions is the one both
+/// hosts share - the smaller side, taken from each one's origin.
 ///
-/// `None` when the grids match - the title's box is already valid. A
-/// destination wider or taller than its source has no matching region and
-/// returns the destination's box as it is: the caller's error, not a silent
-/// crop this module decides.
-// Not wired yet: `list.rs::copy_texture_region` carries the same decision
-// inline since the 26/11 fix, and adopts this function with its next slice -
-// stated and tested apart from the call, like the copy-box maths of ce56c82.
-// (Its own tests use it, so the expectation holds only outside tests.)
-#[cfg_attr(not(test), expect(dead_code))]
+/// The box rides in the destination's own units: `block` is the width of a
+/// compression block in texels (1 for a plain format), and a
+/// block-compressed destination reads box coordinates in blocks. A
+/// destination bigger than its source (the bake chains of the 20:41 run: a
+/// render target shrunk, its block-compressed texture not) fills the
+/// destination's corner with what the source holds.
+///
+/// `None` when the grids match - the title's box is already valid. Only the
+/// mismatch of divisors calls for it: two hosts of different sizes on the
+/// title's own grid (a level texture copied into an atlas subresource) is
+/// a valid whole-face copy, and boxing it breaks it (the run of 20:49).
+/// The region two grids share, in the destination's units (block-aligned):
+/// the copy of a source and a destination living by different divisors.
+/// Side-lined for now (the copy's own clamp covers the same-divisor case);
+/// back the day a copy between two different divisors shows up.
+#[allow(dead_code)]
 pub(crate) fn between_grids(
     source_width: u64,
     source_height: u32,
     destination_width: u64,
     destination_height: u32,
+    block: u32,
 ) -> Option<[u32; 6]> {
+    let shared_w = source_width.min(destination_width);
+    let shared_h = u64::from(source_height).min(u64::from(destination_height));
     if source_width == destination_width && source_height == destination_height {
         return None;
     }
-    Some([0, 0, destination_width as u32, destination_height, 0, 1])
+    let block = u64::from(block.max(1));
+    Some([
+        0,
+        0,
+        shared_w.div_ceil(block) as u32,
+        shared_h.div_ceil(block) as u32,
+        0,
+        1,
+    ])
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{between_grids, copy_box, row_pitch, shrink, side};
+    use super::{between_grids, copy_box, mips, row_pitch, shrink, side};
 
     #[test]
     fn sides_land_on_whole_texels() {
@@ -113,6 +141,19 @@ mod tests {
         assert_eq!(shrink(3840, 2160, 2), (1920, 1080));
         assert_eq!(shrink(3440, 1440, 4), (860, 360));
         assert_eq!(shrink(3840, 2160, 1), (3840, 2160), "off means off");
+    }
+
+    #[test]
+    fn a_mip_chain_counts_its_largest_side() {
+        assert_eq!(
+            mips(2048, 2048),
+            12,
+            "the texture the run of 20:25 asked for"
+        );
+        assert_eq!(mips(1024, 1024), 11, "what its shrunk side can carry");
+        assert_eq!(mips(1920, 1080), 11);
+        assert_eq!(mips(1, 1), 1);
+        assert_eq!(mips(3840, 2160), 12);
     }
 
     #[test]
@@ -192,7 +233,7 @@ mod tests {
     #[test]
     fn the_same_grid_needs_no_replacement_box() {
         assert_eq!(
-            between_grids(2560, 1440, 2560, 1440),
+            between_grids(2560, 1440, 2560, 1440, 1),
             None,
             "the title's whole-face copy is already valid"
         );
@@ -201,13 +242,27 @@ mod tests {
     #[test]
     fn a_shrunk_side_takes_the_destination_from_the_source_s_origin() {
         assert_eq!(
-            between_grids(2560, 1440, 1280, 720),
+            between_grids(2560, 1440, 1280, 720, 1),
             Some([0, 0, 1280, 720, 0, 1]),
             "the cross-grid copy the host refused on 26/11"
         );
         assert_eq!(
-            between_grids(3840, 2160, 1920, 1080),
+            between_grids(3840, 2160, 1920, 1080, 1),
             Some([0, 0, 1920, 1080, 0, 1])
+        );
+    }
+
+    #[test]
+    fn a_source_smaller_than_its_destination_fills_the_corner() {
+        assert_eq!(
+            between_grids(1024, 1024, 2048, 2048, 1),
+            Some([0, 0, 1024, 1024, 0, 1]),
+            "the bake copy of the run of 20:41: the source is the shrunk side"
+        );
+        assert_eq!(
+            between_grids(1024, 1024, 2048, 2048, 4),
+            Some([0, 0, 256, 256, 0, 1]),
+            "a block-compressed destination reads the box in blocks"
         );
     }
 }
