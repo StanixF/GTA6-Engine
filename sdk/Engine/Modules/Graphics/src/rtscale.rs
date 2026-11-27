@@ -11,26 +11,30 @@
 //! all drawn, on a smaller grid; the present stretches the result to the
 //! window, as it already does for a 16:9 source on a 21:9 screen.
 //!
-//! `GTA6_RT_SCALE` is the divisor: unset or `1` keeps every target at the
-//! title's size (the delivered default), `2` halves each side (a quarter of
-//! the texels), `3` and `4` go further. Nothing else changes about a frame:
-//! no format, no sample count, no mip count.
+//! `GTA6_RT_SCALE` is the divisor: 2 by default — every eligible target at
+//! half a side, a quarter of the texels — and `1` puts every target back at
+//! the title's size; `3` and `4` go further. Nothing else changes about a
+//! frame: no format, no sample count, no mip count.
 //!
-//! What this does not do yet, and what the next slice has to: a copy the
-//! title records *inside* one of these textures names its pixels in the
-//! title's grid, and nothing here moves those boxes. Until that is done the
-//! switch stays off, and a run with it on shows the passes that copy a
-//! scaled target in the wrong place.
+//! A copy the title records *inside* one of these textures names its pixels
+//! through the grids of the two ends, and `list::copy_texture_region` works
+//! them out per mip (the cross-grid box), so a shrunk target's copies land
+//! where they should; the presented pair (the window's colour and depth,
+//! 3840×2160) never shrinks, which is what keeps the picture whole and true
+//! to the title's proportions.
 
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
-/// The divisor asked for: 1 (off) unless `GTA6_RT_SCALE` says otherwise. Both
+/// The divisor asked for: 2 by default (each eligible target at half a
+/// side — measured in game: the card's lists 205 to 43-140 ms at ~4 700
+/// draws, the frame 311 to 269 ms median, no change to the picture); a
+/// `GTA6_RT_SCALE=1` puts every target back at the title's size. Both
 /// spellings work - a multiplier of the title's grid (`0,5` = half the sides,
-/// `0,25` = a quarter) or a plain divisor (`2`, `3`, `4`) - because the plan
-/// was written in multipliers and the code thinks in divisors.
+/// `0,25` = a quarter) or a plain divisor (`1`, `2`, `3`, `4`) - because the
+/// plan was written in multipliers and the code thinks in divisors.
 pub(crate) fn factor() -> u32 {
     static ON: OnceLock<u32> = OnceLock::new();
     *ON.get_or_init(|| {
@@ -47,7 +51,9 @@ pub(crate) fn factor() -> u32 {
             None => asked
                 .as_deref()
                 .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(1),
+                // The shipped default: half a side (the measured state of
+                // README 6.2 undecies).
+                .unwrap_or(2),
         }
         .clamp(1, 4);
         if factor != 1 {
