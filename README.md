@@ -1243,6 +1243,49 @@ d'hébergement D3D (CreateCommittedResource + les sync-waits du runtime sous
 suite est le chantier (l'atterrissage du copy-back comme entrée de la chaîne
 interne du titre, ou le CPU réel per-call de la traduction, 50,6 ms).
 
+### 6.2 nonagesimus undecimus Résidence : rien à précharger, et les knobs la paient (27/11, ~15:45)
+
+La question posée : précharger/compresser les textures pour tenir dans les
+12 Go sans perte de qualité. La comptabilité carte répond deux fois.
+
+**La résidence en jeu est déjà stable.** Pendant la fenêtre mesurée, les
+lignes `card accounting` (toutes les 5 s) montrent des lâchers de
+**0-1 copie par intervalle** : les 22 000 évictions sont toutes de l'époque
+du chargement ; en jeu, les 13 186 copies (5 393 Mo) ne bougent plus. Et
+**3 311 Mo des octets vivants (61 %) sont des niveaux dont la mémoire du
+titre n'est plus mappée** (3 236 copies, 3 203 le plus grand niveau) — la
+copie carte est la seule qui reste, jamais chassable, jamais re-faisable.
+Les formats sont déjà les BCn natifs du GPU : il n'y a rien à compresser
+sans perte, rien à précharger qui ne le soit.
+
+**Les knobs de résidence perdent la frame.** `GTA6_TEXTURE_ROOM_PERCENT=94 +
+GTA6_TEXTURE_STAGE_MB=512 + GTA6_CARD_ACCOUNTING=1` sur l'état courant, un
+run (`132945-rt4-preload1`) : **181,0 ms médian fenêtre** (contre 148,4-160,5
+sur les deux runs de comparaison à la même fenêtre), 183,7 sur tout le run,
+et un rythme en dents de scie inédit — des frames de 2-3 ms alternées avec
+des frames de 150-570 ms (7-8 longues par tranche de 5 s, contre 2-4).
+Mécanique nommée : dans ce run, `SUBMISSION_US[1]` — l'attente du GPU dans
+le chemin d'envoi — saute de 3,1 à **67,1 ms/frame** pendant que la
+préparation tombe de 114 à 85,5 : le batch de staging élargi gorge la file
+de copie, les soumissions attendent, le titre alterne attente/rafale.
+Résidence pour fin : la carte reste à 8 660-8 691 Mo (contre 8 675), `room
+false` persiste — même à 94 %, `used + card_room_kept +
+targets_room_kept(~3 Go − déjà fait)` dépasse la ligne — et les évictions
+en jeu étaient déjà nulles sans les knobs. **Rejeté des deux bords : aucun
+gain de résidence, −22 % de frame.** (La comptabilité seule,
+`132257-rt4-cardacc1`, coûte 2,5-16 ms sur le fil du frame par note mais ne
+change ni gpuMs ni le rythme : l'inflation vient des knobs, pas d'elle.)
+
+**La carte n'est plus libre : 122 ms de listes par frame.** La ligne
+« usual frame » de la baseline (`stalerisk3`, 145 ms) à l'horloge de la
+carte : all other lists **95,5 ms en 201**, send-and-hash 15,8 en 6,
+compare 10,4 en 7 — ~122 ms occupée, idle 22,4, derrière nous de 17,6. Le
+« gpuMs 0-3 » gravé plus haut est l'attente du fil d'envoi, pas
+l'occupation : le mur de la frame est maintenant le temps carte des listes
+traduites à RT_SCALE 0,25. Prochaine mesure : `GTA6_GPU_TIMING=1` (les
+commandes notées, temps carte par commande — en sachant que ce mode force
+`late_stage()=0`, il nomme mais ne compare pas).
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
