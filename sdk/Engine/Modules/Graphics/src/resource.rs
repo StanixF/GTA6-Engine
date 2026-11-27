@@ -2860,6 +2860,24 @@ pub(crate) fn texture_at_made(address: u64, desc: &[u32; 14]) -> Option<This> {
     Some(*found as This)
 }
 
+/// Bumped every time [`PLACED_TEXTURES`] gains an entry; the map never
+/// loses one, so what a generation showed is still there at that
+/// generation, and a thread that saw generation `n` may answer its own
+/// cache for `n` without the lock (the motif of the buffer lookup's
+/// cache): [`texture_at`] sits under every bind.
+#[cfg(windows)]
+static PLACED_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+// The answers [`texture_at`] read at [`PLACED_GEN`]'s generation, per
+// thread: the hits quit the map's mutex.
+#[cfg(windows)]
+thread_local! {
+    static PLACED_FOUND: std::cell::RefCell<(
+        u64,
+        std::collections::HashMap<(u64, [u32; 14]), Option<usize>>,
+    )> = std::cell::RefCell::new((0, std::collections::HashMap::new()));
+}
+
 /// The resource for a texture placed at `address` with the resource
 /// description `desc` (as words), made on first use.
 #[cfg(windows)]
@@ -2878,6 +2896,20 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         key[13] = 0;
     }
     let desc = &key;
+    // The fast path: this thread's cache at the generation it saw. A
+    // negative answer too (the key known absent at that generation).
+    let generation = PLACED_GEN.load(std::sync::atomic::Ordering::Relaxed);
+    let cached = PLACED_FOUND.with(|c| {
+        let (seen_gen, found) = &mut *c.borrow_mut();
+        if *seen_gen == generation {
+            found.get(&(address, *desc)).copied()
+        } else {
+            None
+        }
+    });
+    if let Some(answer) = cached {
+        return answer.map(|r| r as This);
+    }
     let mut map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
     // How many resources the filler alone would have added (a count for
     // the log: `placed_filler_twins`).
@@ -2898,11 +2930,22 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         }
     }
     if let Some(&r) = map.get(&(address, *desc)) {
+        PLACED_FOUND.with(|c| {
+            let (seen_gen, found) = &mut *c.borrow_mut();
+            *seen_gen = generation;
+            found.insert((address, *desc), Some(r));
+        });
         return Some(r as This);
     }
     // SAFETY: 56 bytes in the description's layout.
     let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
     if d.dimension == BUFFER {
+        // A buffer never becomes a placed texture: the answer holds.
+        PLACED_FOUND.with(|c| {
+            let (seen_gen, found) = &mut *c.borrow_mut();
+            *seen_gen = generation;
+            found.insert((address, *desc), None);
+        });
         return None;
     }
     let mut out = std::ptr::null();
@@ -2919,6 +2962,14 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
         return None;
     }
     map.insert((address, *desc), out as usize);
+    // The map grew: the generation moves, then this thread's cache may
+    // answer its own key without the lock from now on.
+    PLACED_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    PLACED_FOUND.with(|c| {
+        let (seen_gen, found) = &mut *c.borrow_mut();
+        *seen_gen = generation + 1;
+        found.insert((address, *desc), Some(out as usize));
+    });
     crate::texture::placed_in_host_written(address, desc);
     resource(out)
         .host

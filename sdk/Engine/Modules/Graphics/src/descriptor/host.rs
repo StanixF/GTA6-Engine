@@ -1837,13 +1837,18 @@ impl HostHeap {
 
     /// Slot `index` now views `resource` (or nothing of the host's).
     fn keep(&self, index: u32, resource: Option<ID3D12Resource>) {
-        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(slot) = kept.get_mut(index as usize) {
-            // A running submission may still read the old resource through
-            // this slot.
-            if let Some(old) = std::mem::replace(slot, resource) {
-                crate::host::retire(old);
-            }
+        // The replacement stays inside the lock; the retirement of what it
+        // displaced happens outside it — a running submission may still
+        // read the old resource through this slot, so it is retired, but
+        // retirement takes other locks, and holding this one through it
+        // queued every bind of every recording thread.
+        let displaced = {
+            let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+            kept.get_mut(index as usize)
+                .map(|slot| std::mem::replace(slot, resource))
+        };
+        if let Some(Some(old)) = displaced {
+            crate::host::retire(old);
         }
     }
 

@@ -801,6 +801,19 @@ aucun run antérieur pour comparaison directe.
 `execute_indirect` ~85, copies 78, textures 48). Le découpage de la carte est en place pour
 que chaque coupe CPU se voie ensuite.
 
+### 6.2 duodecies Deux contentions de plus levées dans le prepare (27/11, 03:20)
+
+Suite de 6.2 undecies (run `20261127-031550-rt2-cachebind`, RT_SCALE 0,5, même méthode) :
+`keep` ne retire plus la ressource délogée **sous** son verrou (le retire prend d'autres verrous
+et mettait en file chaque bind des six threads d'enregistrement), et `texture_at` — sous chaque
+bind — répond désormais de son cache par thread à la génération qu'il a vue, la carte
+`PLACED_TEXTURES` ne faisant que grossir (le motif de la passe `bd1aa35`). Prepare mesuré
+**128-180 → 83-131 ms** sur les frames lourdes ; frames in-game 244-293 → 229-249 ms
+(médiane tous échantillons 269 ms, 99 échantillons ≥ 4 000 draws, jusqu'à 9 532). Captures
+écrites cette fois : image entière à la frame 2048, proportions justes — la chaîne présentée
+exclue du rétrécissement tient. Le reste du prepare : `execute_indirect` ~85 ms et les copies
+78 ms, puis la contention résiduelle `HostHeap::note_buffer`.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
