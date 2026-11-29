@@ -1676,6 +1676,19 @@ l'exécution, donc une plage déjà tenue à jour n'a pas à être redemandée),
 instantanés les copies d'un même lot (`GTA6_WIDE_REFRESH`, éteint par défaut) — les deux cours ne se jugent pas sur
 le même compte : le premier attaque les notes et les appels-kernel, le second les 34 ms de lecture.
 
+**Le second levier est rejugé le 29/11 soir, là où il peut compter** (paire `…-copies-sur-un-fil-r51a-livre` contre
+`…-copies-etalees-r51b-livre`, 300 s chacun, **binaire joué identique `5fa9ee8e…`, réglages identiques `558c63ca…`**,
+une seule variable, 24 lectures en jeu contre 26 à ≥ 2 000 dessins, dessins presque égaux : 4 978 contre 5 003).
+La préparation baisse comme attendu — **160,3 → 156,1 ms (−4,2)** — les copies du titre restent à leur niveau
+(**99,0 → 101,1 ms**), mais **l'image médiane monte à 277,4 ms contre 268,9 : +8,5 ms**. Le « plat » du 27/11 avait
+donc été mal jugé **dans le mauvais sens** : étaler sur les fils des instantanés 98,5 % oisifs ne rend rien et coûte
+le reste de la file. **`GTA6_WIDE_REFRESH` reste éteint** ; les captures des deux côtés ayant échoué (fenêtre non
+ramenée au premier plan), la paire ne prouve pas l'image, elle ne le demande pas : le commutateur n'est pas activé.
+**Il ne reste en course que le dédoublonnage**, écrit à ce mot : une copie du titre n'amène plus à jour que les
+rafraîchissements dont elle écrit vraiment la plage (`GTA6_FLUSH_OVERLAP`, éteint par défaut, règle de recouvrement
+testée par `a_copy_only_flushes_the_refreshes_it_writes_into`), les autres attendant la vidange de fin de soumission,
+qui les fait tous. Jugé par la paire `…-vidange-complete-r52a-neuf` contre `…-vidange-sur-plage-r52b-neuf`.
+
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
 **notre propre copie** — un tiers des appels et la moitié du temps sur toute la course, **davantage en jeu**

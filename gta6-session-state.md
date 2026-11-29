@@ -168,7 +168,15 @@
    redemandes de la même plage dans la même soumission.** Deux leviers sans toucher un pixel, à juger séparément :
    **dédoublonner** les rafraîchissements répétés (tâche #37, la liste des pas est matérialisée avant l'exécution) et
    **étaler** les copies d'un lot sur les fils gardés (`GTA6_WIDE_REFRESH`, éteint par défaut, jamais jugé en régime
-   livré : la 09:53 était hors jeu à 3 049 ms, la 10:00 sur un autre binaire) — **paire r51 lancée à ce mot**. **Image posée du même binaire**
+   livré : la 09:53 était hors jeu à 3 049 ms, la 10:00 sur un autre binaire). **La paire r51 est rendue : l'étalement ne paie pas** —
+   `…-copies-sur-un-fil-r51a-livre` contre `…-copies-etalees-r51b-livre`, 300 s chacun, même binaire joué `5fa9ee8e…`,
+   mêmes réglages `558c63ca…`, 24 lectures en jeu contre 26 (dessins 4 978 contre 5 003) : préparation
+   **160,3 → 156,1 ms**, copies **99,0 → 101,1 ms**, mais **image 268,9 → 277,4 ms (+8,5)**. Le « plat » du 27/11
+   tenait donc, et plus mal : **`GTA6_WIDE_REFRESH` reste éteint** (captures échouées des deux côtés, sans objet :
+   rien n'est activé). **Ne reste que le dédoublonnage, écrit à ce mot** : `GTA6_FLUSH_OVERLAP` (éteint par défaut) ne
+   plus faire passer à une copie que les rafraîchissements dont elle écrit la plage, la vidange de fin de soumission
+   (host.rs:6886) faisant tous les autres ; règle testée par `a_copy_only_flushes_the_refreshes_it_writes_into`,
+   **paire r52 lancée sur le binaire reconstruit après portes**. **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire
