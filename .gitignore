@@ -2,6 +2,8 @@
 /content/
 /cache/
 /saves/
+# Clones de sauvegarde utilisés par les courses appariées (run-direct-diag -DataDir).
+/saves-*/
 /logs/
 /crash_logs/
 /NVIDIA Corporation/

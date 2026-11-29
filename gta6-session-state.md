@@ -7,7 +7,7 @@
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
 - Gates rejouées le 29/11 sur le binaire mesuré : fmt 0 différence, clippy workspace `-D warnings` 0 avertissement, **725 tests verts / 0 échec / 13 ignorés** sur 23 suites (`--test-threads=1 --skip 'queue2::tests::warp'`), dont 127 côté plateforme.
 
-## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, plateau de mémoire prouvé, objectif non atteint
+## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie (davantage en scène posée), plateau de mémoire prouvé, objectif non atteint
 - **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
   sur `…-xmem-split-jeu-r33a` (binaire `d20de0f52f05c44a…`, 327 744 appels) donnait 141,1 s dont **136,6 s (96,8 %)
   d'appels Windows** et **77,5 s (54,9 %) de « rendre la vue d'avant »** (598 µs par vue reprise, 2 µs quand il n'y
@@ -29,20 +29,29 @@
   44 337→30 525 (r31a) — même plancher ~30 500, soit ~12,5 Go tenus. Jauges nouvelles (`…-r35b`) :
   **122 899 vues mappées, 114 096 pages tenues (≈7,1 Go), 0 page rendue**. `XMemFreePhysicalPages` raye
   l'inscription sans défaire les vues : désamorcer là ne reprend rien.
-- **Portes restantes, dans l'ordre (§8 étape 19)** : **#1 notre copie regroupe ses vues — jouée, mesurée sans
-  gain.** `map_alias` posait une vue par page de 64 Kio même quand le titre demandait une plage entière
+- **Portes restantes, dans l'ordre (§8 étape 19)** : **#1 notre copie regroupe ses vues — verdict retiré, relancée.**
+  `map_alias` posait une vue par page de 64 Kio même quand le titre demandait une plage entière
   (`kind 0`, `queue.rs:1598`) ; le regroupement est fait (test `an_aliased_range_of_consecutive_pages_is_one_view`,
-  zéro « a page mapping failed ») mais la paire appariée du 29/11 soir — `…-plage-alias-une-vue-r40a`
+  zéro « a page mapping failed »). La paire du 29/11 après-midi — `…-plage-alias-une-vue-r40a`
   (binaire `7b766d9b02cea8e8…`) contre `…-plage-alias-par-page-r40b` (binaire `6cfad2c8dd6529b9…`, mêmes touches,
-  compteur allumé des deux côtés) — rend **0,42 vue rendue par appel contre 0,37**, au lieu de la baisse attendue :
-  les lots du titre sont page par page (une même page répétée sur des adresses qui se suivent) et aucune vue unique
-  ne les exprime. Bandes draws 2 000-4 000 : 4 lignes à 418,5 ms (remapping 968 appels / 277,4 ms) contre 2 lignes à
-  432,0 ms (878 / 334,2 ms) — effectifs trop faibles, pas de régression. **#2** ne pas défaire ce qui montre déjà la
-  bonne page : **0** sur 118 383 appels (r39a) et encore **0** sur la paire r40a/r40b qui atteint 3 853 draws — notre
-  copie ne redemande rien de déjà montré ; le taux n'est pas séparé « en jeu » seul (dette §11). **#3**, la seule
-  encore ouverte : **faire ce démontage de vues ailleurs que sur le fil de soumission** (45,2-46,9 % du temps de
-  remappage y passe), ou l'**arène copiée** au lieu d'aliaser la section du titre — le détiled en place lit
+  compteur allumé des deux côtés) — rendait **0,42 vue rendue par appel contre 0,37**, au lieu de la baisse attendue.
+  **Mais le croisement des horodatages montre que 88-95 % des appels de ces courses précèdent la scène posée**
+  (draws 3-13 pendant ~110 s sur 170 s). **En scène posée seule, le même ratio est 1,37 contre 0,56**, la bande
+  draws 2 000-4 000 donnait déjà **277,4 ms de remappage contre 334,2**, et **55-68 % des appels portent une plage
+  > 64 Kio** (jusqu'à 10 752 Kio) contre 6 % au régime de réservation : « les lots du titre sont page par page »
+  n'était vrai que sur le menu. **Relancée en pair apparié 360 s** — `…-plage-alias-une-vue-r41a-settle` contre
+  `…-plage-alias-par-page-r41b-settle`, mêmes binaires conservés, mêmes touches, clones de sauvegarde `saves-r41a` /
+  `saves-r41b` à inventaire identique. **#2** ne pas défaire ce qui montre déjà la
+  bonne page : **fermée sur mesure** — `at_base` 0 et « déjà juste » 0 **restreints aux lectures posées**
+  (19 840 / 45 760 / 50 368 appels), aucune page rendue. **#3**, la seule encore ouverte : **faire ce démontage de
+  vues ailleurs que sur le fil de soumission** (**34-58 % du temps de remappage en scène posée**, 45,2-46,9 % sur
+  l'agrégat), ou l'**arène copiée** au lieu d'aliaser la section du titre — le détiled en place lit
   justement cette aliasing.
+- **Méthode gravée : un A/B se juge sur les lectures posées.** `sdk/Tools/perf/remap-phases.py` croise l'heure UTC
+  des rapports du compteur et celle des lignes `usual frame` (draws par image) et rend les taux par phase : avant le
+  premier relevé, chargement, montée, scène posée. La copie de pages vaut **55-69 % des appels et 54-66 % du temps
+  en jeu**, plus qu'au tarif de course (33-40 % / 44-50 %). Conséquence : une course de 170 s ne suffit plus comme
+  preuve, et les chiffres « toute course » du 29/11 se lisent comme du chargement.
 - **`GTA6_REFRESH_ONCE` re-jugé sur le binaire du jour : toujours plat** (`…-r34a`, alternance 20 s/20 s, scène
   posée draws 4 969-4 988) : frame 333,7 ms ON / 350,9 ms OFF mais préparations 156,0 / 146,0 ms et copies
   96,2 / 90,5 ms — le gain de frame n'est pas porté par le levier. **Fermé**, comme le 27/11 ; la note qui
@@ -84,12 +93,14 @@
    `=0` conservé pour l'A/B et le retour arrière.
 3. Choisir **un seul** prochain candidat sur les coûts dominants du run candidat : listes GPU « all other » ~194 ms, préparation 123 ms, copies 72,8 ms / 121,7 Mo, textures 46,75 ms / 143,45 Mo, copy-back 48 ms / 71,6 Mo.
    **Depuis le 29/11, le remappage a sa ligne (§8 étape 19) et sa cible nommée :** notre copie de pages vaut
-   33-40 % des appels et **44-50 % du temps** de remappage, dont ~46 % passés à défaire des vues sur le fil de
-   soumission. Le regroupement en plages ne paie pas (les lots du titre sont page par page) et la copie n'est
-   jamais redondante (0 « déjà juste »). **Prochain candidat : faire ce travail hors du fil de soumission**
-   (files par plage d'adresses, ou anticipation des plages pendant que la carte travaille) — jugé sur `remapping:`
-   et la frame en bande appariée draws > 2 000. L'arène copiée reste derrière, avec la preuve préalable de ce que
-   le détiled en place perd en aliasing.
+   33-40 % des appels et **44-50 % du temps** de remappage sur une course, et **55-69 % des appels / 54-66 % du temps
+   en scène posée**. La copie n'est **jamais redondante** (0 « déjà juste » et 0 vue couvrante, même restreint aux
+   lectures posées) : **porte #2 fermée sur mesure**. Le regroupement en plages, lui, n'avait été jugé que sur un
+   agrégat à 88-95 % antérieur à la scène : **verdict retiré**, la paire 360 s r41a/r41b le rend. **Si elle confirme
+   un gain, le candidat suivant devient la porte #3** — faire ce démontage hors du fil de soumission (files par plage
+   d'adresses, ou anticipation des plages pendant que la carte travaille), jugé sur `remapping:` et la frame **sur les
+   seules lectures à draws > 2 000**. L'arène copiée reste derrière, avec la preuve préalable de ce que le détiled en
+   place perd en aliasing.
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
@@ -101,7 +112,9 @@
 143902-control-remap-deja-juste-r37a (l'aveuglement est prouvé) ·
 144234-sonde-corrigée-appelants-r38a (**notre copie = 39,7 % des appels, 50,1 % du temps**) ·
 144715-copie-de-pages-deja-faite-r39a (jamais en course, draws max 749) ·
-**150238-plage-alias-une-vue-r40a / 150543-plage-alias-par-page-r40b (paire appariée : regroupement sans gain)**.
+**150238-plage-alias-une-vue-r40a / 150543-plage-alias-par-page-r40b (paire appariée 170 s : verdict retiré, la scène
+posée y durait 6-22 s)** · **en cours : 151821-plage-alias-une-vue-r41a-settle puis …-r41b-settle (360 s, mêmes
+binaires, clones de sauvegarde)**.
 **28/11 : 052519-journal-shared-paired-control-4k (326,70)** · **053325-journal-shared-paired-candidate-4k (312,05, −4,49 %)** · 044852-copy-plain-paired-control-4k (308,50) · 045920-copy-plain-paired-candidate-4k (316,55, rejeté).
 **27/11 :** 113359-stalerisk (144,6) · 114051-stalerisk2 (169,2 dérive) · **114757-stalerisk3 (148,4)** · 115624-stalerisk-profile (154,6, mur nommé) · 120547-asyncpres1 (146,1) · 121209-asyncpres2 (150,9) · 122607-earlysig1 (145,0 INVALIDE) · 123901-earlysig2 (146,0) · 125120-earlysig3 (148,5) · 130103-texnowait1 (145,5) · 130642-texnowait2 (137,4, non reproduit) · 131303-texnowait3 (148,9) · 132257-cardacc1 (153,5, instrumentation) · 132945-preload1 (181,0 PIRE + sawtooth) · 134815-gputime1 (405,5, table commande absente) · 162557-pipemeter1 (instrumentation) · 170948-dispatchscale1 (instrumentation).
 Matin : 092906-turn (175,9) · 110012-plain2 (172,7) · 110647-plain3 (170,1) · 111515-nofps (180,3).
@@ -109,7 +122,7 @@ Matin : 092906-turn (175,9) · 110012-plain2 (172,7) · 110647-plain3 (170,1) ·
 ## Commandes opératoires (inchangées)
 - Run : `powershell -File cache/perf-test/run-direct-diag.ps1 -Seconds 360 -Label <nom> -Keys '150:Enter:1.5,180:Enter:1.5,210:Enter:1.5,240:Enter:1.5'` via tools.process.start (chemins SLASHS PS), env du meilleur état + extra. JAMAIS de build/test en parallèle d'un run.
 - Orphelin : `powershell -Command '$p = Get-Process GTA6 -ErrorAction SilentlyContinue; if ($p) { $p | Select-Object -ExpandProperty Id } else { Write-Output clean }'` (SIMPLE quotes bash).
-- Analyse : `python cache/perf-test/thread-cache-ab-20261128/analyze.py --from 280 --to 350 <run-dir>` ; `python cache/perf-test/parse-usual.py <dir>/stderr.log` ; settles : `grep -a "of the waiting for the card in settles"` ; relay : `grep -a "the relay per frame"` ; horloge carte : ligne « usual frame » (champs « by its own clock »).
+- Analyse : `python cache/perf-test/thread-cache-ab-20261128/analyze.py --from 280 --to 350 <run-dir>` ; `python cache/perf-test/parse-usual.py <dir>/stderr.log` ; settles : `grep -a "of the waiting for the card in settles"` ; relay : `grep -a "the relay per frame"` ; horloge carte : ligne « usual frame » (champs « by its own clock ») ; **phases du remappage : `python sdk/Tools/perf/remap-phases.py <run-dir>`** (croise les horodatages des rapports du compteur et des lignes `usual frame`, rend les taux avant le premier relevé / chargement / montée / scène posée).
 - Portes depuis `sdk/Engine` : fmt -p gta6-graphics ; clippy `-p gta6-graphics --all-targets --features diagnostics -- -D warnings` ; cargo test --release --features diagnostics -p gta6-graphics -- --test-threads=1 --skip 'queue2::tests::warp'. Build diag : `powershell -File cache/perf-test/build-diag.ps1` (~40 s).
 - Profil CPU : -Profile -ProfileHz 500 -ProfileAfter 60 -ProfileFor 280 -ProfileEvery 280 → cpu-profile.txt (+ .folded).
 - Code : timing()/GPU_TIMING host.rs ~1817-1822,2503 ; slowest ~7151 ; SUBMISSION_US (cpu/gpu wait) ~9338 ; imprimante cadence ~9563 ; card_accounting resource.rs ~1654 ; room/room_percent resource.rs ~1485/1576 ; stage MB draw.rs ~2218 ; copystat.rs lignes ~1370-1484.
