@@ -1652,8 +1652,10 @@ plan :** le diviseur est à son rendement maximal (−23 % entre ÷1 et ÷2, −
 passe par les tâches #35, #18 et #29, et une frame à ÷2 ne peut plus descendre sous ~150 ms sans les réduire.
 
 **L'anatomie de ce trafic est lue le 29/11** (course `anatomie-trafic-diag-r50`, 16:11-16:18, **binaire de diagnostic
-seul** — vérifié dans ses octets : le binaire joué ne porte pas ces jauges, `copied whole` et `guard faults` y sont
-absents ; régime livré : fenêtres d'indirect par défaut, ÷1 ; 23 lectures en jeu à ≥ 2 000 dessins, 19 487
+seul pour la coupe en huit postes** — le binaire joué ne porte pas `deciding pages` ni `notes with them`, et `copied
+whole` comme `guard faults` y sont absents ; ses jauges de rafraîchissement des textures, elles, y sortent : voir la
+note sous la paire r53 ; régime livré : fenêtres d'indirect par défaut, ÷1 ; 23 lectures en jeu à ≥ 2 000 dessins,
+19 487
 rafraîchissements par image). Le poste « copies » n'est **pas de la bande passante** :
 
 | Ce que la carte voit par image | Médiane en jeu |
@@ -1704,6 +1706,40 @@ déjà mesuré qui fasse descendre l'image sous ~210 ms reste le **diviseur ÷2 
 fondateur (maillage de clôture et cheveux perdus), pas une mesure. Captures échouées sur les deux côtés de r51 comme
 de r52 (fenêtre non ramenée au premier plan quand deux courses s'enchaînent) : la paire ne demande pas à prouver
 l'image, aucun des deux commutateurs n'étant activé.
+
+**La paire r53 est rendue le 29/11 au soir** (`…-textures-hachees-chaque-image-r53a-livre` contre
+`…-textures-par-tour-r53b-livre`, 300 s chacun, 17:52-18:03, **même binaire joué `6e837262…`, mêmes réglages
+`558c63ca…`**, une seule variable, 26 lectures en jeu contre 29 à ≥ 2 000 dessins, dessins **4 990 contre 4 972**).
+Le poste visé était le deuxième porteur de la préparation : **~190 textures du titre n'ont aucun détecteur**
+(`GTA6_TEXTURE_GUARD=0` est un défaut livré, donc `writes(guarded=true)` rend `None` et `is_view` ne voit que du
+MEM_MAPPED) et se trouvaient hachées entières chaque image. `GTA6_TEX_TURN=1` ne les hache plus qu'à leur tour, une
+image sur 8 :
+
+- textures hachées entières par image **189 → 31**, octets hachés **139,1 → 37,2 MB** — lu dans la ligne
+  « hashed MB by path » du **binaire joué** elle-même, 195 fois par course ;
+- temps de hachage **47,3 → 11,2 ms**, poste textures de l'image **58,1 → 17,0 ms (−41,1)** ;
+- **préparation totale 169,2 → 112,1 ms (−57,1, −34 %)** ;
+- mais **attente de la carte 88,8 → 127,8 ms (+39,0)** : le temps libéré côté CPU est repris par la carte ;
+- et pourtant **toutes les statistiques d'image avancent** : plancher **250,4 → 235,6**, quartile bas
+  **269,2 → 256,4**, médiane **286,7 → 279,3 (−7,4, −2,6 %)**, quartile haut **432,2 → 422,4**, pic
+  **3 250,4 → 1 474,3**, moyenne **509,7 → 423,8 (−17 %)** ; copie retour 78,2 → 74,1 ms.
+
+**Verdict : `GTA6_TEX_TURN=1` gagne à la mesure — aucune statistique ne recule, ce qui n'était arrivé ni en r51 ni
+en r52 — mais le rendre défaut du moteur attend la preuve à l'œil** : un changement réel sur ces textures sans
+détecteur est vu jusqu'à 8 images plus tard (**~2,2 s à nos cadences actuelles, 0,53 s à 15 fps**). Une course seule
+de 360 s avec captures à 150/200/250/300/340 s (`…-textures-par-tour-r53c-visuel`) juge ce retard ; le 27/11 avait
+laissé la dette (« à juger à l'œil à la prochaine session branchée ») et n'avait jamais chiffré le tour sur le
+binaire joué. **Ce que r53 change au plan :** la préparation, tombée à 112 ms, n'est plus le premier porteur —
+**la carte à 127,8 ms d'attente l'est devenu**, ce qui ferme la voie « gagner du CPU » comme réponse suffisante et
+remet #29 (les listes carte) et #32 (le maillage refusé) en tête. **15 fps reste hors de portée : 279,3 ms médians =
+3,6 fps.**
+
+**Correction d'une note de l'anatomie :** il était écrit que « le binaire joué ne porte pas ces jauges ». C'est vrai
+pour la **coupe en huit postes** (`deciding pages`, `notes with them` : zéro occurrence dans r53) et les compteurs
+`copystat` (`copied whole`, `guard faults` : zéro occurrence), **faux pour les jauges de rafraîchissement des
+textures** : la ligne « texture refreshes per frame … hashed MB by path … guard path hashed whole N textures a frame »
+sort **195 fois** du release joué. Les prochaines anatomies de textures se font donc sur le binaire que Kevin joue,
+sans build de diagnostic.
 
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est

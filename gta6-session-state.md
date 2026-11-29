@@ -190,8 +190,16 @@
    elles sont hachées entières à chaque image pour **~98,5 % d'octets inchangés** ; `GTA6_TEX_TURN=1` ne les hache
    plus qu'à leur tour (une image sur 8, le compromis déjà livré des vues gardées). Déjà chiffré le 27/11 **hors du
    régime livré** (÷4, fenêtre, build de diagnostic : 188-194 → 175,9-181,0 ms, textures 50 → 12,6 ms, préparation
-   140 → 99-103, **mais carte montée de 27-33 → 55-62 ms**) — à rejouer sur le binaire joué à ÷1, plus une course
-   seule de 360 s à captures pour juger à l'œil le retard de 8 images. **Image posée du même binaire**
+   140 → 99-103, **mais carte montée de 27-33 → 55-62 ms**) — rejoué sur le binaire joué à ÷1. **Verdict r53 (rendu
+   à 18:03) : le tour GAGNE à la mesure** — textures entières hachées **189 → 31 par image**, octets **139,1 →
+   37,2 MB**, hachage **47,3 → 11,2 ms**, préparation **169,2 → 112,1 ms (−34 %)**, et **toutes les statistiques
+   d'image avancent** (plancher 250,4 → 235,6, quartile bas 269,2 → 256,4, médiane **286,7 → 279,3**, quartile haut
+   432,2 → 422,4, pic 3 250 → 1 474, moyenne 509,7 → 423,8 = −17 %) — **mais la carte remonte de 88,8 → 127,8 ms** :
+   le CPU libéré est repris par elle. **Rendu défaut du moteur = en attente de la preuve à l'œil** (8 images de
+   retard sur ~190 textures sans détecteur, soit ~2,2 s aujourd'hui ; course seule `…-r53c-visuel`, captures à
+   150/200/250/300/340 s). **Conséquence : la préparation n'est plus le premier porteur, la carte l'est — #29 et #32
+   passent en tête, et 279,3 ms = 3,6 fps laisse 15 fps hors de portée.** **Course seule de 360 s à captures pour
+   juger à l'œil le retard de 8 images.** **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

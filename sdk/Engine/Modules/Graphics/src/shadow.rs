@@ -1541,7 +1541,8 @@ unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize) {
 
 /// Whether the snapshots of a submission's shader-written ranges, and the
 /// compare that finds what the shaders wrote, run on several threads
-/// across ranges (`GTA6_WIDE_BACK=1`; off by default).
+/// across ranges (on by default; `GTA6_WIDE_BACK=0` puts the single thread
+/// back).
 ///
 /// Both ran range by range on the submitting thread, a range on several
 /// threads only if it was 16 MiB or more. The ranges left on the CPU's side
