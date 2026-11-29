@@ -1687,7 +1687,23 @@ ramenée au premier plan), la paire ne prouve pas l'image, elle ne le demande pa
 **Il ne reste en course que le dédoublonnage**, écrit à ce mot : une copie du titre n'amène plus à jour que les
 rafraîchissements dont elle écrit vraiment la plage (`GTA6_FLUSH_OVERLAP`, éteint par défaut, règle de recouvrement
 testée par `a_copy_only_flushes_the_refreshes_it_writes_into`), les autres attendant la vidange de fin de soumission,
-qui les fait tous. Jugé par la paire `…-vidange-complete-r52a-neuf` contre `…-vidange-sur-plage-r52b-neuf`.
+qui les fait tous.
+
+**La paire r52 est rendue le 29/11 au soir** (`…-vidange-complete-r52a-neuf` contre `…-vidange-sur-plage-r52b-neuf`,
+300 s chacun, 17:35-17:45, **binaire reconstruit `6e837262…`, réglages identiques `558c63ca…`**, une seule variable,
+29 lectures en jeu contre 28 à ≥ 2 000 dessins, dessins 4 983 contre 4 963). **Le poste visé tombe, l'image ne suit
+pas** : copies du titre **101,2 → 59,7 ms (−41,5, −41 %)** pour 130,0 MB contre 124,4, mais **préparation totale
+153,1 → 153,8 ms (plate)** et image **médiane 286,1 → 275,9 ms** seulement, avec **quartile bas identique
+(263,1 contre 263,9)**, quartile haut légèrement pire (475,1 → 484,1) et **moyenne pire (463,7 → 496,5)**.
+**Verdict : ces 41 ms étaient pour l'essentiel de l'imputation, pas du temps mur** — reporter les rafraîchissements
+à la fin de la soumission les fait payer dans les mêmes 153 ms, ailleurs dans la préparation. **`GTA6_FLUSH_OVERLAP`
+reste éteint** ; le commutateur, la vidange partielle et leur test restent dans le dépôt comme preuve du chemin.
+**Conséquence de plan :** la cible n'est plus « le nombre de fois qu'une même plage est redemandée », elle est
+**la préparation elle-même (~153 ms) et la carte (90,9-94,5 ms médians, 190-316 ms de pointe)**, et le seul levier
+déjà mesuré qui fasse descendre l'image sous ~210 ms reste le **diviseur ÷2 (−23 %)** — lui est une décision du
+fondateur (maillage de clôture et cheveux perdus), pas une mesure. Captures échouées sur les deux côtés de r51 comme
+de r52 (fenêtre non ramenée au premier plan quand deux courses s'enchaînent) : la paire ne demande pas à prouver
+l'image, aucun des deux commutateurs n'étant activé.
 
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est

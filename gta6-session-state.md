@@ -176,7 +176,15 @@
    rien n'est activé). **Ne reste que le dédoublonnage, écrit à ce mot** : `GTA6_FLUSH_OVERLAP` (éteint par défaut) ne
    plus faire passer à une copie que les rafraîchissements dont elle écrit la plage, la vidange de fin de soumission
    (host.rs:6886) faisant tous les autres ; règle testée par `a_copy_only_flushes_the_refreshes_it_writes_into`,
-   **paire r52 lancée sur le binaire reconstruit après portes**. **Image posée du même binaire**
+   **paire r52 rendue à 17:45 : le poste tombe, l'image non.** `…-vidange-complete-r52a-neuf` contre
+   `…-vidange-sur-plage-r52b-neuf` (même binaire `6e837262…`, mêmes réglages, une variable, 29 lectures en jeu contre
+   28, dessins 4 983 contre 4 963) : copies **101,2 → 59,7 ms (−41 %)**, préparation **153,1 → 153,8 (plate)**,
+   image **286,1 → 275,9 ms** avec **quartile bas identique (263,1 / 263,9)**, quartile haut pire (475,1 → 484,1) et
+   **moyenne pire (463,7 → 496,5)**. Donc **`GTA6_FLUSH_OVERLAP` reste éteint** : ces 41 ms étaient de l'imputation,
+   pas du temps mur. **Reste : préparation ~153 ms et carte 91-95 ms médiane**, plus la **décision ÷2 (−23 %)** qui
+   appartient au fondateur. **Binaire joué remplacé à 17:35** par `6e837262b4881e6f…` (portes vertes : fmt 0,
+   clippy workspace et diagnostic à `-D warnings` 0, les deux suites de tests à 0 échec), l'ancien conservé en
+   `sdk/Build/GTA6-livre-20261129-1735-5fa9ee8ecfb9d801.exe`. **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire
