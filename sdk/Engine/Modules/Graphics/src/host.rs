@@ -8635,8 +8635,8 @@ fn wide_refresh() -> bool {
 /// The anatomy of 29/11 (`anatomie-trafic-diag-r50`, diagnostics build, the
 /// delivered regime, 23 in-game readings): ~19 500 refreshes a frame, of
 /// ~6 980 Mo examined ~6 846 Mo unchanged, ~14 200 title copies of ~0,5 Kio
-/// each, and ~39 ms of the copies' time in the notes that go with the flushes
-/// - which is ~2,7 µs for each of those copies, because every one of them
+/// each, and ~39 ms of the copies' time in the notes that go with the flushes,
+/// which is ~2,7 µs for each of those copies, because every one of them
 /// flushes the whole submission's pending refreshes. A refresh of a range the
 /// copy does not touch cannot read different bytes because of it, so waiting
 /// for a later flush costs nothing and lets several of them share one
