@@ -1536,9 +1536,31 @@ Décomposition d'une de ces images (388,4 ms) : **203,4 ms de préparation** (co
 94,1 ms / 163,5 MB), **40,6 ms sur la carte**, **91,2 ms de copie retour** ; plus une ligne de frame longue
 (`framelog` : 1 300 ms à 159,3 s). **Et un chiffre qui regarde la qualité : jusqu'à 3 685 draws tombés sans pipeline
 hôte sur une même image** (246-2 540 sur les autres), avec `0 being made` — le pipeline manquait, il n'était pas en
-cours. La scène tenue du binaire livré coûte donc **de un à quatre ordres de grandeur au-dessus des 67 ms** attendus :
+cours. La scène tenue du binaire livré coûte donc **quatre à dix-neuf fois les 67 ms** attendus :
 le menu à 33,3 ms n'a jamais été une image de jeu. La paire `pair-r44-livre.ps1` (2 × 360 s, une seule variable,
 `GTA6_INDIRECT_WINDOW`) tourne sur ce binaire, jugée sur les relevés à ≥ 2 000 draws.
+
+**Où part le temps d'une de ces images, colonne par colonne (`framelog`, 92 images longues).** Au menu, une adresse
+re-cartographiée coûte **0,01 ms** et le reste de l'image est banal. **Dès que le jeu apparaît (t ≥ 110 s), le
+remappage passe à 0,28-1,57 ms par appel pour 1 000-9 400 appels, soit 399 à 2 726 ms sur la frame** — première ligne
+du budget, devant la préparation (210-535 ms), et très loin devant la carte, dont l'ennui court de **36 à 3 061 ms par
+image** : la carte attend, elle ne sature pas. L'ouvreur disque traîne **jusqu'à 20,4 s** de lecture derrière l'image
+et les défauts de page montent à **360 698 sur une seule frame**. Lecture honnête : dans ces secondes-là le titre
+touche des pages qui ne sont pas encore en mémoire, et **c'est notre chemin de remappage qui paie le premier
+contact** — ce n'est pas le régime posé des 208 ms de listes carte mesuré sur le build de diagnostic.
+
+**Le régime posé a été mesuré sur le même binaire, et il ne ressemble pas à l'entrée en jeu.** Sur la course de
+contrôle `20261129-155757-fenetres-hors-r44a-livre`, après 220 s, **120 images longues** donnent : frame
+**706,5 ms** (p90 772, soit **1,4 fps**), **10 118 draws par image**, et le budget **copies 228,7 ms pour
+244,3 MB**, **copie retour 158,7 ms pour 151,4 MB**, **refresh des textures 116,9 ms**, **ennui de la carte
+187,3 ms**, **remappage 15,4 ms pour 3 appels seulement**, disque **0 MB**. Donc : **la première touche est un pic
+traversier (tâche #35), et la cible numéro 1 de l'image posée est le mouvement de mémoire que fait notre
+`refresh_once`** (`host.rs:8655`, `Batch::update` → `shadow.update(from, len)`) : **~400 MB par image, ~390 ms**, à
+peu près **1 Go/s dans les deux sens**, pendant que la carte s'ennuie. `GTA6_ASYNC_PRESENT` et `GTA6_LATE_WAIT`
+restent fermés sur ordre, et `GTA6_GPU_DETILE` est déjà jugé catastrophe (§6.2 nonagesimus bis) : la voie qui reste
+est **moins de bytes et de plus grandes copies**, pas un autre present. Le compteur de copies du `framelog` ne donne
+que temps et octets — **le nombre de copies et leur taille se lisent par `copystat`, mais seulement dans un build de
+diagnostic** : c'est la prochaine mesure à jouer sur cette scène posée (tâche #15).
 
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est

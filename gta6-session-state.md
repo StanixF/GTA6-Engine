@@ -145,7 +145,14 @@
    3 685 draws tombent sans pipeline hôte** sur une image. La première chaîne s'est arrêtée sur sa propre regex
    d'extraction (pas sur le jeu) ; la paire `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` tourne
    maintenant via `pair-r44-livre.ps1` sur `GTA6_INDIRECT_WINDOW` seul (tâche #30, −44 à −48 ms lus le 27/11 hors
-   jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33).
+   jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33). **Image posée du même binaire**
+   (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
+   **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
+   187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire
+   dans `refresh_once`** (`host.rs:8655`), pas la carte ni le present. **L'image blanche de 175 s était un
+   passage** : les captures 200 s et 300 s rendent réellement la scène (détenue, cour de prison au coucher du
+   soleil) et sont gravées comme premières images de référence du projet dans
+   `sdk/Tools/Build/render-reference/jeu-livre-20261129.*` (commit `1c7948a`).
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
