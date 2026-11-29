@@ -1527,6 +1527,19 @@ la racine ; le précédent reste gardé (`sdk/Build/GTA6-livre-20261129-1334-133
 `build-for-install.ps1 -Configuration release` **prépare `sdk\Build\package\release` sans toucher la racine** — livrer
 comprend la copie, pas seulement le build.
 
+**Les premiers chiffres en jeu du binaire joué sont tombés le 29/11 à 15:51, et ils ne sont pas ceux du menu.** La course
+`20261129-155130-preflight-clefs-livre-r44` (190 s, `d9d879b2431d03bc0b9c…`, recette de touches
+`45/75/105/135/160 s Entrée`) a **passé l'écran-titre** : captures à 60 s (logo Rockstar), 120 s (cinématique
+« NINE MONTHS AGO », sous-titres français, letterbox), 175 s ; 33 relevés dont **28 au-dessus de 1 000 draws**,
+**6 336 draws/frame** au pic, et des images de **279,3 ms (1 108 draws) à 1 273,8 ms (0,8 fps)** — pas 33,3 ms.
+Décomposition d'une de ces images (388,4 ms) : **203,4 ms de préparation** (copies 120,8 ms / 123,3 MB, textures
+94,1 ms / 163,5 MB), **40,6 ms sur la carte**, **91,2 ms de copie retour** ; plus une ligne de frame longue
+(`framelog` : 1 300 ms à 159,3 s). **Et un chiffre qui regarde la qualité : jusqu'à 3 685 draws tombés sans pipeline
+hôte sur une même image** (246-2 540 sur les autres), avec `0 being made` — le pipeline manquait, il n'était pas en
+cours. La scène tenue du binaire livré coûte donc **de un à quatre ordres de grandeur au-dessus des 67 ms** attendus :
+le menu à 33,3 ms n'a jamais été une image de jeu. La paire `pair-r44-livre.ps1` (2 × 360 s, une seule variable,
+`GTA6_INDIRECT_WINDOW`) tourne sur ce binaire, jugée sur les relevés à ≥ 2 000 draws.
+
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
 **notre propre copie** — un tiers des appels et la moitié du temps sur toute la course, **davantage en jeu**
@@ -1838,11 +1851,12 @@ Vérification du 26 novembre 2026.
 | ~~Redondance de notre copie de pages : les zéro n'étaient pas séparés « en jeu »~~ **clos le 29/11 au soir** : croisement des horodatages du compteur et des lignes de frame (`sdk/Tools/perf/remap-phases.py`), `at_base` et « déjà juste » restent 0 sur 19 840 / 45 760 / 50 368 appels pris en scène posée | la porte #2 est fermée sur mesure, plus sur agrégat | 29 nov. 2026 |
 | Le compteur ne compte les **vues rendues** que par tranche de 64 appels, pas par appelant : le ratio « vues par appel de notre copie » mélange les appels du titre | la paire 360 s r41a/r41b a jugé le regroupement **par binaire** (frame et `remapping:` comparés à bande de draws égale), pas par appelant : le gain est attribué au changement, sa décomposition interne reste mélangée | 29 nov. 2026 |
 | La `GTA6.exe` livrée du 29/11 12:26 UTC (`b227a029b5d8b370…`, 8 968 704 octets) a été construite **avant** le regroupement adopté | comblé dans la passe : portes rejouées puis `build-for-install.ps1 -Configuration release`, puis vérification taille + empreinte + chaîne de log sur le poste | 29 nov. 2026 |
-| **Aucun chiffre « en jeu » du projet n'avait été pris sur le binaire livré** : `scripted()` (`GTA6_KEYS`) vivait derrière `#[cfg(feature = "diagnostics")]`, et la course de 360 s `20261129-153812-livre-r42-confirme` est restée à l'écran-titre (70 relevés à 13 draws/frame) | comblé par le code (`97ef766` : lecteur lu dans tous les builds, parsing extrait et testé, 128 tests plateforme avec et sans `diagnostics`), release reconstruit `d9d879b2431d03bc0b9c…` (8 989 184 octets) posé à la racine, ancienne copie gardée ; **la preuve en jeu reste à rendre** — courses `preflight-clefs-livre-r44`, `fenetres-hors-r44a-livre`, `fenetres-allume-r44b-livre` | 29 nov. 2026 |
+| **Aucun chiffre « en jeu » du projet n'avait été pris sur le binaire livré** : `scripted()` (`GTA6_KEYS`) vivait derrière `#[cfg(feature = "diagnostics")]`, et la course de 360 s `20261129-153812-livre-r42-confirme` est restée à l'écran-titre (70 relevés à 13 draws/frame) | comblé par le code (`97ef766` : lecteur lu dans tous les builds, parsing extrait et testé, 128 tests plateforme avec et sans `diagnostics`), release reconstruit `d9d879b2431d03bc0b9c…` (8 989 184 octets) posé à la racine, ancienne copie gardée ; **preuve en jeu rendue** par `20261129-155130-preflight-clefs-livre-r44` (28 relevés ≥ 1 000 draws, 6 336 draws au pic, 279-1 274 ms, cinématique capturée) — **reste la paire 360 s** `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` sur ce même binaire | 29 nov. 2026 |
 | Le diviseur de cibles est jugé dans le mauvais régime : §6.2 octodecies (÷4 → 5,6 ms, 24,7 µs/record) a été lu où le fil d'envoi CPU bornait l'image, alors que l'image tenue passe 208 ms dans les listes carte | à rejouer en scène posée (draws ≥ 4 000) sur le binaire livré, ÷1 contre ÷2, captures 4K pour la netteté (`cache/perf-test/pair-r45-rtscale-held.ps1`) | 29 nov. 2026 |
 | La table du compteur de carte est tronquée (`rows(default)`, `cardmeter.rs:266`) : les lignes imprimées couvrent **128,1 ms sur 210,3**, l'autre moitié du temps carte reste sans nom | élargir avec `GTA6_CARD_METER_ROWS` sur une course posée, puis attribuer les dispatches lourdes au titre ou à nous | 29 nov. 2026 |
 | Un pipeline de mesh du titre est refusé par le pilote (`host mesh pipeline refused`, `error=0x80070057`, `shaders=[mesh f5e50eb2108c425b, pixel ce3f0432a08f1d35]`) alors que l'hôte déclare `mesh=true` | de la géométrie absente de l'image : **écart de qualité, pas de performance**. Reproduire la traduction refusée (`pipeline/host.rs:970`) par un test, corriger la cause, ne rien retirer sans accord | 29 nov. 2026 |
 | Une course de 170 s ne laisse que 6-22 s de scène posée : les agrégats de ces courses décrivent le menu (draws 3-13 pendant ~110 s) | tout A/B de remappage, de textures ou de préparation doit durer ≥ 300 s avec la recette complète de touches | 29 nov. 2026 |
+| **Sur le binaire livré en jeu, jusqu'à 3 685 draws tombés sans pipeline hôte sur une même image** (246-2 540 sur les autres relevés, `0 being made`) alors que 2 890 pipelines sont chargés | ces dessins-là ne sont pas rendus : **écart de qualité chiffré, pas un gain de vitesse**. Nommer les variantes manquantes sur une course posée du release (les compteurs du `framelog` les portent) avant d'ajouter une traduction | 29 nov. 2026 |
 
 
 **Point de méthode :** aucune étape du roadmap ne doit être livrée sans contrôle avant/après.

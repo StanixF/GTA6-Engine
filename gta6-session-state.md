@@ -138,10 +138,14 @@
    (0 échec, 128 tests plateforme avec et sans `diagnostics`, 268 graphismes), release reconstruit
    `d9d879b2431d03bc0b9c…` (8 989 184 octets) **copié à la racine** — `build-for-install.ps1` ne fait que préparer
    `sdk\Build\package\release`, la copie à la racine est une étape à part. Ancien livré gardé
-   (`sdk/Build/GTA6-livre-20261129-1334-133b9f506d6a812f.exe`), commit `97ef766`. **Courses en cours** sur le binaire
-   livré : `preflight-clefs-livre-r44` (190 s, porte d'entrée en jeu avant toute dépense), puis la paire
-   `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` sur `GTA6_INDIRECT_WINDOW` seul (tâche #30, −44 à −48 ms
-   lus le 27/11 hors jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33).
+   (`sdk/Build/GTA6-livre-20261129-1334-133b9f506d6a812f.exe`), commit `97ef766`. **Preflight rendu** :
+   `20261129-155130-preflight-clefs-livre-r44` (190 s sur le binaire livré) est **entré en jeu** — 28 relevés
+   ≥ 1 000 draws, **6 336 draws au pic**, images de **279,3 à 1 273,8 ms**, captures du logo puis de la cinématique
+   « NINE MONTHS AGO ». **Le jeu livré n'est donc pas à 33 ms en jeu : il est entre 279 et 1 274 ms**, et **jusqu'à
+   3 685 draws tombent sans pipeline hôte** sur une image. La première chaîne s'est arrêtée sur sa propre regex
+   d'extraction (pas sur le jeu) ; la paire `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` tourne
+   maintenant via `pair-r44-livre.ps1` sur `GTA6_INDIRECT_WINDOW` seul (tâche #30, −44 à −48 ms lus le 27/11 hors
+   jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33).
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
