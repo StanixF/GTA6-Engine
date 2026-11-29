@@ -49,7 +49,11 @@ Tested on one machine: Windows 11, Intel i7-14700KF, NVIDIA RTX 4070 12 GB,
 **Update, 2026-11-25 afternoon: what a frame is made of, measured, and two
 changes that hold.** First rooms, about 3,850 draws a frame: 104 ms a frame
 (9.6 frames a second) with the set below, from about 120 ms in the
-morning. Still far from the console's 33 ms.
+morning. Still far from the console's 33 ms. (Corrected 2026-11-29: that 33 ms was
+taken as the card's budget for a 4K scene. The title shades its scene on a 2560×1440
+grid and presents 3840×2160, and on this machine the card sits idle 70,9 ms of a 192 ms
+frame — the wall is host preparation, not texels. See
+[render-scale.md](render-scale.md) and README §6.2 nonagesimus tertius.)
 - How the title paces itself (new meters in `fence.rs` and
   `console_insn.rs`): it never asks for an event. Each frame begins with
   one small submission and a signal, and a title thread then waits for

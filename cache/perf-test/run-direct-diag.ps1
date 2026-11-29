@@ -1,0 +1,275 @@
+param(
+    [int]$Seconds = 360,
+    [string]$Label = 'direct-diag',
+    [switch]$Profile,
+    [string]$LogFilter = 'info',
+    [int]$ProfileHz = 500,
+    [int]$ProfileAfter = 0,
+    [int]$ProfileFor = 300,
+    [int]$ProfileEvery = 30,
+    [string]$DisplayMode = '',
+    [string]$Keys = '',
+    [string]$DataDir = '',
+    [string]$Engine = '',
+    [int[]]$CaptureAt = @()
+)
+
+$ErrorActionPreference = 'Stop'
+$CaptureAt = @($CaptureAt | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { [int]$_ })
+$root = 'D:\Grand Theft Auto VI'
+$engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
+$gameDir = Join-Path $root 'content\Game'
+$cacheDir = Join-Path $root 'cache'
+$dataDir = if ($DataDir) { $DataDir } else { Join-Path $root 'saves' }
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$outDir = Join-Path $root ("cache\perf-test\$stamp-$Label")
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$stdout = Join-Path $outDir 'stdout.log'
+$stderr = Join-Path $outDir 'stderr.log'
+$stdin = Join-Path $outDir 'stdin.empty'
+New-Item -ItemType File -Force -Path $stdin | Out-Null
+
+if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) {
+    throw "Diagnostics engine missing: $engine"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $gameDir 'game_scarlett_master.exe') -PathType Leaf)) {
+    throw "Configured title missing under $gameDir"
+}
+if (Get-Process -Name GTA6 -ErrorAction SilentlyContinue) {
+    throw 'A GTA6 process is already running; refusing a concurrent session.'
+}
+
+$env:GTA6_GAME_DIR = $gameDir
+$env:GTA6_CACHE_DIR = $cacheDir
+$env:GTA6_DATA_DIR = $dataDir
+$env:GTA6_FRAME_LOG = '1'
+$env:GTA6_LOG = $LogFilter
+$env:GTA6_FULLSCREEN = '1'
+if ($DisplayMode) {
+    $env:GTA6_DISPLAY_MODE = $DisplayMode
+} else {
+    Remove-Item Env:GTA6_DISPLAY_MODE -ErrorAction SilentlyContinue
+}
+if ($Keys) {
+    $env:GTA6_KEYS = $Keys
+} else {
+    Remove-Item Env:GTA6_KEYS -ErrorAction SilentlyContinue
+}
+Remove-Item Env:GTA6_SHADER_CACHE_KEY -ErrorAction SilentlyContinue
+if ($Profile) {
+    $env:GTA6_PROFILE = '1'
+    $env:GTA6_PROFILE_HZ = "$ProfileHz"
+    $env:GTA6_PROFILE_AFTER = "$ProfileAfter"
+    $env:GTA6_PROFILE_FOR = "$ProfileFor"
+    $env:GTA6_PROFILE_EVERY = "$ProfileEvery"
+    $env:GTA6_PROFILE_OUT = Join-Path $outDir 'cpu-profile.txt'
+} else {
+    Remove-Item Env:GTA6_PROFILE -ErrorAction SilentlyContinue
+    Remove-Item Env:GTA6_PROFILE_HZ -ErrorAction SilentlyContinue
+    Remove-Item Env:GTA6_PROFILE_AFTER -ErrorAction SilentlyContinue
+    Remove-Item Env:GTA6_PROFILE_FOR -ErrorAction SilentlyContinue
+    Remove-Item Env:GTA6_PROFILE_EVERY -ErrorAction SilentlyContinue
+    Remove-Item Env:GTA6_PROFILE_OUT -ErrorAction SilentlyContinue
+}
+
+$captures = [System.Collections.Generic.List[object]]::new()
+if ($CaptureAt.Count -gt 0) {
+    Add-Type -AssemblyName System.Drawing
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Gta6ScreenCapture {
+    [DllImport("user32.dll")]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")]
+    public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindow(IntPtr hWnd, int command);
+}
+'@
+    [Gta6ScreenCapture]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null
+}
+$captureIndex = 0
+$engineHash = (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash.ToLowerInvariant()
+# The title's own saved settings belong to the environment: `fsrQuality` moves
+# the grid the scene is shaded on, so two runs with different `saves` are not an
+# A/B. Stamped here so a difference shows up before a number gets compared.
+$settingsFile = Get-ChildItem -LiteralPath $dataDir -Recurse -Filter settings.xml -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+$settingsHash = if ($settingsFile) {
+    (Get-FileHash -LiteralPath $settingsFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+} else { '' }
+$started = Get-Date
+$p = Start-Process -FilePath $engine -WorkingDirectory $root `
+    -RedirectStandardOutput $stdout -RedirectStandardError $stderr -RedirectStandardInput $stdin -PassThru
+$samples = [System.Collections.Generic.List[object]]::new()
+$window = $null
+
+try {
+    while (((Get-Date) - $started).TotalSeconds -lt $Seconds) {
+        $p.Refresh()
+        $gpu = ''
+        try {
+            $gpu = (& nvidia-smi --query-gpu=utilization.gpu,utilization.memory,memory.used,power.draw,clocks.current.graphics,temperature.gpu --format=csv,noheader,nounits 2>$null) -join ' '
+        } catch { }
+        $gp = Get-Process -Id $p.Id -ErrorAction SilentlyContinue | Select-Object -First 1
+        $w = $null
+        if ($gp -and $gp.MainWindowHandle -ne 0) {
+            $w = [pscustomobject]@{
+                title = $gp.MainWindowTitle
+                clientW = $gp.MainWindowHandle
+            }
+            $window = $gp.MainWindowTitle
+        }
+        $samples.Add([pscustomobject]@{
+            seconds = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1)
+            gpu = $gpu
+            cpuSeconds = if ($gp) { [Math]::Round($gp.CPU, 2) } else { $null }
+            workingSetMB = if ($gp) { [Math]::Round($gp.WorkingSet64 / 1MB, 1) } else { $null }
+            privateMB = if ($gp) { [Math]::Round($gp.PrivateMemorySize64 / 1MB, 1) } else { $null }
+            window = $window
+            responding = if ($gp) { $gp.Responding } else { $null }
+        })
+        if ($p.HasExited) { break }
+        $elapsed = ((Get-Date) - $started).TotalSeconds
+        while ($captureIndex -lt $CaptureAt.Count -and $elapsed -ge $CaptureAt[$captureIndex]) {
+            [int]$captureSecond = [int]$CaptureAt[$captureIndex]
+            $captureFile = Join-Path $outDir ("screen-{0:000}s.png" -f $captureSecond)
+            $width = [Gta6ScreenCapture]::GetSystemMetrics(0)
+            $height = [Gta6ScreenCapture]::GetSystemMetrics(1)
+            $gp = Get-Process -Id $p.Id -ErrorAction SilentlyContinue | Select-Object -First 1
+            $foreground = $false
+            $failure = 'GTA6 window unavailable'
+            if ($gp -and $gp.MainWindowHandle -ne 0) {
+                $handle = $gp.MainWindowHandle
+                [Gta6ScreenCapture]::ShowWindow($handle, 9) | Out-Null
+                [Gta6ScreenCapture]::SetForegroundWindow($handle) | Out-Null
+                for ($attempt = 0; $attempt -lt 20; $attempt++) {
+                    $gp.Refresh()
+                    if ([Gta6ScreenCapture]::GetForegroundWindow() -eq $handle) {
+                        $foreground = $true
+                        break
+                    }
+                    Start-Sleep -Milliseconds 50
+                }
+                if (-not $foreground) { $failure = 'GTA6 could not be brought to the foreground' }
+            }
+            if ($foreground) {
+                $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+                try {
+                    $graphics.CopyFromScreen(0, 0, 0, 0, [System.Drawing.Size]::new($width, $height))
+                    $bitmap.Save($captureFile, [System.Drawing.Imaging.ImageFormat]::Png)
+                    $captures.Add([pscustomobject]@{
+                        seconds = $captureSecond
+                        path = $captureFile
+                        width = $width
+                        height = $height
+                        success = $true
+                        window = $gp.MainWindowTitle
+                        failure = $null
+                    })
+                } finally {
+                    $graphics.Dispose()
+                    $bitmap.Dispose()
+                }
+            } else {
+                $captures.Add([pscustomobject]@{
+                    seconds = $captureSecond
+                    path = $null
+                    width = $width
+                    height = $height
+                    success = $false
+                    window = $null
+                    failure = $failure
+                })
+            }
+            $captureIndex++
+        }
+        Start-Sleep -Seconds 2
+    }
+} finally {
+    $p.Refresh()
+    if (-not $p.HasExited) {
+        & taskkill.exe /PID $p.Id /T /F 2>$null | Out-Null
+        try {
+            $null = $p.WaitForExit(15000)
+        } catch {
+            throw "GTA6 did not close after taskkill: $($_.Exception.Message)"
+        }
+        if (-not $p.HasExited) {
+            throw 'GTA6 is still running 15 seconds after taskkill.'
+        }
+    }
+}
+
+$fpsLines = @()
+$frameLines = @()
+$pipelineLines = @()
+$shaderLines = @()
+$detileLines = @()
+$displayLines = @()
+foreach ($file in @($stdout, $stderr)) {
+    if (Test-Path -LiteralPath $file) {
+        $text = Get-Content -LiteralPath $file
+        $fpsLines += @($text | Where-Object { $_ -match '\d+(\.\d+)? fps, \d+(\.\d+)? ms/frame' } | ForEach-Object { [string]$_ })
+        $frameLines += @($text | Where-Object { $_ -match 'frame times|usual frame|long frame' } | ForEach-Object { [string]$_ })
+        $pipelineLines += @($text | Where-Object { $_ -match 'pipeline library|host pipelines all made|roots_made' } | ForEach-Object { [string]$_ })
+        $shaderLines += @($text | Where-Object { $_ -match 'shader containers|shader cache|shader from the cache|translated and cached' } | ForEach-Object { [string]$_ })
+        $detileLines += @($text | Where-Object { $_ -match 'GPU detile stage|GPU texture detile setup|texture detile compute' } | ForEach-Object { [string]$_ })
+        $displayLines += @($text | Where-Object { $_ -match 'display mode reported|title window fitted|viewport|fullscreen' } | ForEach-Object { [string]$_ })
+    }
+}
+$environment = [ordered]@{}
+foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
+    $environment[$name] = [Environment]::GetEnvironmentVariable($name)
+}
+$summary = [ordered]@{
+    label = $Label
+    profile = [bool]$Profile
+    requestedSeconds = $Seconds
+    startedUtc = $started.ToUniversalTime().ToString('o')
+    endedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    engine = $engine
+    engineSha256 = $engineHash
+    gameDir = $gameDir
+    cacheDir = $cacheDir
+    dataDir = $dataDir
+    settingsFile = if ($settingsFile) { $settingsFile.FullName } else { '' }
+    settingsSha256 = $settingsHash
+    displayMode = $DisplayMode
+    scriptedKeys = $Keys
+    captures = @($captures)
+    environment = $environment
+    profileAfter = if ($Profile) { $ProfileAfter } else { $null }
+    profileFor = if ($Profile) { $ProfileFor } else { $null }
+    profileEvery = if ($Profile) { $ProfileEvery } else { $null }
+    exitCode = $(if ($p.HasExited) { $p.ExitCode } else { $null })
+    window = $window
+    displayLines = $displayLines
+    pipelineLineCount = $pipelineLines.Count
+    shaderLineCount = $shaderLines.Count
+    detileLineCount = $detileLines.Count
+    detileTail = @($detileLines | Select-Object -Last 32 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
+    pipelineTail = @($pipelineLines | Select-Object -Last 8 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
+    shaderTail = @($shaderLines | Select-Object -Last 8 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
+    fpsTail = @($fpsLines | Select-Object -Last 12 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
+    frameTail = @($frameLines | Select-Object -Last 20)
+    fpsCount = $fpsLines.Count
+    lastGpuSamples = @($samples | Select-Object -Last 12)
+}
+$summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outDir 'summary.json') -Encoding utf8
+$samples | Export-Csv -LiteralPath (Join-Path $outDir 'samples.csv') -NoTypeInformation -Encoding utf8
+Write-Host "Output: $outDir"
+Write-Host "Engine SHA256: $engineHash"
+Write-Host "FPS lines: $($fpsLines.Count)"
+Write-Host "GPU detile lines: $($detileLines.Count)"
+foreach ($line in ($detileLines | Select-Object -Last 24)) { Write-Host $line }
+foreach ($line in ($fpsLines | Select-Object -Last 4)) { Write-Host $line }
+foreach ($line in ($pipelineLines | Select-Object -Last 4)) { Write-Host $line }
+foreach ($line in ($shaderLines | Select-Object -Last 2)) { Write-Host $line }
+foreach ($s in ($samples | Select-Object -Last 3)) { Write-Host ("t=" + $s.seconds + "s gpu=" + $s.gpu + " rss=" + $s.workingSetMB + "MB") }

@@ -20,7 +20,25 @@ pub fn run(
     gta6_platform::modules::lifecycle::wait_for_previous();
     let cfg = gta6_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
-    let prepared = gta6_loader::prepare(&original)?;
+    let native_fsr = std::env::var_os("GTA6_FSR_NATIVE").is_some_and(|value| value == "1");
+    let native_part = |name: &str| std::env::var_os(name).is_none_or(|value| value != "0");
+    // `GTA6_RENDER_SCALE=0,5` moves the title's own dynamic-resolution floor
+    // under the two-thirds it ships with: the scene is then shaded on a
+    // smaller grid and the title's temporal upscaler rebuilds the 3840x2160
+    // image it presents. Only the floor moves; nothing else in the frame.
+    let render_floor = std::env::var("GTA6_RENDER_SCALE")
+        .ok()
+        .and_then(|value| value.trim().replace(',', ".").parse::<f32>().ok())
+        .filter(|value| (0.25..1.0).contains(value));
+    let native_fsr_options = gta6_loader::NativeFsrOptions {
+        ratio: native_part("GTA6_FSR_NATIVE_RATIO"),
+        render_scale: native_part("GTA6_FSR_NATIVE_SCALE"),
+        pool_size: native_part("GTA6_FSR_NATIVE_POOL"),
+        texture_budget: native_part("GTA6_FSR_NATIVE_TEXTURE"),
+        render_floor,
+    };
+    let prepared =
+        gta6_loader::prepare_with_native_fsr_options(&original, native_fsr, native_fsr_options)?;
     let hash = prepared.original_hash.to_hex();
     println!("build          unknown ({hash})");
 
@@ -203,10 +221,31 @@ fn watch(base: usize, size: usize) {
     });
 }
 
-/// DLLs the host or our runtime provide are never taken from the title.
+/// DLLs the host or our runtime provide are never taken from the title,
+/// except the ones named below.
 #[cfg(windows)]
 fn title_dll(host: &gta6_platform::HostPolicy, dll: &str) -> bool {
-    !host.allows(dll) && !gta6_platform::registry().iter().any(|m| m.serves(dll))
+    !host.allows(dll)
+        && (partly_ours(dll) || !gta6_platform::registry().iter().any(|m| m.serves(dll)))
+}
+
+/// Title DLLs we map even though one of our modules answers part of their
+/// names, so the names we do not answer get the title's own code.
+///
+/// The delivered game maps the title's FidelityFX loader (the engine default
+/// `GTA6_FFX_TITLE_DLL=1`): our `fsr` module answers its five entry points,
+/// the two resolution queries with our own numbers and the other three by
+/// forwarding to AMD's code. Those are AMD's own x64 code, and it runs on this
+/// PC as an ordinary dll: its upscaler comes in behind it through our
+/// `LoadLibrary`, and the console calls it makes (`xmem.dll`, `d3d12_xs.dll`,
+/// the device) are answered by our runtime like every other title import.
+/// `GTA6_FFX_TITLE_DLL=0` takes the loader out of the game again, and the
+/// census then says `3 missing` as it did before.
+#[cfg(windows)]
+fn partly_ours(dll: &str) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_FFX_TITLE_DLL").is_some_and(|v| v == "1"))
+        && dll.eq_ignore_ascii_case("amd_fidelityfx_loader_xbox.dll")
 }
 
 /// Title DLLs the title loads itself (`LoadLibrary`) that nothing imports,

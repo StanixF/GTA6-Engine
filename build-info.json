@@ -1,7 +1,7 @@
 {
     "schemaVersion":  1,
     "configuration":  "release",
-    "createdUtc":  "2026-11-25T23:18:40.3122696Z",
+    "createdUtc":  "2026-11-29T12:26:09.3323794Z",
     "runtime":  "GTA VI engine and native runtime",
     "icon":  {
                  "schemaVersion":  1,
@@ -21,8 +21,8 @@
     "artifacts":  [
                       {
                           "path":  "GTA6.exe",
-                          "bytes":  8730112,
-                          "sha256":  "d3eaaa0fa8e260c5fb65ecea6ba598ddb7459ce95190058bd741f24b50a6f88e",
+                          "bytes":  8968704,
+                          "sha256":  "b227a029b5d8b370e2a8ced53a243a00a28f8e93b3dbebbc937dff290fcc7a92",
                           "peMachine":  "0x8664"
                       },
                       {
@@ -52,9 +52,9 @@
                       "engine.manifest":  "2c9b508a9f6f3eaeaa241755448e7d0ed21c1bebeef00e02c9c31098ea274021",
                       "native.manifest":  "d59f16bed9a8167681a69a4930f6457b0de3287225e459d2c249654280ff2215",
                       "native.launcher":  "6c63412e4def024a59fd3fe97d4b584a63b81014358520e453c4c79ca0b219b9",
-                      "engine.entry":  "9c55dae076b2017815d8ab66bd13057466f5ea9d185fedd4af80f7e0744e6b03",
-                      "engine.exit":  "bab7518f2495303ade936bc307756270026b689cfbf7bfd60a44dd75f47ce67c",
-                      "engine.kernel-exit":  "cb70e0b6df46d465b999f9103338566bb1301e051b8d35eeac5b2e27efb11846",
+                      "engine.entry":  "6906da33f68367c68cc695a02a94e6a05c4082ebf7a2c842b90d047e079c836a",
+                      "engine.exit":  "da679811d97dbbb73c66f77ca6ee17d9aaedc8f944b4d51086a09684e7cfd8ff",
+                      "engine.kernel-exit":  "10bb92e7f5f03f79767ac82749e302c599fc4511ffe59e996e92f4ae1d55c899",
                       "engine.thread-cleanup":  "20a1f9f0dfad40fc42ec816d0997e1ba3ee5afe9b1a7adb18f0268b94d600fbc",
                       "tools\\build-for-install.ps1":  "18a2cb28585c10a5a21b5259e81318c4c4d9a507338d922076b1650dae39d032",
                       "tools\\build_runtime.ps1":  "61192d88d5469314366c019a947402f75ca9ea7eae2f389df0ca56b956edecd3",

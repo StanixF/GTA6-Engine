@@ -1691,6 +1691,10 @@ impl Staging {
                 Prepared::Hash(hash)
             }
         };
+        // Without the `diagnostics` feature the second half of the pair is the
+        // unit value and nothing below reads it; with it, `schedule_detile_verification`
+        // does (see the `Some(expected)` match further down).
+        #[cfg_attr(not(feature = "diagnostics"), allow(unused_variables))]
         let (hash, verification) = match prepared {
             Prepared::Fallback => return fallback(),
             Prepared::Hash(hash) => {

@@ -24,6 +24,57 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Resource;
 use crate::host::{HostList, host};
 use crate::watch::PAGE;
 
+/// Of the time a submission's preparation takes, split eight ways
+/// (microseconds, then the count of reads of title memory): the asking of
+/// the write watch, the deciding of which pages are stale, the reading of
+/// their bytes, the marking of the copy and of the card's side, the batched
+/// asking of a flush, the reading of a copy the list asks for directly, and
+/// the notes that go with such a copy. A refresh whose cost is in the
+/// deciding or the marking is a cost of the host's own bookkeeping; one in
+/// the reading is a cost of the bytes themselves (`refresh_split`,
+/// `GTA6_REFRESH_SPLIT=1`).
+#[cfg(feature = "diagnostics")]
+pub(crate) static REFRESH_SPLIT: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+
+/// Whether a refresh's time is split (`GTA6_REFRESH_SPLIT=1`; off by default,
+/// and off it costs no clock read).
+#[cfg(feature = "diagnostics")]
+pub(crate) fn refresh_split() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_REFRESH_SPLIT").is_some_and(|v| v == "1"))
+}
+
+/// Starts a split timing, or nothing while [`refresh_split`] is off.
+#[cfg(feature = "diagnostics")]
+fn split_now() -> Option<std::time::Instant> {
+    refresh_split().then(std::time::Instant::now)
+}
+
+/// Adds what elapsed since [`split_now`] to one of [`REFRESH_SPLIT`].
+#[cfg(feature = "diagnostics")]
+fn split_add(at: usize, started: Option<std::time::Instant>) {
+    if let Some(started) = started {
+        REFRESH_SPLIT[at].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Runs `work`, counting its time in [`REFRESH_SPLIT`]'s slot `at` while
+/// `GTA6_REFRESH_SPLIT=1`. Off, `work` runs with no clock read at all, so
+/// the split never costs the frame it measures.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn timed<T>(at: usize, work: impl FnOnce() -> T) -> T {
+    let started = split_now();
+    let out = work();
+    split_add(at, started);
+    out
+}
+
+/// [`timed`] without the diagnostics feature: the work, and nothing else.
+#[cfg(not(feature = "diagnostics"))]
+pub(crate) fn timed<T>(_at: usize, work: impl FnOnce() -> T) -> T {
+    work()
+}
+
 /// A title buffer's host copy.
 pub(crate) struct Shadow {
     pub(crate) buffer: ID3D12Resource,
@@ -248,10 +299,35 @@ pub(crate) fn card_stats() -> [u64; 10] {
 }
 
 /// The bytes of the hashes kept on the card for a copy of `size` bytes: 16
-/// for each 64 KiB piece (a copy that does not start on a piece boundary
-/// has one piece more).
+/// for each card piece (a copy that does not start on a piece boundary has
+/// one piece more).
 pub(crate) fn card_hash_bytes(size: u64) -> u64 {
-    (size / PIECE as u64 + 2) * 16
+    card_hash_bytes_sized(size, card_piece_bytes())
+}
+
+fn card_hash_bytes_sized(size: u64, piece: usize) -> u64 {
+    (size / piece as u64 + 2) * 16
+}
+
+/// The card's comparison and fetch granularity, in bytes: 64 KiB by default,
+/// or 16/32 KiB with `GTA6_CARD_PIECE_KB`. Smaller pieces fetch fewer bytes
+/// when writes are scattered, at the cost of more hashes and result entries.
+/// The in-flight fetch remains a 64 KiB-only path.
+pub(crate) fn card_piece_bytes() -> usize {
+    static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let asked = std::env::var("GTA6_CARD_PIECE_KB")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(64);
+        if matches!(asked, 16 | 32 | 64) {
+            tracing::info!("card compare and fetch pieces: {asked} KiB");
+            asked << 10
+        } else {
+            tracing::warn!("GTA6_CARD_PIECE_KB must be 16, 32 or 64; using 64");
+            64 << 10
+        }
+    })
 }
 
 /// A buffer of `size` bytes in the card's memory for a title buffer's
@@ -449,9 +525,9 @@ pub(crate) fn joined_piece_runs(mut runs: Vec<CardSpan>) -> Vec<CardSpan> {
 }
 
 /// A declared range of a copy in the card's memory, as the compare on the
-/// card takes it: its offsets in the copy, its first 64 KiB piece (pieces
-/// are cut at multiples of 64 KiB of title memory; piece 0 holds offset
-/// 0), how many pieces hold it, and where the copy starts in piece 0.
+/// card takes it: its offsets in the copy, its first card piece (pieces are
+/// cut at multiples of [`card_piece_bytes`] of title memory; piece 0 holds
+/// offset 0), how many pieces hold it, and where the copy starts in piece 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CardSpan {
     pub(crate) from: u32,
@@ -464,13 +540,17 @@ pub(crate) struct CardSpan {
 /// [`CardSpan`] for offsets `[from, to)` (`from < to`) of a copy of title
 /// memory from `start` on.
 fn card_span_of(start: usize, from: usize, to: usize) -> CardSpan {
-    let pieces = pieces_of(start, from, to);
+    card_span_sized(start, from, to, card_piece_bytes())
+}
+
+fn card_span_sized(start: usize, from: usize, to: usize, piece: usize) -> CardSpan {
+    let pieces = pieces_sized(start, from, to, piece);
     CardSpan {
         from: from as u32,
         to: to as u32,
         first: pieces.start as u32,
         pieces: pieces.len() as u32,
-        skew: (start % PIECE) as u32,
+        skew: (start % piece) as u32,
     }
 }
 
@@ -478,13 +558,26 @@ fn card_span_of(start: usize, from: usize, to: usize) -> CardSpan {
 /// `len` bytes of title memory from `start` on: what is fetched and merged
 /// of a piece the compare found differing.
 fn card_piece_of(start: usize, len: usize, span: &CardSpan, i: u32) -> (usize, usize) {
-    let (lo, hi) = piece_at(start, len, (span.first + i) as usize);
+    card_piece_sized(start, len, span, i, card_piece_bytes())
+}
+
+fn card_piece_sized(
+    start: usize,
+    len: usize,
+    span: &CardSpan,
+    i: u32,
+    piece: usize,
+) -> (usize, usize) {
+    let (lo, hi) = piece_sized(start, len, (span.first + i) as usize, piece);
     (lo.max(span.from as usize), hi.min(span.to as usize))
 }
 
 #[cfg(test)]
 mod card_tests {
-    use super::{CardSpan, PIECE, card_piece_of, card_span_of, joined, joined_piece_runs};
+    use super::{
+        CardSpan, PIECE, card_hash_bytes_sized, card_piece_sized, card_span_sized, joined,
+        joined_piece_runs,
+    };
 
     /// Joined runs hold every piece of the runs given, once, and no other.
     #[test]
@@ -531,49 +624,69 @@ mod card_tests {
 
     /// The offsets the compare's shader takes for a piece (`CARD_COMPARE`
     /// in host.rs), before it widens them to 16 bytes.
-    fn shader_piece(span: &CardSpan, i: u32) -> (u32, u32) {
-        let piece = span.first + i;
-        let lo = piece * 65536;
-        let lo = if lo > span.skew { lo - span.skew } else { 0 };
-        let hi = (piece + 1) * 65536 - span.skew;
-        (lo.max(span.from), hi.min(span.to))
+    fn shader_piece(span: &CardSpan, i: u32, piece: usize) -> (u32, u32) {
+        let index = span.first + i;
+        let lo = index as usize * piece;
+        let lo = if lo > span.skew as usize {
+            lo - span.skew as usize
+        } else {
+            0
+        };
+        let hi = (index as usize + 1) * piece - span.skew as usize;
+        (
+            lo.max(span.from as usize) as u32,
+            hi.min(span.to as usize) as u32,
+        )
     }
 
     /// The pieces of a span cover it without gaps, and the shader's
-    /// arithmetic names the same bytes as ours.
+    /// arithmetic names the same bytes as ours at every supported size.
     #[test]
     fn the_shader_and_the_merge_cut_the_same_pieces() {
-        for start in [
-            0usize,
-            4096,
-            PIECE - 16,
-            PIECE,
-            3 * PIECE + 0x1f00,
-            0xd_b790_df00,
-        ] {
-            let len = 5 * PIECE + 4096;
-            for (from, to) in [
-                (0, len),
-                (0, 1),
-                (16, PIECE),
-                (PIECE - 4, PIECE + 4),
-                (2 * PIECE, len),
-                (12345, 4 * PIECE + 7),
+        for piece in [16 << 10, 32 << 10, 64 << 10] {
+            for start in [
+                0usize,
+                4096,
+                piece - 16,
+                piece,
+                3 * piece + 0x1f00,
+                0xd_b790_df00,
             ] {
-                let span = card_span_of(start, from, to);
-                let mut at = from;
-                for i in 0..span.pieces {
-                    let (lo, hi) = card_piece_of(start, len, &span, i);
-                    assert_eq!(lo, at, "{start:#x} {from} {to} piece {i}");
-                    assert!(hi > lo && hi - lo <= PIECE);
-                    assert_eq!(
-                        shader_piece(&span, i),
-                        (lo as u32, hi as u32),
-                        "{start:#x} {from} {to} piece {i}"
-                    );
-                    at = hi;
+                let len = 5 * piece + 4096;
+                for (from, to) in [
+                    (0, len),
+                    (0, 1),
+                    (16, piece),
+                    (piece - 4, piece + 4),
+                    (2 * piece, len),
+                    (12345, 4 * piece + 7),
+                ] {
+                    let span = card_span_sized(start, from, to, piece);
+                    let mut at = from;
+                    for i in 0..span.pieces {
+                        let (lo, hi) = card_piece_sized(start, len, &span, i, piece);
+                        assert_eq!(lo, at, "{start:#x} {from} {to} piece {i}");
+                        assert!(hi > lo && hi - lo <= piece);
+                        assert_eq!(
+                            shader_piece(&span, i, piece),
+                            (lo as u32, hi as u32),
+                            "{start:#x} {from} {to} piece {i}"
+                        );
+                        at = hi;
+                    }
+                    assert_eq!(at, to, "{start:#x} {from} {to}");
                 }
-                assert_eq!(at, to, "{start:#x} {from} {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn hash_room_covers_every_supported_piece_size() {
+        for piece in [16 << 10, 32 << 10, 64 << 10] {
+            for size in [1u64, piece as u64, piece as u64 * 17 + 7] {
+                let hashes = card_hash_bytes_sized(size, piece);
+                assert!(hashes >= 16 * (size / piece as u64 + 1));
+                assert!(hashes < 16 * (size / piece as u64 + 3));
             }
         }
     }
@@ -602,9 +715,9 @@ mod card_tests {
                 (2 * PIECE, len),
                 (12345, 4 * PIECE + 7),
             ] {
-                let span = card_span_of(start, from, to);
+                let span = card_span_sized(start, from, to, PIECE);
                 for i in 0..span.pieces {
-                    let (lo, hi) = card_piece_of(start, len, &span, i);
+                    let (lo, hi) = card_piece_sized(start, len, &span, i, PIECE);
                     let at = crate::host::inflight_piece_from(&span, i);
                     assert_eq!(at % 16, 0);
                     assert!(
@@ -2277,16 +2390,24 @@ fn kept_most() -> u64 {
 /// hold offsets `[from, to)` of a copy of memory from `start` on
 /// (`from < to`); piece 0 holds offset 0.
 fn pieces_of(start: usize, from: usize, to: usize) -> std::ops::Range<usize> {
-    let first = start / PIECE;
-    (start + from) / PIECE - first..(start + to - 1) / PIECE - first + 1
+    pieces_sized(start, from, to, PIECE)
+}
+
+fn pieces_sized(start: usize, from: usize, to: usize, piece: usize) -> std::ops::Range<usize> {
+    let first = start / piece;
+    (start + from) / piece - first..(start + to - 1) / piece - first + 1
 }
 
 /// The offsets that piece `piece` holds of a copy of `len` bytes of memory
 /// from `start` on.
 fn piece_at(start: usize, len: usize, piece: usize) -> (usize, usize) {
-    let first = start / PIECE;
-    let lo = ((first + piece) * PIECE).saturating_sub(start);
-    let hi = ((first + piece + 1) * PIECE - start).min(len);
+    piece_sized(start, len, piece, PIECE)
+}
+
+fn piece_sized(start: usize, len: usize, piece: usize, bytes: usize) -> (usize, usize) {
+    let first = start / bytes;
+    let lo = ((first + piece) * bytes).saturating_sub(start);
+    let hi = ((first + piece + 1) * bytes - start).min(len);
     (lo, hi)
 }
 
@@ -3480,7 +3601,11 @@ impl Shadow {
     /// shader writes.
     fn update_free(&self, from: usize, to: usize) -> usize {
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
+            #[cfg(feature = "diagnostics")]
+            let asked = split_now();
             if let Some((now, written)) = crate::watch::writes(from, to, true) {
+                #[cfg(feature = "diagnostics")]
+                split_add(0, asked);
                 self.watched.store(1, Ordering::Relaxed);
                 let copied = self.copy_stale(from, to, now, &written);
                 self.refresh_check(from, to);
@@ -3492,6 +3617,8 @@ impl Shadow {
                 }
                 return copied;
             }
+            #[cfg(feature = "diagnostics")]
+            split_add(0, asked);
             self.watched.store(NOT_WATCHED, Ordering::Relaxed);
         }
         #[cfg(feature = "diagnostics")]
@@ -3567,6 +3694,17 @@ impl Shadow {
     /// (`written`: last writes by page, in page order; `now`: this
     /// asking), whole pages within the buffer.
     fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
+        #[cfg(feature = "diagnostics")]
+        let (started, before) = match split_now() {
+            Some(started) => (
+                Some(started),
+                (
+                    REFRESH_SPLIT[2].load(Ordering::Relaxed),
+                    REFRESH_SPLIT[3].load(Ordering::Relaxed),
+                ),
+            ),
+            None => (None, (0, 0)),
+        };
         let base = self.start as usize / PAGE;
         let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let mut writes = written.iter().peekable();
@@ -3597,6 +3735,26 @@ impl Shadow {
         if let Some(first) = run {
             bytes += self.copy((first * PAGE).max(from), ((last + 1) * PAGE).min(to));
         }
+        // What the page walk took, once the reads of title memory it made
+        // are taken back out. Threads share the counters, so a read of
+        // another thread can be charged to the walk instead: the split says
+        // where the frame's time roughly lies, not to the microsecond.
+        #[cfg(feature = "diagnostics")]
+        if let Some(started) = started {
+            let inside = REFRESH_SPLIT[2]
+                .load(Ordering::Relaxed)
+                .saturating_sub(before.0)
+                + REFRESH_SPLIT[3]
+                    .load(Ordering::Relaxed)
+                    .saturating_sub(before.1);
+            REFRESH_SPLIT[1].fetch_add(
+                started
+                    .elapsed()
+                    .as_micros()
+                    .saturating_sub(u128::from(inside)) as u64,
+                Ordering::Relaxed,
+            );
+        }
         bytes
     }
 
@@ -3606,10 +3764,23 @@ impl Shadow {
         let (from, to) = (from.max(start), to.min(end));
         // SAFETY: inside the mapping (`from` and `to` are within the buffer).
         let at = unsafe { self.data.add(from - start) };
+        #[cfg(feature = "diagnostics")]
+        let reading = split_now();
         crate::host::copy_mapped(at, from as *const u8, to - from, false);
+        #[cfg(feature = "diagnostics")]
+        {
+            split_add(2, reading);
+            if refresh_split() {
+                REFRESH_SPLIT[4].fetch_add(1, Ordering::Relaxed);
+            }
+        }
         // After the bytes are in: a snapshot taken meanwhile is not current.
+        #[cfg(feature = "diagnostics")]
+        let marking = split_now();
         self.changed(from - start, to - start);
         self.card_changed(from - start, to - start);
+        #[cfg(feature = "diagnostics")]
+        split_add(3, marking);
         to - from
     }
 

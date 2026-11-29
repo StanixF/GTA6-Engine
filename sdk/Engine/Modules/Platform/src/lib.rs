@@ -10,6 +10,9 @@
 //!
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
+//! One exception: a DLL `host::forwarded` names goes straight to the host's
+//! genuine implementation, so our emulation of it stays unused. That is decided
+//! per run by the machine (`host`), not by anything installed on it.
 
 mod host;
 pub mod modules;
@@ -17,7 +20,7 @@ mod registry;
 pub mod runtime;
 
 pub use gta6_graphics::console;
-pub use host::HostPolicy;
+pub use host::{HostPolicy, forwarded};
 pub use registry::{HleExport, HleModule, registry};
 
 use gta6_loader::{ImportResolver, Provenance, Resolution};
@@ -46,7 +49,9 @@ impl HleResolver {
 impl ImportResolver for HleResolver {
     fn resolve(&self, dll: &str, symbol: &ImportSymbol) -> Resolution {
         // Ordinal imports look up `#n`.
-        if let Some(address) = registry::lookup(dll, &symbol.to_string()) {
+        if !host::forwarded(dll)
+            && let Some(address) = registry::lookup(dll, &symbol.to_string())
+        {
             return Resolution::Found {
                 address,
                 provenance: Provenance::Hle,
@@ -112,6 +117,29 @@ mod tests {
             r.classify("xmem.dll", &name("XMemSetAllocationHooks")),
             None
         );
+    }
+
+    #[test]
+    fn input_resolves_from_the_registry_when_nothing_is_forwarded() {
+        // The title imports GameInput.dll ordinal 1. Under the strict policy it
+        // is our emulation; the default policy hands it to the host's own export
+        // of the same ordinal when a pad answers, which is a decision about the
+        // machine and so is tested in `host`, not here.
+        let r = HleResolver::new(HostPolicy::none());
+        assert_eq!(
+            r.classify("GameInput.dll", &ImportSymbol::Ordinal(1)),
+            Some(Provenance::Hle)
+        );
+    }
+
+    #[test]
+    fn only_the_verified_dlls_are_ever_forwarded() {
+        for dll in ["xgameruntime.dll", "xuser.dll", "xmem.dll", "d3d12_xs.dll"] {
+            assert!(
+                !forwarded(dll),
+                "{dll} has no host implementation with the same names and ordinals"
+            );
+        }
     }
 
     #[test]

@@ -1469,8 +1469,16 @@ pub(crate) fn host_made<'a>(
     if this.is_null() {
         return None;
     }
-    let (host, _) = hosted(this, false)?;
-    // SAFETY: as in `host_resource`.
+    let r = resource(this);
+    if r.desc.dimension == BUFFER {
+        return None;
+    }
+    // Unlike `hosted`, a diagnostic lookup must not move the idle clock:
+    // looking at a texture is not a use of it.
+    let made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
+    let (host, _) = made.as_ref()?;
+    // SAFETY: the resource holds the host copy until the title releases it
+    // or the idle sweep takes it under this same lock.
     Some(unsafe { &*std::ptr::from_ref(&host.texture) })
 }
 

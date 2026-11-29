@@ -251,6 +251,12 @@ fn host_override(module: *mut c_void, name: *const u8) -> Option<*mut c_void> {
     let len = host::get_module_file_name_w(module, path.as_mut_ptr(), path.len() as u32) as usize;
     let path = String::from_utf16_lossy(&path[..len.min(path.len())]);
     let file = path.rsplit('\\').next()?;
+    // A DLL we forward to the host's genuine library (`GTA6_HOST_REAL`) must
+    // keep Microsoft's implementation: looking the name up in our registry
+    // here would silently hand the title our emulation instead.
+    if crate::forwarded(file) {
+        return None;
+    }
     crate::registry::lookup(file, &symbol).map(|address| address as *mut c_void)
 }
 

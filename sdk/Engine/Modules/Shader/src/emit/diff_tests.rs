@@ -429,6 +429,17 @@ const CS_CASES: &[(&str, &str)] = &[
             InterlockedXor(ut[p + uint2(0, 4)], u);
         }"#,
     ),
+    // Equal offsets in different buffers must never be combined into the
+    // first lane's descriptor, even when the console if-converts the choice.
+    (
+        "same offset in different buffers",
+        r#"RWByteAddressBuffer outb2 : register(u3);
+        CS {
+            uint u = raw.Load(4 * (i & 31)) & 255;
+            if (i & 1) outb2.InterlockedAdd(0, u);
+            else outb.InterlockedAdd(0, u);
+        }"#,
+    ),
     // A loop whose count comes from a view that reads zeros (as a null or
     // not yet mirrored one does) runs four billion times on the console;
     // the translation leaves it after `LOOP_LIMIT` iterations. Run on WARP

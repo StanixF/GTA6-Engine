@@ -24,7 +24,7 @@
 //! system call writing into a guarded block fails (none is known to).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 /// The unit tracked and copied: 64 KiB, the console's page (the kernel's
 /// 4 KiB pages fold into it). Finer units made the checks of the world's
@@ -72,7 +72,7 @@ struct Journal {
     kept: bool,
 }
 
-static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
+static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     asked: 0,
     written: BTreeMap::new(),
     found: Vec::new(),
@@ -80,6 +80,33 @@ static JOURNAL: Mutex<Journal> = Mutex::new(Journal {
     ahead_asked: 0,
     kept: false,
 });
+
+fn journal_write() -> RwLockWriteGuard<'static, Journal> {
+    JOURNAL.write().unwrap_or_else(|e| e.into_inner())
+}
+
+fn journal_read() -> RwLockReadGuard<'static, Journal> {
+    JOURNAL.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether journal-only reads may share the lock (`GTA6_JOURNAL_SHARED=1`).
+/// Kernel asking, guard fallback and every mutation stay exclusive. The off
+/// arm remains in the same binary for an isolated A/B.
+fn shared_reads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_JOURNAL_SHARED").is_some_and(|v| v == "1"))
+}
+
+/// Since the last frame line, with [`shared_reads`]: shared acquisitions,
+/// answers found under them, and answers found after the write-lock recheck.
+#[cfg(feature = "diagnostics")]
+static JOURNAL_READS: [std::sync::atomic::AtomicU64; 3] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+#[cfg(feature = "diagnostics")]
+pub(crate) fn journal_read_stats() -> [u64; 3] {
+    [0, 1, 2].map(|i| JOURNAL_READS[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
 
 /// Ranges of one submission closer than this are asked about together:
 /// walking the pages between them costs less than another kernel call (a
@@ -105,7 +132,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
         return;
     }
     pieces.sort_unstable();
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     let j = &mut *j;
     // The submission's one asking stands ([`ask_once`]): what it does not
     // hold is left to `writes`.
@@ -180,7 +207,7 @@ pub(crate) fn slow_asks() -> [u64; 3] {
 
 /// The submission's refreshes are done: `writes` asks the kernel again.
 pub(crate) fn ask_ahead_done() {
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     if !j.kept {
         j.ahead.clear();
     }
@@ -219,7 +246,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
     }
     ask_once_end();
     ask_ahead(ranges);
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     let j = &mut *j;
     if j.ahead.is_empty() {
         // `ask_ahead` asked nothing (fewer than two ranges).
@@ -255,7 +282,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
 /// The submission's one asking stands no longer: its refreshes are done,
 /// or title memory was written in a way the journal was not told.
 pub(crate) fn ask_once_end() {
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     if j.kept {
         j.kept = false;
         j.ahead.clear();
@@ -266,7 +293,7 @@ pub(crate) fn ask_once_end() {
 /// stands (the title's buffer copies, done at submission): its pages count
 /// as written after that asking, so the refreshes that follow copy them.
 pub(crate) fn wrote(at: usize, len: usize) {
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     if !j.kept || len == 0 {
         return;
     }
@@ -292,7 +319,7 @@ pub(crate) fn wrote(at: usize, len: usize) {
 /// last found `page` written (0: never) and the new one, for the copy
 /// that wrote to note itself current.
 pub(crate) fn wrote_own(page: usize, others: &[usize]) -> (u64, u64) {
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut j = journal_write();
     let j = &mut *j;
     j.asked += 1;
     let now = j.asked;
@@ -369,14 +396,9 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
     true
 }
 
-/// What [`writes`] would say of `[start, end)` from the journal alone, if
-/// the range lies in one asked ahead ([`ask_ahead`], [`ask_once`]): the
-/// pages written since tracking began and the asking that last found each
-/// written, with the number of the asking that stands (as [`writes`] gives
-/// it). `None` if the kernel would have to be asked.
-pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
-    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-    let j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+/// The journal's answer when `[first, last)` lies in one standing ahead
+/// range. The caller holds either kind of journal lock.
+fn ahead_answer(j: &Journal, first: usize, last: usize) -> Option<(u64, Vec<(usize, u64)>)> {
     j.ahead
         .iter()
         .any(|&(a, b)| a <= first && last <= b)
@@ -391,6 +413,28 @@ pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)
         })
 }
 
+/// What [`writes`] would say of `[start, end)` from the journal alone, if
+/// the range lies in one asked ahead ([`ask_ahead`], [`ask_once`]): the
+/// pages written since tracking began and the asking that last found each
+/// written, with the number of the asking that stands (as [`writes`] gives
+/// it). `None` if the kernel would have to be asked.
+pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
+    let (first, last) = (start / PAGE, end.div_ceil(PAGE));
+    if shared_reads() {
+        #[cfg(feature = "diagnostics")]
+        JOURNAL_READS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let j = journal_read();
+        let answer = ahead_answer(&j, first, last);
+        #[cfg(feature = "diagnostics")]
+        if answer.is_some() {
+            JOURNAL_READS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        return answer;
+    }
+    let j = journal_write();
+    ahead_answer(&j, first, last)
+}
+
 /// The pages of `[start, end)` (whole pages) as last written, for pages
 /// written since tracking began: `(page number, asking)` in page order, and
 /// this asking's number, which is higher than any in the list but those the
@@ -400,17 +444,28 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     use windows_sys::Win32::System::Memory::GetWriteWatch;
     const WRITE_WATCH_FLAG_RESET: u32 = 1;
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-    let mut j = JOURNAL.lock().unwrap_or_else(|e| e.into_inner());
+    if shared_reads() {
+        #[cfg(feature = "diagnostics")]
+        JOURNAL_READS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let j = journal_read();
+        if let Some(answer) = ahead_answer(&j, first, last) {
+            #[cfg(feature = "diagnostics")]
+            JOURNAL_READS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return Some(answer);
+        }
+        // The read guard is gone before the upgrade. A standing asking may
+        // have been installed meanwhile, so the fast path is checked again
+        // under the write lock rather than making a redundant kernel call.
+    }
+    let mut j = journal_write();
     let j = &mut *j;
     // Asked ahead with the submission's other ranges: the journal has it.
-    if j.ahead.iter().any(|&(a, b)| a <= first && last <= b) {
-        return Some((
-            j.ahead_asked,
-            j.written
-                .range(first..last)
-                .map(|(&p, &w)| (p, w))
-                .collect(),
-        ));
+    if let Some(answer) = ahead_answer(j, first, last) {
+        #[cfg(feature = "diagnostics")]
+        if shared_reads() {
+            JOURNAL_READS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        return Some(answer);
     }
     let mut count = (last - first) * PAGE / KERNEL_PAGE;
     j.found.resize(count.max(j.found.len()), 0);
@@ -1280,6 +1335,22 @@ mod tests {
         MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
     };
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
+
+    #[test]
+    fn ahead_answer_keeps_the_standing_asking_and_page_order() {
+        let j = Journal {
+            asked: 9,
+            written: BTreeMap::from([(12, 4), (14, 9), (20, 3)]),
+            found: Vec::new(),
+            ahead: vec![(10, 16)],
+            ahead_asked: 8,
+            kept: true,
+        };
+        assert_eq!(ahead_answer(&j, 11, 15), Some((8, vec![(12, 4), (14, 9)])));
+        assert_eq!(ahead_answer(&j, 10, 16), Some((8, vec![(12, 4), (14, 9)])));
+        assert_eq!(ahead_answer(&j, 9, 15), None);
+        assert_eq!(ahead_answer(&j, 11, 17), None);
+    }
 
     #[test]
     fn written_pages_are_reported_to_every_asker() {

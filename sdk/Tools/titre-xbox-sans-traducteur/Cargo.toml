@@ -1,0 +1,17 @@
+[package]
+name = "titre-xbox-sans-traducteur"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Le titre Xbox lance sans le traducteur : les DLL console qu'il importe, en fichiers reels, chaque appel journalise"
+
+[lib]
+name = "titre_xbox_sans_traducteur"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 2
+debug = true

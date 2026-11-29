@@ -76,8 +76,14 @@ struct Meter {
     /// What the list of a pair mostly is ([`end_named`]), by place, until
     /// the pair is read.
     names: std::collections::HashMap<u32, String>,
+    /// With list details asked for: every pipeline bound by a pending list.
+    bound: std::collections::HashMap<u32, std::collections::BTreeSet<String>>,
     /// Since the last table: by name, the lists and their microseconds.
     by_name: std::collections::HashMap<String, (u64, u64)>,
+    /// With `GTA6_CARD_METER_LIST_DETAIL=1`: the largest instance of a named
+    /// list and every pipeline it bound. The short name alone only shows its
+    /// first two pipelines and cannot say which shader in the list is costly.
+    largest: std::collections::HashMap<String, (u64, std::collections::BTreeSet<String>)>,
     /// The same by pipeline ([`begin_named`]): the times it was bound and
     /// the microseconds until the next one was.
     by_pipeline: std::collections::HashMap<String, (u64, u64)>,
@@ -165,7 +171,9 @@ fn make() -> Option<Meter> {
             next: 0,
             pending: Default::default(),
             names: Default::default(),
+            bound: Default::default(),
             by_name: Default::default(),
+            largest: Default::default(),
             by_pipeline: Default::default(),
             frames: 0,
             seen: vec![(0, 0); PAIRS as usize],
@@ -229,6 +237,59 @@ pub(crate) fn pipelines() -> bool {
     })
 }
 
+/// Whether the largest instance of each costly list is printed with every
+/// pipeline it bound. Logging only: no timestamp, copy or rendering change.
+fn list_detail() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        on() && std::env::var_os("GTA6_CARD_METER_LIST_DETAIL").is_some_and(|v| v == "1")
+    })
+}
+
+/// How many frames the tables are cut over (`GTA6_CARD_METER_FRAMES`,
+/// 256 by default). A shorter window answers sooner in a slow run, at the
+/// price of passing over the lists that come only now and then.
+fn report_every() -> u64 {
+    static EVERY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *EVERY.get_or_init(|| {
+        std::env::var_os("GTA6_CARD_METER_FRAMES")
+            .and_then(|v| v.to_string_lossy().parse::<u64>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(256)
+    })
+}
+
+/// How many rows of a table are printed (`GTA6_CARD_METER_ROWS`, else the
+/// default). In-game the title binds over a thousand pipelines, and the
+/// rows printed cover half the card's time: a wider table is what tells
+/// whether the other half sits where the rows do.
+fn rows(default: usize) -> usize {
+    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var_os("GTA6_CARD_METER_ROWS")
+            .and_then(|v| v.to_string_lossy().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or(default)
+    })
+}
+
+/// What kind of work a pipeline name begins with. A name is the stages a
+/// host pipeline holds, so its first stage says what the card is mostly
+/// doing under it: a `mesh` name is a program the card cannot run as the
+/// title wrote it, and `compute` is a dispatch.
+fn stage_of(name: &str) -> &'static str {
+    let first = name.strip_prefix('[').unwrap_or(name);
+    match first.split([' ', ',']).next().unwrap_or("") {
+        "compute" => "compute dispatches",
+        "mesh" => "mesh programs, which the card cannot run",
+        "vertex" => "draws of vertex and pixel",
+        "pixel" => "draws of pixel only",
+        "amplification" | "domain" => "amplification and domain",
+        "hull" | "geometry" => "hull and geometry",
+        _ => "other",
+    }
+}
+
 /// The pipeline `name` is bound on `list` here: the first timestamp of a
 /// pair that [`end`] closes where the next pipeline is bound or the list
 /// ends. What the card does between the two (the draws or dispatches of
@@ -247,9 +308,9 @@ pub(crate) fn begin_named(list: &ID3D12GraphicsCommandList, name: &str) -> Span 
 
 /// [`end`] for one of the title's lists, with what it mostly is: the
 /// pipelines it binds (`names`, in order, as the list keeps them). Every
-/// 256 frames the card's time is logged by that name: which of the title's
-/// passes the card's time goes to, in a run like any other (the timing run
-/// that names every command sends each list alone and needs the
+/// [`report_every`] frames the card's time is logged by that name: which of
+/// the title's passes the card's time goes to, in a run like any other (the
+/// timing run that names every command sends each list alone and needs the
 /// device-removed notes).
 pub(crate) fn end_named(
     list: &ID3D12GraphicsCommandList,
@@ -264,6 +325,9 @@ pub(crate) fn end_named(
     let mut meter = METER.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(Some(m)) = meter.as_mut() {
         m.names.insert(span.0, name);
+        if list_detail() {
+            m.bound.insert(span.0, names.clone());
+        }
     }
 }
 
@@ -330,9 +394,16 @@ pub(crate) fn collect() {
                 add(T::CardListsUs, us);
                 add(T::CardLists, 1);
                 if let Some(name) = m.names.remove(&pair) {
-                    let e = m.by_name.entry(name).or_insert((0, 0));
+                    let e = m.by_name.entry(name.clone()).or_insert((0, 0));
                     e.0 += 1;
                     e.1 += us;
+                    if list_detail() {
+                        let pipelines = m.bound.remove(&pair).unwrap_or_default();
+                        let larger = m.largest.get(&name).is_none_or(|&(most, _)| us > most);
+                        if larger {
+                            m.largest.insert(name, (us, pipelines));
+                        }
+                    }
                 }
             }
             Kind::Pipeline => {
@@ -345,7 +416,7 @@ pub(crate) fn collect() {
         }
     }
     m.frames += 1;
-    if m.frames >= 256 {
+    if m.frames >= report_every() {
         let frames = m.frames as f64;
         let mut table: Vec<(String, (u64, u64))> = m.by_name.drain().collect();
         table.sort_by_key(|&(_, (_, us))| std::cmp::Reverse(us));
@@ -357,13 +428,28 @@ pub(crate) fn collect() {
             table.iter().map(|&(_, (n, _))| n).sum::<u64>() as f64 / frames,
             table.len()
         );
-        for (name, (n, us)) in table.into_iter().take(24) {
+        for (name, (n, us)) in table.into_iter().take(rows(24)) {
             tracing::info!(
                 "  card {:6.2} ms a frame in {:5.1} lists: {name}",
                 us as f64 / 1e3 / frames,
                 n as f64 / frames
             );
+            if list_detail()
+                && let Some(&(most, ref pipelines)) = m.largest.get(&name)
+            {
+                let names = pipelines
+                    .iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                tracing::info!(
+                    "    largest list {:.2} ms, {} pipelines (GTA6_CARD_METER_LIST_DETAIL): {names}",
+                    most as f64 / 1e3,
+                    pipelines.len(),
+                );
+            }
         }
+        m.largest.clear();
         if !m.by_pipeline.is_empty() {
             let mut table: Vec<(String, (u64, u64))> = m.by_pipeline.drain().collect();
             table.sort_by_key(|&(_, (_, us))| std::cmp::Reverse(us));
@@ -375,7 +461,26 @@ pub(crate) fn collect() {
                 table.iter().map(|&(_, (n, _))| n).sum::<u64>() as f64 / frames,
                 table.len()
             );
-            for (name, (n, us)) in table.into_iter().take(48) {
+            let mut kinds: std::collections::BTreeMap<&'static str, (u64, u64)> =
+                std::collections::BTreeMap::new();
+            for (name, (n, us)) in &table {
+                let e = kinds.entry(stage_of(name)).or_insert((0, 0));
+                e.0 += n;
+                e.1 += us;
+            }
+            let mut kinds: Vec<_> = kinds.into_iter().collect();
+            kinds.sort_by_key(|&(_, (_, us))| std::cmp::Reverse(us));
+            for (kind, (n, us)) in kinds {
+                tracing::info!(
+                    "  of it {:6.1} ms a frame is {} ({:.0} %, {:5.1} bindings a frame, {:6.1} us each)",
+                    us as f64 / 1e3 / frames,
+                    kind,
+                    100.0 * us as f64 / all as f64,
+                    n as f64 / frames,
+                    us as f64 / n.max(1) as f64
+                );
+            }
+            for (name, (n, us)) in table.into_iter().take(rows(48)) {
                 tracing::info!(
                     "  pipeline {:6.2} ms a frame in {:6.1} bindings ({:7.1} us each): {name}",
                     us as f64 / 1e3 / frames,

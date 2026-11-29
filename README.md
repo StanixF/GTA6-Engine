@@ -1,6 +1,6 @@
 # GTA VI — port local Xbox Series X
 
-**Document daté du 26 novembre 2026.** Chaque mesure porte sa date et son périmètre.
+**Document daté du 28 novembre 2026.** Chaque mesure porte sa date et son périmètre.
 Les éléments non vérifiés sont marqués `À COMPLÉTER` et ne doivent pas être présentés comme acquis.
 
 Port local expérimental de GTA VI pour Windows, à partir de la copie Xbox Series X de
@@ -100,11 +100,28 @@ prennent le pas sur le fichier. Sans `GTA6.toml`, le lancement direct cherche au
 | Variable | Effet | Statut |
 | --- | --- | --- |
 | `GTA6_NO_FPS_LIMIT` | Lève la limite Xbox d'origine pour mesurer le plafond réel. Ne réécrit pas les réglages du titre. | Commutateur de mesure, pas un levier de performance. |
-| `GTA6_RT_SCALE` | `1` par défaut, aucun effet. `2` fabrique les grandes cibles du titre à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | **Expérimental — ne pas activer.** Pièce 2 manquante, voir §8. |
+| `GTA6_RT_SCALE` | `1` par défaut, aucune cible réduite. `2` fabrique les grandes cibles éligibles à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | Réduction interne opt-in. Le facteur `1` conserve la grille du titre ; les facteurs supérieurs restent à valider en jeu. |
+| `GTA6_JOURNAL_SHARED` | `1` permet aux lectures du journal de write-watch de partager le verrou ; `0` conserve le verrou exclusif. Les demandes au noyau, les replis de garde et les mutations restent exclusifs. | **Gravé à `1` depuis le 29/11.** Gain apparié mesuré en 4K : −4,49 % du temps de frame (326,70 → 312,05 ms médiane), suffisant pour être gardé, insuffisant pour atteindre 67 ms. |
+| `GTA6_RENDER_SCALE` | Réécrit l'immédiat du plancher de résolution dynamique du titre (`0,6666667` livré) pour que la scène soit ombrée plus bas, sans toucher au format, à l'échantillonnage, ni à l'étirement hôte. | **Mesuré perdant, laissé éteint.** À `0,5` la grille passe bien de 2560×1440 à 1920×1080 (−43,75 % de texels) et la frame médiane en jeu monte de 262,4 à 500,8 ms. Détail : `render-scale.md`. |
 
-`GTA6_RT_SCALE` est présent dans le source au commit 6050866 mais **pas dans le binaire publié**.
-Tant que la pièce 2 n'est pas livrée, les copies internes du titre tombent à côté des pixels.
-Détail du chantier : `render-scale.md`.
+Le jeu livré n'attend aucune de ces saisies : `apply_play_defaults`
+(`sdk/Engine/Main/src/main.rs`) pose avant toute chose
+`GTA6_FULLSCREEN=1`, `GTA6_TEXTURE_GUARD=0`, `GTA6_SHADER_OPT=0`, `GTA6_TEXTURE_ROOM_PERCENT=94`,
+`GTA6_LATE_WAIT=3`, `GTA6_PIPELINE_WAIT_MS=24`, `GTA6_POOL_NO_ASSERT=1`, `GTA6_AMBIENT=0.6`,
+`GTA6_ASYNC_SUBMIT=1`, `GTA6_QUEUE2=1`, `GTA6_ASYNC_PRESENT=1`, `GTA6_TEXTURE_NO_WAIT=1`,
+`GTA6_BACK_OWN_VIEW=1`, `GTA6_JOIN_PARTS=1`, `GTA6_JOURNAL_SHARED=1`, `GTA6_FFX_TITLE_DLL=1`,
+et laisse `GTA6_RT_SCALE` et `GTA6_RENDER_SCALE` où le titre les veut. Trois de ces valeurs
+sont gravées sur une mesure appariée de frame (`GTA6_LATE_WAIT=3`, `GTA6_ASYNC_PRESENT=1`,
+`GTA6_JOURNAL_SHARED=1`, sections 6.2) ; les autres tiennent un comportement prouvé en justesse
+ou une frame mesurée plate. Remise à zéro pour une course isolée
+(`GTA6_JOURNAL_SHARED=0` rend le verrou exclusif, `GTA6_ASYNC_PRESENT=0` le présentoir synchrone).
+Le cache et les sauvegardes se règlent aussi seuls quand `GTA6.exe` trouve `cache` et `saves`
+à côté de lui.
+
+`GTA6_RT_SCALE=1` est le défaut du source reconstruit le 27/11/2026. La paire présentée
+3840×2160 n'est jamais réduite. Les copies internes et les read-backs utilisent la grille hôte
+quand une cible éligible est réduite ; cela ne prouve pas encore l'exactitude ni un gain de
+performance pour les facteurs supérieurs. Détail du chantier : `render-scale.md`.
 
 ### 5.3 Profilage
 
@@ -690,6 +707,9 @@ tourne donc avec `GTA6_LATE_WAIT=3` + `GTA6_ASYNC_PRESENT=1` (`20261127-002334-p
 3. **Le 30 fps en scène lourde reste hors d'atteinte sans la résolution** : la carte seule porte 207 ms de
    listes ; les diviser par six (pour 33 ms) demande la pièce 2 de `GTA6_RT_SCALE` — mise de côté sur ordre
    (6.2 sexies). Le double-bufférisage, lui, vise les 314 → ~240 ms (+30 %).
+   *(Correction du 29/11 : ce « pour 33 ms » reposait sur une scène crue rendue en 3840×2160 ; elle est
+   rendue en 2560×1440 et la carte est inactive 70,9 ms d'une frame à 192 ms. Diviser sa grille ne gagne
+   rien — mesuré 500,8 ms contre 262,4 ms, voir 6.2 nonagesimus tertius.)*
 
 ### 6.2 octies Qui mange les 207 ms de carte : le coût est diffus, aucun pass ne domine (27/11, 00:45)
 
@@ -902,10 +922,10 @@ script de run, fichier ignoré).
 
 ### 6.2 sexdecies La copie en processus marche, mais le temps de copie n'est pas le contraignant (27/11, 07:25)
 
-`plaincopy.rs` (`GTA6_COPY_PLAIN=1`, éteint par défaut, jamais mesuré en jeu) copie la
+`plaincopy.rs` (`GTA6_COPY_PLAIN=1`, éteint par défaut) copie la
 mémoire du titre par un `rep movsb` en processus, repli noyau sur page absente ; le doc
 du module chiffre le chemin noyau à ~35 ms/frame dans `ZwReadVirtualMemory` pour ~100 Mo
-(3 Go/s), la copie du processeur en prenant un tiers. **Mesure**
+(3 Go/s), la copie du processeur en prenant un tiers. **Déjà mesuré en jeu**, ci-dessous
 (`20261127-050916-rt2-plain`, RT_SCALE 0,5, vs le candidat `served2` à draws égaux) : la
 copie s'accélère pour de bon — copies du submit 66,1 → 54,7 ms (−20 %/Mo) — et la frame
 ne bouge pas : 245,0 → 242,3 ms à 4 820 → 4 741 draws, 50,8 → 51,1 µs/draw, plat. Le
@@ -915,6 +935,17 @@ frame. Le commutateur reste opt-in — prouvé sûr et plus rapide, gardé pour 
 marge du submit comptera. Verdict du modèle en série nuancé au passage : préparer et
 soumettre se recouvrent partiellement avec l'exécution carte — économiser une phase ne
 paie que si elle était la plus longue de la file d'attente, pas 1:1 partout.
+
+Reprise appariée du 28/11 en 4K (`20261128-044852-copy-plain-paired-control-4k`
+contre `20261128-045920-copy-plain-paired-candidate-4k`, deux clones de sauvegarde
+vérifiés identiques au départ, fenêtre 280-350, seule `GTA6_COPY_PLAIN` change) :
+**308,50 → 316,55 ms**, soit **+2,61 %**, donc aucun gain de frame. Les copies passent
+73,05 → 71,25 ms et les déplacements 23,11 → 17,63 ms, mais le retour des données
+46,65 → 55,60 ms, l'attente GPU 161,80 → 170,60 ms et les défauts de page
+575,5 → 903 augmentent ; les draws sont aussi 7,93 % plus nombreux, malgré la même
+scène visuelle à la fenêtre. Le premier run non apparié est exclu : après 280 s il
+entrait dans le dortoir alors que le contrôle restait à la fenêtre. Le commutateur
+reste donc **désactivé** dans cette configuration.
 
 Le guet d'écritures, lui, est déjà la machinerie delta : en jeu, ~1 900 demandes au
 noyau par frame (21,9 ms du submit), 6,9 Go vérifiés dont **6,79 Go inchangés** — les
@@ -1286,6 +1317,79 @@ traduites à RT_SCALE 0,25. Prochaine mesure : `GTA6_GPU_TIMING=1` (les
 commandes notées, temps carte par commande — en sachant que ce mode force
 `late_stage()=0`, il nomme mais ne compare pas).
 
+### 6.2 nonagesimus duodecimus Le journal partagé gagne 4,49 % en 4K, mais la frame reste à 312 ms (28/11)
+
+Reprise appariée `20261128-052519-journal-shared-paired-control-4k` contre
+`20261128-053325-journal-shared-paired-candidate-4k` : même binaire
+(`59cb8fd20ea860be8cb6f3487f0e56df23798e73448f8a370470d4d0571eef51`),
+deux clones de sauvegarde vérifiés identiques au départ, fenêtre 280-350,
+`GTA6_RT_SCALE=1`, `GTA6_CARD_PIECE_KB=64`, et seule `GTA6_JOURNAL_SHARED`
+change (`0` contre `1`).
+
+| Mesure | Contrôle | Candidat | Delta |
+| --- | ---: | ---: | ---: |
+| Frame rapportée médiane | 326,70 ms | 312,05 ms | −14,65 ms / −4,49 % |
+| FPS médian | 3,1 | 3,2 | +0,1 |
+| Préparation | 131,25 ms | 123,0 ms | −8,25 ms |
+| Copies | 74,15 ms / 124,4 Mo | 72,8 ms / 121,7 Mo | −1,35 ms / −2,7 Mo |
+| Textures | 50,9 ms / 144,15 Mo | 46,75 ms / 143,45 Mo | −4,15 ms / −0,7 Mo |
+| Attente GPU | 171,4 ms | 168,1 ms | −3,3 ms |
+| Copy-back | 57,0 ms / 81,2 Mo | 48,0 ms / 71,6 Mo | −9,0 ms / −9,6 Mo |
+| Défauts de page | 1 185,5 | 801 | −384,5 |
+
+Le chemin partagé est bien emprunté : un échantillon mûr enregistre 3 978,5
+lectures partagées par image, dont 2 443,8 répondues directement sans passer
+par le verrou exclusif ; zéro réponse n'a eu besoin du recheck après passage
+au verrou d'écriture. Les quatre captures des deux runs ont réussi et montrent
+la même scène de fenêtre en jeu. Le candidat ne contient aucune signature
+fatale recherchée (panic, device removed, erreur DXGI/D3D12, accès mémoire,
+manque de mémoire). Les images ne sont pas pixel-identiques parce que le temps
+de jeu et le dialogue avancent.
+
+**Verdict : gain réel, mais objectif non atteint.** Il manque encore 245,05 ms
+pour atteindre la limite de 67 ms.
+
+**Décision du 29/11 : gravé.** Le fondateur a demandé que toute trouvaille mesurée
+soit appliquée au jeu livré et ne reste pas dans les tests. `GTA6_JOURNAL_SHARED=1`
+est posé par `apply_play_defaults` (`Main/src/main.rs`) ; `=0` remet le verrou
+exclusif pour une course isolée.
+
+### 6.2 nonagesimus tertius Le plancher du titre mesuré, et la grille n'est pas la 4K (29/11)
+
+Deux corrections venues du journal, pas d'une hypothèse. D'abord la grille : le titre
+demande `2560x1440` vingt-quatre fois dans une session en jeu, `1280x720` huit fois, et
+`3840x2160` six fois seulement — la paire présentée. Il rend donc déjà sous la 4K et
+remonte lui-même, par `fsrQuality=2` (2/3) ; l'escalier complet est lu dans l'exe
+(`render-scale.md`). Ensuite le test : `GTA6_RENDER_SCALE=0,5` réécrit bien l'immédiat du
+plancher de résolution dynamique, la grille descend à `1920x1080` avec `960x540`,
+`480x270`, `240x135` en dessous, la paire présentée reste 3840×2160.
+
+Course appariée sur le même binaire (`39062e41a4ea…`), mêmes touches, mêmes réglages,
+300 s chacun, seule la variable change (`…-balayage-plancher-par-defaut-r31a` contre
+`…-balayage-plancher-demi-r31b`) :
+
+| | A (plancher du titre, 2/3) | B (`0,5`, grille 1/2) |
+| --- | ---: | ---: |
+| Frame médiane en jeu | **262,4 ms** | **500,8 ms** |
+| Cinq derniers `usual frame` | 165, 128, 159, 134, 192 ms | 192, 193, 206, 213, 238 ms |
+| Fenêtre du titre à la fin | 5 fps, 201,5 ms | 4 fps, 238,6 ms |
+| Octets montés par frame | 62-203 MB | 62-157 MB |
+
+Moins de texels de scène, frame plus lente de 91 %. La carte n'est pas le mur : sur une
+frame à 192 ms elle est inactive 70,9 ms (68,4 derrière nous) et son horloge ne compte
+que ~83 ms de listes, pendant que le fil de soumission travaille 190,8 ms (préparation
+142,1, copies 55,4 ms / 84,5 MB, copie de retour 53,8 ms / 43,39 MB, remappage 69 appels
+/ 190,8 ms, enregistrement 178,7 ms en 11 013 appels). Le plancher du titre est donc
+**perdant et reste éteint** ; le chargeur FidelityFX du titre, lui, est branché et jamais
+appelé. Les leviers qui restent sont ceux des tâches #15 et #18.
+
+**Portée du 4K prouvée.** Le titre reçoit et présente une source 3840×2160,
+réduite par Windows à l'écran physique 3440×1440 ; la zone 16:9 visible fait
+2560×1440, centrée. À `GTA6_RT_SCALE=1`, le moteur ne réduit volontairement
+aucune cible. Plusieurs cibles internes sont toutefois observées à 2560×1440,
+1920×1088 ou 2048×2048 : la sortie présentée est 4K, mais le rendu intégral de
+toutes les passes internes en 4K n'est pas encore prouvé.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
@@ -1394,18 +1498,24 @@ passe sous 33,3 ms. Il n'est pas nécessaire d'aller au bout des cinq étapes.
 
 ### 8.2 État du render scale
 
-Commit 6050866 : `sdk/Engine/Modules/Graphics/src/rtscale.rs`, branchement dans `resource.rs`
-et `draw.rs`. Masques, ombres et UI sous 1920×1080 non touchés. Aucun effet à `scale=1`.
-5 tests ajoutés, ayant corrigé trois erreurs de calcul.
+État actuel du code (27/11/2026) : `GTA6_RT_SCALE=1` par défaut, donc aucune cible éligible
+n'est réduite sans variable ou plafond explicite. La paire présentée 3840×2160 conserve sa
+taille. Les six tests de `rtscale` et les tests des maths de grille passent.
 
-**Pièce 2 manquante :** dans `list.rs::copy_texture_region`, coordonnées, boîte source et
-footprints viennent de la description que le titre croit avoir. Sur cible réduite, ils doivent
-être recalculés depuis la ressource hôte.
+**Pièce 2 branchée :** `list.rs::copy_texture_region` recalcule la boîte depuis la ressource
+hôte (`grid::copy_box`) et le read-back utilise le pitch de la texture hôte
+(`grid::row_pitch`). Les copies entre grilles différentes sont bornées à la région commune.
+Cela corrige les chemins de copie connus ; ce n'est pas une preuve d'exactitude visuelle des
+facteurs supérieurs à `1`.
 
-**Risque non couvert par la pièce 1 :** diviser viewports et scissors ne divise pas les
-dimensions de dispatch ni les index de pixels calculés par le titre. Un compute écrivant dans
-une UAV réduite avec un dispatch pleine taille ne produit pas d'erreur D3D12 : les écritures
-hors bornes sont jetées, les lectures renvoient zéro. Image fausse sans crash.
+**Dispatch :** `GTA6_DISPATCH_SCALE_REPORT=1` recense les grilles UAV liées et les tailles de
+groupes. Ce rapport est descriptif : il ne divise jamais un dispatch, car le shader peut
+calculer ses coordonnées sur la grille du titre.
+
+**Porte de validation en jeu :** dimensions internes 3840×2160 avec le facteur `1`, absence de
+refus de pipeline, capture visuelle et mesure de frame. Un run froid de traduction ou un
+swap chain 4K ne suffit pas. La réduction opt-in reste non validée : le run historique du
+26/11 à `0,5` avait produit une commande invalide avant d'atteindre le monde.
 
 ### 8.3 L'étape 18 : un traducteur, pas deux backends
 

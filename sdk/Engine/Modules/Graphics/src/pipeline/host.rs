@@ -351,6 +351,9 @@ pub(crate) struct HostPipeline {
     pub(crate) rects: bool,
     /// Its shaders, for reports of slow submissions.
     pub(crate) name: String,
+    /// Original x groups replaced by one translated compute group. One for
+    /// graphics pipelines and for the console's unchanged compute shape.
+    pub(crate) dispatch_divisor: u32,
     /// Its depth, stencil, cull and blend state in short, for the frame
     /// listing (empty for compute).
     #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
@@ -606,6 +609,9 @@ impl HostPipeline {
             };
             tracing::info!(?shaders, "host pipeline");
             crate::host::name(&pso, || format!("{shaders:?}"));
+            let dispatch_divisor = bound
+                .first()
+                .map_or(1, |stage| stage.translated().dispatch_divisor);
             return Some(HostPipeline {
                 compute: true,
                 mesh: false,
@@ -613,6 +619,7 @@ impl HostPipeline {
                 root,
                 stages: bound,
                 name: format!("{shaders:?}"),
+                dispatch_divisor,
                 slots: 0,
                 inputs: Vec::new(),
                 rects: false,
@@ -674,6 +681,7 @@ impl HostPipeline {
                 root,
                 stages: bound,
                 name: format!("{shaders:?}"),
+                dispatch_divisor: 1,
                 slots: 0,
                 inputs: Vec::new(),
                 rects: false,
@@ -795,6 +803,7 @@ impl HostPipeline {
             root,
             stages: bound,
             name: format!("{shaders:?}"),
+            dispatch_divisor: 1,
             slots: g.slots(),
             inputs: g.elements(),
             rects: rect_gs.is_some(),

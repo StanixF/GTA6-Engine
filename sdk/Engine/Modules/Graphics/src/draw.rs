@@ -8,6 +8,8 @@
 //! stencil reference, topology, targets) is set on the host list as the
 //! title sets it.
 
+#[cfg(all(windows, feature = "diagnostics"))]
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gta6_shader::resource::RootIndexedView;
@@ -34,6 +36,104 @@ enum Root {
     Constants(Vec<u32>),
     /// A root view's GPU address.
     View(u64),
+}
+
+/// The texture grids a compute dispatch names, for the opt-in report that
+/// asks whether its thread groups still cover the title's grid after
+/// `GTA6_RT_SCALE` made some bound textures smaller. Nothing here changes
+/// a binding or a dispatch.
+#[cfg(all(windows, feature = "diagnostics"))]
+#[derive(Debug, Default, Clone)]
+struct DispatchScaleCensus {
+    /// (divisor, title width, title height) of the texture UAVs.
+    scaled: BTreeSet<(u32, u64, u32)>,
+    /// Texture UAVs that keep the title's grid.
+    plain: u32,
+    declared: u32,
+    indexed: u32,
+    buffers: u32,
+    counters: u32,
+    placed: u32,
+    dynamic: u32,
+    missing: u32,
+    other: u32,
+    /// Buffer stores are deliberately separate: image stores are what a
+    /// render-target scale may concern, while a buffer store is not.
+    stores: bool,
+}
+
+#[cfg(all(windows, feature = "diagnostics"))]
+impl DispatchScaleCensus {
+    fn uav_view(&mut self, view: Option<View>) {
+        match view {
+            Some(View::Unordered(_, counter, _)) if counter != 0 => {
+                self.counters += 1;
+            }
+            Some(View::Unordered(resource, _, _))
+                if crate::resource::buffer_bytes(resource as This).is_some() =>
+            {
+                self.buffers += 1;
+            }
+            Some(View::Unordered(resource, _, _)) => {
+                let Some(host) = crate::resource::host_made(resource as This) else {
+                    self.missing += 1;
+                    return;
+                };
+                if let Some(grid) = crate::rtscale::shape(host.as_raw() as usize) {
+                    self.scaled.insert((grid.factor, grid.width, grid.height));
+                } else if crate::resource::texture_memory(resource as This).is_some() {
+                    self.plain += 1;
+                } else {
+                    self.missing += 1;
+                }
+            }
+            Some(View::Placed(true, ..)) => self.placed += 1,
+            Some(View::Shader(..)) => self.dynamic += 1,
+            Some(_) => self.other += 1,
+            None => self.missing += 1,
+        }
+    }
+
+    /// A root-indexed descriptor may be a read or a write. Its actual view
+    /// says which; an unknown bindless view stays unknown.
+    fn indexed_view(&mut self, view: Option<View>) {
+        match view {
+            Some(View::Unordered(..) | View::Placed(true, ..) | View::Shader(..)) => {
+                self.uav_view(view);
+            }
+            Some(_) => {}
+            None => self.missing += 1,
+        }
+    }
+
+    /// The common divisor among the views this report could classify. A UAV
+    /// may be read-only and a shader may select descriptors this report did
+    /// not see, so this is descriptive only: never use it to divide groups.
+    fn common_factor(&self) -> Option<u32> {
+        if self.stores
+            || self.declared == 0
+            || self.plain != 0
+            || self.buffers != 0
+            || self.counters != 0
+            || self.placed != 0
+            || self.dynamic != 0
+            || self.missing != 0
+            || self.other != 0
+        {
+            return None;
+        }
+        let mut factors = self.scaled.iter().map(|&(factor, _, _)| factor);
+        let first = factors.next()?;
+        factors.all(|factor| factor == first).then_some(first)
+    }
+
+    fn scaled_text(&self) -> String {
+        self.scaled
+            .iter()
+            .map(|&(factor, width, height)| format!("{factor}:{width}x{height}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
 }
 
 #[repr(C)]
@@ -790,10 +890,11 @@ impl State {
         self.bind_gen = self.bind_gen.wrapping_add(1);
     }
 
-    /// Diagnostics: which title set changed the state, by source.
-    #[cfg(feature = "diagnostics")]
-    fn touched(&mut self, source: usize) {
-        TOUCH_BY[source].fetch_add(1, Ordering::Relaxed);
+    /// A change of the title's state, with its source counted when diagnostics
+    /// are enabled.
+    fn touched(&mut self, _source: usize) {
+        #[cfg(feature = "diagnostics")]
+        TOUCH_BY[_source].fetch_add(1, Ordering::Relaxed);
         self.touch();
     }
 
@@ -924,6 +1025,7 @@ impl State {
         {
             if *slot != VertexView::default() {
                 *slot = VertexView::default();
+                #[cfg(feature = "diagnostics")]
                 TOUCH_BY[6].fetch_add(1, Ordering::Relaxed);
                 self.bind_gen = self.bind_gen.wrapping_add(1);
             }
@@ -1325,6 +1427,20 @@ impl State {
             .filter(|&&h| h != 0)
             .map(|&h| crate::descriptor::heap(h as This))
             .find(|h| h.index(handle).is_some())
+    }
+
+    /// A console view only after its handle is known to name a whole view
+    /// descriptor in one of this state's bound view heaps. `descriptor::view`
+    /// reads the title's record, so diagnostics must not hand it an arbitrary
+    /// shader-computed address.
+    #[cfg(all(windows, feature = "diagnostics"))]
+    fn dispatch_scale_view(&self, handle: u64) -> Option<View> {
+        let heap = self.heap_of(handle)?;
+        let offset = handle.checked_sub(heap.start)?;
+        if heap.samplers() || !offset.is_multiple_of(32) {
+            return None;
+        }
+        crate::descriptor::view(handle)
     }
 
     /// Brings the host list up to date for a draw; false if the draw cannot
@@ -2610,6 +2726,134 @@ impl State {
         });
     }
 
+    /// Reports a few occurrences of each pipeline/group-size pair. Looking
+    /// at the console descriptors (not the rebuilt host tables) keeps this
+    /// read-only; the first four occurrences allow a pipeline to show a
+    /// changed binding without walking every dispatch in a frame.
+    #[cfg(all(windows, feature = "diagnostics"))]
+    fn dispatch_scale_report(&self, p: &HostPipeline, x: u32, y: u32, z: u32) {
+        const PER_PAIR: u8 = 4;
+        const MOST_PAIRS: usize = 8192;
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ON.get_or_init(|| std::env::var_os("GTA6_DISPATCH_SCALE_REPORT").is_some()) {
+            return;
+        }
+        // `1` keeps the full census. A comma-separated list of shader hashes
+        // selects only those stages, so a later hotspot is not lost when the
+        // full census reaches its pair limit.
+        static ONLY: std::sync::OnceLock<Option<BTreeSet<String>>> = std::sync::OnceLock::new();
+        let only = ONLY.get_or_init(|| {
+            let value = std::env::var("GTA6_DISPATCH_SCALE_REPORT").unwrap_or_default();
+            (value != "1").then(|| value.split(',').map(str::to_owned).collect())
+        });
+        let shaders = p
+            .stages
+            .iter()
+            .map(|stage| format!("{}:{}", stage.shader.stage, stage.shader.hash))
+            .collect::<Vec<_>>()
+            .join(",");
+        if let Some(only) = only {
+            let selected = p
+                .stages
+                .iter()
+                .any(|stage| only.contains(&stage.shader.hash.to_string()));
+            if !selected {
+                return;
+            }
+        }
+        static SEEN: std::sync::OnceLock<std::sync::Mutex<BTreeMap<(String, u32, u32, u32), u8>>> =
+            std::sync::OnceLock::new();
+        let seen = SEEN.get_or_init(|| std::sync::Mutex::new(BTreeMap::new()));
+        let key = (p.name.clone(), x, y, z);
+        let sample = {
+            let mut seen = seen.lock().unwrap_or_else(|e| e.into_inner());
+            if seen.len() >= MOST_PAIRS && !seen.contains_key(&key) {
+                return;
+            }
+            let count = seen.entry(key).or_default();
+            if *count >= PER_PAIR {
+                return;
+            }
+            *count += 1;
+            *count
+        };
+
+        let mut census = DispatchScaleCensus::default();
+        for stage in &p.stages {
+            let t = stage.translated();
+            census.stores |= t.stores;
+            for u in t.used.iter().filter(|u| u.kind == ResourceType::Uav) {
+                census.declared += 1;
+                match u.root {
+                    RootType::Table => {
+                        let Some(Root::Table(table)) =
+                            self.roots_ref(true).get(usize::from(u.slot))
+                        else {
+                            census.missing += 1;
+                            continue;
+                        };
+                        let Some(handle) = table.checked_add(u64::from(u.table_offset_dwords) * 4)
+                        else {
+                            census.missing += 1;
+                            continue;
+                        };
+                        census.uav_view(self.dispatch_scale_view(handle));
+                    }
+                    RootType::Descriptor => census.buffers += 1,
+                    RootType::ResourceHeap => census.dynamic += 1,
+                    _ => census.other += 1,
+                }
+            }
+            for index in &t.host.root_indexed_views {
+                census.indexed += 1;
+                let Some(Root::Table(table)) =
+                    self.roots_ref(true).get(usize::from(index.table_slot))
+                else {
+                    census.missing += 1;
+                    continue;
+                };
+                let constant = self.user_value(
+                    true,
+                    index.constant_slot,
+                    RootType::Constants,
+                    index.constant_dword,
+                );
+                let selected = (index.byte_offset.wrapping_add(constant << index.shift)) / 32;
+                let Some(handle) = table.checked_add(u64::from(selected) * 32) else {
+                    census.missing += 1;
+                    continue;
+                };
+                census.indexed_view(self.dispatch_scale_view(handle));
+            }
+        }
+        let common = census.common_factor();
+        tracing::info!(
+            pipeline = %p.name,
+            shaders = %shaders,
+            x,
+            y,
+            z,
+            frame = crate::frame::current(),
+            sample,
+            scaled = census.scaled_text(),
+            plain = census.plain,
+            declared = census.declared,
+            indexed = census.indexed,
+            buffers = census.buffers,
+            counters = census.counters,
+            placed = census.placed,
+            dynamic = census.dynamic,
+            missing = census.missing,
+            other = census.other,
+            stores = census.stores,
+            common_factor = common,
+            classification = "declared-and-root-indexed-views-only",
+            xy_divisible = common
+                .is_some_and(|factor| x.is_multiple_of(factor) && y.is_multiple_of(factor)),
+            "dispatch bound-grid census (GTA6_DISPATCH_SCALE_REPORT)"
+        );
+    }
+
     /// Runs a dispatch on the host.
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32) {
         // It may write the arguments a window holds clamped.
@@ -2623,8 +2867,9 @@ impl State {
         // A program that walks ray-tracing structures nothing has built.
         if crate::pipeline::walk_held(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
-            crate::pipeline::note_why(
+            crate::pipeline::note_why_named(
                 "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)",
+                self.pipeline as This,
             );
             return;
         }
@@ -2635,8 +2880,9 @@ impl State {
             // frame, and the listing formats every root argument and writes
             // the capture log each time it is asked (26/11).
             #[cfg(feature = "diagnostics")]
-            if crate::pipeline::note_why(
+            if crate::pipeline::note_why_named(
                 "a stage of the ray-tracing structure builder, which is off",
+                self.pipeline as This,
             ) {
                 self.list_dropped_roots([x, y, z]);
             }
@@ -2658,6 +2904,21 @@ impl State {
             once!("a dispatch with a graphics pipeline");
             return;
         }
+        // The group-64 candidate merges two adjacent x groups. The known
+        // program is dispatched as x by 1 by 1; refuse another shape rather
+        // than run translated indexing over different global thread ids.
+        if p.dispatch_divisor > 1 && (y != 1 || z != 1 || !x.is_multiple_of(p.dispatch_divisor)) {
+            once!(
+                pipeline = &p.name,
+                x,
+                y,
+                z,
+                divisor = p.dispatch_divisor,
+                "a group-64 compute was dispatched with a shape the candidate does not cover"
+            );
+            return;
+        }
+        let x = x / p.dispatch_divisor;
         if !self.bind(list, p, true) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             // A stage of the structure builder that cannot be bound is a
@@ -2667,6 +2928,8 @@ impl State {
             }
             return;
         }
+        #[cfg(all(windows, feature = "diagnostics"))]
+        self.dispatch_scale_report(p, x, y, z);
         #[cfg(feature = "diagnostics")]
         list.note_op(|| self.op_text(format!("dispatch {x}x{y}x{z}"), true));
         // The scale is on, and the title dispatches on its own grid: a
@@ -4407,5 +4670,57 @@ mod tests {
         assert_eq!(jump_window(remembered, (7, 0, 12), 1 << 20), None);
         assert_eq!(jump_window(remembered, (7, 10, 16), 1 << 20), None);
         assert_eq!(jump_window(None, (7, 10, 12), 1 << 20), None);
+    }
+
+    #[cfg(all(windows, feature = "diagnostics"))]
+    #[test]
+    fn one_known_texture_grid_is_reported_without_claiming_full_coverage() {
+        let mut census = DispatchScaleCensus {
+            declared: 2,
+            ..DispatchScaleCensus::default()
+        };
+        census.scaled.insert((4, 3840, 2160));
+        census.scaled.insert((4, 2560, 1440));
+        assert_eq!(census.common_factor(), Some(4));
+
+        let mut mixed = census.clone();
+        mixed.scaled.insert((2, 3840, 2160));
+        assert_eq!(
+            mixed.common_factor(),
+            None,
+            "two classified grids in one dispatch"
+        );
+
+        let mut plain = census.clone();
+        plain.plain = 1;
+        assert_eq!(
+            plain.common_factor(),
+            None,
+            "one target keeps its full grid"
+        );
+
+        let mut buffer = census.clone();
+        buffer.buffers = 1;
+        assert_eq!(
+            buffer.common_factor(),
+            None,
+            "a buffer store is not a texture grid"
+        );
+
+        let mut unknown = census.clone();
+        unknown.dynamic = 1;
+        assert_eq!(
+            unknown.common_factor(),
+            None,
+            "a bindless write is not classified"
+        );
+
+        let mut stores = census;
+        stores.stores = true;
+        assert_eq!(
+            stores.common_factor(),
+            None,
+            "buffer memory may be written too"
+        );
     }
 }

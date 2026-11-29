@@ -59,6 +59,9 @@ pub(crate) struct Lowered {
     pub samplers: Vec<[u32; 4]>,
     /// The wave size the shader requires of the host, if any.
     pub wave_size: Option<u32>,
+    /// Thread-group shared memory after translation, in dwords.
+    #[cfg(test)]
+    pub lds_dwords: u32,
     /// Heap handles made with a non-uniform index.
     #[cfg(test)]
     pub nonuniform_handles: u32,
@@ -78,6 +81,9 @@ pub(crate) struct Parts<'a> {
     pub prims: Vec<SigElement>,
     /// Mesh: what the group id arrives multiplied by.
     pub mesh_stride: u32,
+    /// Compute: what the host's x group id must be multiplied by to recover
+    /// the console group id after adjacent groups were merged.
+    pub group_x_scale: u32,
 }
 
 enum Stop {
@@ -92,6 +98,8 @@ pub(crate) fn lower(parts: &Parts) -> Result<Lowered, ShaderError> {
         match Lower::new(parts, &bad).run() {
             Ok(l) => return Ok(l),
             Err(Stop::Retry(v, why)) => {
+                #[cfg(test)]
+                eprintln!("lower retry for {v:?}: {why}");
                 if bad.insert(v, why).is_some() {
                     return Err(ShaderError::Unsupported {
                         offset: 0,
@@ -239,9 +247,10 @@ struct Lower<'a> {
     /// With `split_lds`, LDS accesses in lane branches: per IR block whether every lane runs
     /// it, and whether the host waves meet at its start and before its exit ([`lds_meetings`]).
     lds_meet: Option<(Vec<bool>, Vec<(bool, bool)>)>,
-    /// A console wave64 program run as two host waves of 32 that exchange through LDS: the first
+    /// A console wave64 program run as two host waves of 32: the first
     /// of two exchange dwords, whether the group has no upper half (32 threads or fewer), and per
-    /// IR block whether every lane runs it (exchanges need both halves there).
+    /// IR block whether every lane runs it (exchanges need both halves there). Under `local` it
+    /// only marks the split-wave lowering; no exchange dwords are allocated or touched.
     exchange: Option<(u32, bool, Vec<bool>)>,
     /// With `exchange`: nothing is exchanged, each host wave acts as a wave
     /// of its own ([`with_local_waves`]).
@@ -260,12 +269,27 @@ struct Lower<'a> {
     own_bits: super::own_bits::OwnBits,
     /// The console lane (0..63) of this thread, made in the entry block.
     clane: Option<V>,
+    /// Reuse one console thread identity (`GTA6_THREAD_CACHE=0` repeats it as before).
+    thread_cache: bool,
+    /// This thread's relabelled console index, made once in the entry block. Thread-id components,
+    /// lane reads and wave exchanges all need the same value; rebuilding it repeats wave reads.
+    console_thread: Option<V>,
     /// The first exchange dword of this thread's console wave ([`Self::exchange_pair`]).
     pair: Option<V>,
     /// A console wave64 program in host waves of 32: the LDS dword counting the console threads
     /// handed to host waves (`wave_base`), and the base made in the entry block.
     halves: Option<u32>,
+    /// Console lanes in a group of several host waves (not `halves`): the LDS dword of
+    /// `wave_base`'s counter. A host need not give a host wave a wave-aligned run of flat thread
+    /// ids (NVIDIA fills 2-D groups from 16 x 2 tiles), so waves take their console threads from a
+    /// group counter as with `halves`.
+    ticket: Option<u32>,
     wave_base: Option<V>,
+    /// With `wave_base`: this thread's place among the active lanes of its host wave.
+    wave_rank: Option<V>,
+    /// `wave_base` borrows an already-declared LDS dword because the group uses all 32 KiB.
+    /// Its prologue must run before any original LDS access.
+    borrowed_wave_base: bool,
     /// Vertex and mesh outputs holding 16-bit values: row, whether two per
     /// dword, and the row packed after it.
     half_outputs: HashMap<u8, (bool, Option<u8>)>,
@@ -305,6 +329,9 @@ struct Lower<'a> {
 /// program as killed (a pixel discards).
 // shortcut: a genuine loop of more iterations than this is cut short too.
 pub(super) const LOOP_LIMIT: u32 = 1 << 20;
+
+/// D3D12's thread-group shared-memory limit, in dwords.
+const LDS_LIMIT_DWORDS: u32 = 8192;
 
 /// Lane masks read as numbers (`s_bcnt1`, `s_ff1`, `v_mbcnt`, scalar
 /// compares, bit tests) are ballots of the lanes' booleans, taken where the
@@ -1035,6 +1062,38 @@ thread_local! {
     static LOCAL_WAVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// See [`with_local_waves_any`].
     static LOCAL_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's choice for [`ticket_on`].
+    #[cfg(test)]
+    pub(super) static TEST_THREAD_TICKET: std::cell::Cell<Option<bool>> = const {
+        std::cell::Cell::new(None)
+    };
+    /// A value a test leaves without a DXIL form, to exercise a phi's missing incoming path.
+    #[cfg(test)]
+    pub(super) static TEST_MISSING_VALUE: std::cell::Cell<Option<Value>> = const {
+        std::cell::Cell::new(None)
+    };
+    /// Calls to the whole-wave SCC reduction, so its test can prove the fallback was used.
+    #[cfg(test)]
+    pub(super) static TEST_SCC_SOME_CALLS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+    /// Console thread identities actually emitted, so repeated thread-id components can be
+    /// proved to share one entry-block value rather than repeating wave reads.
+    #[cfg(test)]
+    pub(super) static TEST_CONSOLE_THREAD_BUILDS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+}
+
+/// Whether programs with console lanes in groups of several host waves take their console
+/// threads from a group counter. `GTA6_THREAD_TICKET=0`: the old wave-aligned flat-id rounding.
+fn ticket_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_THREAD_TICKET.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_THREAD_TICKET").is_none_or(|v| v != "0"))
 }
 
 /// As [`with_local_waves`], with every other use of a lane mask as a number
@@ -1102,6 +1161,43 @@ fn own_bits_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("GTA6_WAVE_OWN_BITS").is_none_or(|v| v != "0"))
 }
 
+/// `GTA6_WAVE_ATOMIC_ADD=1`: a raw-buffer atomic add whose old value is not
+/// returned may be summed over the active lanes when they all name the same
+/// descriptor and dword. One lane then adds the wave's total. Lanes naming a
+/// different descriptor or dword keep their original atomics. Integer addition
+/// is associative modulo 2^32, so the final counters are unchanged; no request
+/// or output is removed. Off by default until the paired game measurement and
+/// image check pass.
+fn wave_atomic_add_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_WAVE_ATOMIC_ADD.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_WAVE_ATOMIC_ADD").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`wave_atomic_add_on`], for that thread only.
+    pub(super) static TEST_WAVE_ATOMIC_ADD: std::cell::Cell<Option<bool>> = const {
+        std::cell::Cell::new(None)
+    };
+}
+
+/// Whether every lane executing an atomic through `src` has the same
+/// descriptor. Scalar loads, root descriptors and uniform control-flow choices
+/// qualify; per-lane fetches, lane choices and waterfall reads do not.
+fn descriptor_is_wave_uniform(src: &Source, waterfall_loads: &[Site]) -> bool {
+    match src {
+        Source::Loaded { load, .. } => !waterfall_loads.contains(load),
+        Source::Constant(_) | Source::Built { .. } | Source::Phi { .. } | Source::Select { .. } => {
+            true
+        }
+        Source::Fetched { .. } | Source::Lanes { .. } | Source::LanePhi { .. } => false,
+    }
+}
+
 /// The refusal of a first half of an interpolation whose result is read
 /// as data ([`Lower::interp`]).
 pub(super) const FIRST_HALF: &str = "the first half of an interpolation";
@@ -1159,6 +1255,20 @@ pub(super) fn reads_mask_as_data(st: &Structured, i: &Inst) -> bool {
         Operand::Scalar { code, .. } if code != NULL => i.read(Reg::S(code)).is_some_and(is_mask),
         _ => false,
     })
+}
+
+/// Whether an instruction reads a wave-wide SCC answer as a scalar operand. A branch on SCC
+/// asks structurisation for a wave decision; reading SCC as data asks for the answer on every
+/// lane, which must be exchanged when a console wave is split across host waves.
+fn reads_scc_as_data(st: &Structured, scc_phis: &HashSet<Value>, i: &Inst) -> bool {
+    let inline_scc = match &i.fields {
+        Fields::Sop { src, .. } => src.iter().any(|op| matches!(op, Operand::Const(253))),
+        Fields::Valu(v) => v.src.iter().any(|op| matches!(op, Operand::Const(253))),
+        _ => false,
+    };
+    inline_scc
+        && i.read(Reg::Scc)
+            .is_some_and(|v| st.scc_some.contains_key(&v) || scc_phis.contains(&v))
 }
 
 /// The parameters packing 16-bit rows two per dword and where each lays
@@ -1344,6 +1454,16 @@ impl<'a> Lower<'a> {
         s.inputs = x.inputs.clone();
         s.outputs = x.outputs.clone();
         let insts = || p.blocks.iter().flat_map(|b| &b.insts);
+        let scc_phis: HashSet<Value> = p
+            .blocks
+            .iter()
+            .flat_map(|b| &b.phis)
+            .filter(|phi| {
+                phi.reg == Reg::Scc && phi.args.iter().any(|v| x.st.scc_some.contains_key(v))
+            })
+            .map(|phi| phi.value)
+            .collect();
+        let scc_as_data = insts().any(|i| reads_scc_as_data(x.st, &scc_phis, i));
         let writes_uavs = insts().any(|i| {
             matches!(i.fields, Fields::Image { .. } | Fields::Buffer { .. })
                 && (i.name().contains("store") || i.name().contains("atomic"))
@@ -1358,6 +1478,10 @@ impl<'a> Lower<'a> {
         let mut exchange: Option<(u32, bool, Vec<bool>)> = None;
         // a console wave64 program in host waves of 32: the LDS dword of `wave_base`'s counter
         let mut halves: Option<u32> = None;
+        // console lanes in a group of several host waves: the LDS dword of `wave_base`'s counter
+        let mut ticket: Option<u32> = None;
+        // A full 32 KiB allocation has no room for a new counter: borrow one original dword.
+        let mut borrowed_wave_base = false;
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
             s.lds_dwords = cs.lds_bytes() / 4;
@@ -1373,6 +1497,8 @@ impl<'a> Lower<'a> {
                     || matches!(&i.fields, Fields::Valu(v) if v.dpp.is_some())
                     || reads_mask_as_data(x.st, i)
             }) || lane_constant_masks(x.st)
+                // SCC of a mask operation read as data asks the whole console wave.
+                || scc_as_data
                 // (a branch the wave takes together asks the wave)
                 || !x.st.wide.is_empty();
             let mut wave = if x.native.wave64 { 64 } else { 32 };
@@ -1398,6 +1524,8 @@ impl<'a> Lower<'a> {
                         || n.starts_with("ds_bpermute")
                         || reads_mask_as_data(x.st, i)
                 }) || lane_constant_masks(x.st)
+                    // SCC as data reduces the two host halves of a console wave.
+                    || scc_as_data
                     || !x.st.wide.is_empty();
                 if !crosses && (s.lds_dwords == 0 || group <= 32) {
                     wave = 32;
@@ -1489,10 +1617,52 @@ impl<'a> Lower<'a> {
                     );
                 }
             }
+            // The local-wave retries are the fallback for precisely the programs whose LDS or
+            // cross-half operations could not be made safe with exchanges. They must still select
+            // host waves of 32; `exchange` here is only the marker that enables local lowering.
+            // No exchange slots are allocated and `split_lds` stays off: there is no meeting of
+            // the two halves, here or in the body.
+            if wave == 64 && LOCAL_WAVES.get() {
+                wave = 32;
+                split_lds = false;
+                lds_meet = None;
+                exchange = Some((
+                    s.lds_dwords,
+                    group <= 32,
+                    all_lane_blocks(x.st).unwrap_or_default(),
+                ));
+            }
             if wave == 32 && x.native.wave64 {
-                // console threads go to host waves in the order the waves take them (`wave_base`)
-                halves = Some(s.lds_dwords);
-                s.lds_dwords += 1;
+                // Console threads go to host waves in the order the waves take them (`wave_base`).
+                // At the host limit, borrow an original LDS dword rather than declaring 32772 bytes.
+                // LDS starts undefined, and `run` emits the counter prologue before the body, so no
+                // original value is lost. Exchange slots are not borrowed: `exchange.0` is the first
+                // dword past the original allocation.
+                let original_lds = exchange.as_ref().map_or(s.lds_dwords, |e| e.0);
+                if s.lds_dwords < LDS_LIMIT_DWORDS {
+                    halves = Some(s.lds_dwords);
+                    s.lds_dwords += 1;
+                } else {
+                    halves = Some(if original_lds > 0 {
+                        original_lds - 1
+                    } else {
+                        exchange.as_ref().map_or(0, |e| e.0)
+                    });
+                    borrowed_wave_base = true;
+                }
+            }
+            if halves.is_none() && console_lanes && group > wave && ticket_on() {
+                // A host wave need not own a wave-aligned run of flat thread ids. Number the
+                // console threads by a group counter, as for a console wave split into halves.
+                let original_lds = exchange.as_ref().map_or(s.lds_dwords, |e| e.0);
+                if s.lds_dwords < LDS_LIMIT_DWORDS {
+                    ticket = Some(s.lds_dwords);
+                    s.lds_dwords += 1;
+                } else {
+                    debug_assert!(original_lds > 0, "no original LDS dword to borrow");
+                    ticket = Some(original_lds - 1);
+                    borrowed_wave_base = true;
+                }
             }
             if console_lanes || one_wave && s.lds_dwords > 0 {
                 s.wave_size = Some(wave);
@@ -1653,9 +1823,14 @@ impl<'a> Lower<'a> {
             },
             exchange,
             clane: None,
+            thread_cache: std::env::var_os("GTA6_THREAD_CACHE").is_none_or(|v| v != "0"),
+            console_thread: None,
             pair: None,
             halves,
+            ticket,
             wave_base: None,
+            wave_rank: None,
+            borrowed_wave_base,
             flat: None,
             no_barrier,
             fence_only,
@@ -2145,6 +2320,9 @@ impl<'a> Lower<'a> {
             .op(c, "splitDouble.f64", Attr::ReadNone, split_ty, 102, &[sum]);
         let mut r_lo = self.s.m.extract(c, split, 0);
         let mut r_hi = self.s.m.extract(c, split, 1);
+        if self.local {
+            return Ok(if high { r_hi } else { r_lo });
+        }
         if self.exchange.is_some() {
             if !self.all_lanes(self.cur_ir) {
                 need(self.cur_ir);
@@ -2360,6 +2538,11 @@ impl<'a> Lower<'a> {
         self.cur = self.s.entry;
         self.find_sections();
         self.inputs()?;
+        if self.borrowed_wave_base {
+            // The borrowed dword may be the program's last LDS dword. Claim it before lowering
+            // any original instruction, not lazily at the first thread-id use.
+            debug_assert!(self.wave_base().is_some());
+        }
         if let Some(mesh) = self.s.mesh {
             self.mesh_prologue(mesh).map_err(|w| unsupported(0, w))?;
             self.block[order[0]] = Some(self.cur);
@@ -2423,6 +2606,8 @@ impl<'a> Lower<'a> {
         let wave_size = self.s.wave_size;
         Ok(Lowered {
             wave_size,
+            #[cfg(test)]
+            lds_dwords: self.s.lds_dwords,
             cmp_samplers,
             root_cbvs,
             root_srvs,
@@ -2503,7 +2688,17 @@ impl<'a> Lower<'a> {
             // host's value can be.
             Input::FrontFace => (13, 0),
             Input::ThreadIdInGroup(c) => return self.thread_id(c),
-            Input::GroupId(c) => return self.compute_id("groupId.i32", 94, c),
+            Input::GroupId(c) => {
+                let group = self.compute_id("groupId.i32", 94, c);
+                if c == 0 && self.x.group_x_scale != 1 {
+                    let Val::I32(group) = group else {
+                        unreachable!()
+                    };
+                    let scale = self.s.m.i32(self.x.group_x_scale);
+                    return Val::I32(self.s.m.bin(self.s.entry, Bin::Mul, group, scale));
+                }
+                return group;
+            }
             Input::GroupInfo => return Val::Missing("the thread-group info SGPR"),
             Input::MeshGroup => {
                 let Val::I32(g) = self.compute_id("groupId.i32", 94, 0) else {
@@ -3275,7 +3470,7 @@ impl<'a> Lower<'a> {
         let made = self.def_block.get(&lo).copied();
         let whole =
             self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b));
-        if !self.x.st.active.contains(&lo) && !whole {
+        if !self.x.st.active.contains(&lo) && !whole && !(self.local && self.local_any) {
             if self.exchange.is_some() && !self.local {
                 need(made.unwrap_or(0));
             }
@@ -3338,6 +3533,17 @@ impl<'a> Lower<'a> {
             Operand::Vector { reg, .. } => {
                 let v = inst.read(Reg::V(reg)).ok_or("an unread operand")?;
                 self.i32_of(v)
+            }
+            Operand::Const(253) => {
+                // SCC read as a number. A mask operation's SCC is the wave-wide "some lane"
+                // answer, not this lane's bit; a joined SCC is filled by `fill_phis` below.
+                let v = inst.read(Reg::Scc).ok_or("an unread SCC")?;
+                if self.x.st.scc_some.contains_key(&v) {
+                    let bit = self.scc_some(v)?;
+                    Ok(self.s.m.cast(self.cur, Cast::ZExt, bit, self.s.t.i32))
+                } else {
+                    self.i32_of(v)
+                }
             }
             Operand::Const(c) => crate::resource::inline(c)
                 .map(|x| self.s.m.i32(x))
@@ -3803,28 +4009,52 @@ impl<'a> Lower<'a> {
     /// (0, 32, 64, ...). A GPU need not give a host wave consecutive thread indices (NVIDIA's
     /// 8 x 8 groups), so each wave takes the next 32 from an LDS counter instead: every thread
     /// zeroes it, the group meets, each wave's first lane adds 32 and the wave takes what it
-    /// found. Branch-free, in the entry block, which every thread runs.
+    /// found. A partial last wave is packed after the full waves. Branch-free, in the entry block,
+    /// which every thread runs. A full 32 KiB allocation borrows an original dword; LDS is
+    /// undefined on entry and `run` forces this prologue before the body can touch that dword.
     fn wave_base(&mut self) -> Option<V> {
-        let slot = self.halves?;
+        let slot = self.halves.or(self.ticket)?;
+        debug_assert!(slot < self.s.lds_dwords, "wave counter outside LDS");
         if let Some(v) = self.wave_base {
             return Some(v);
         }
         let (e, i32t) = (self.s.entry, self.s.t.i32);
+        let w = self.s.wave_size.unwrap_or(32);
+        let group: u32 = self.s.threads.map_or(w, |t| t.iter().product());
         let lds = self.s.lds();
         let k = self.s.m.i32(slot);
         let ptr = self.s.m.element(e, lds, k);
         let zero = self.s.m.i32(0);
         self.s.m.store(e, ptr, zero);
         self.group_sync(e);
-        let lane = self
-            .s
-            .op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
-        let first = self.s.m.cmp(e, pred::EQ, lane, zero);
-        let k32 = self.s.m.i32(32);
-        let add = self.s.m.select(e, first, k32, zero);
+        let one = self.s.m.i32(1);
+        let (sum, unsigned) = (self.s.m.i8(0), self.s.m.i8(1));
+        let count = self.s.op(
+            e,
+            "waveActiveOp.i32",
+            Attr::NoUnwind,
+            i32t,
+            119,
+            &[one, sum, unsigned],
+        );
+        let rank = self.s.op(
+            e,
+            "wavePrefixOp.i32",
+            Attr::NoUnwind,
+            i32t,
+            121,
+            &[one, sum, unsigned],
+        );
+        let kw = self.s.m.i32(w);
+        let full = self.s.m.cmp(e, pred::EQ, count, kw);
+        let first = self.s.m.cmp(e, pred::EQ, rank, zero);
+        let sixteen = self.s.m.i32(16);
+        let high = self.s.m.bin(e, Bin::Shl, count, sixteen);
+        let take = self.s.m.select(e, full, kw, high);
+        let add = self.s.m.select(e, first, take, zero);
         let ptr = self.s.m.element(e, lds, k);
         let old = self.s.m.atomic(e, Rmw::Add, ptr, add);
-        let base = self.s.op(
+        let found = self.s.op(
             e,
             "waveReadLaneFirst.i32",
             Attr::NoUnwind,
@@ -3832,8 +4062,18 @@ impl<'a> Lower<'a> {
             118,
             &[old],
         );
+        let low_mask = self.s.m.i32(0xffff);
+        let low = self.s.m.bin(e, Bin::And, found, low_mask);
+        let past = self.s.m.bin(e, Bin::LShr, found, sixteen);
+        let blocks = self.s.m.i32(group / w * w);
+        let tail = self.s.m.bin(e, Bin::Add, blocks, past);
+        let base = self.s.m.select(e, full, low, tail);
+        // Every wave has now taken its base. Keep the borrowed dword owned by the
+        // counter until all increments are complete; the body may overwrite it.
+        self.group_sync(e);
         self.s.flags |= flags::WAVE_OPS;
         self.wave_base = Some(base);
+        self.wave_rank = Some(rank);
         Some(base)
     }
 
@@ -3841,32 +4081,45 @@ impl<'a> Lower<'a> {
     /// (host waves of 32), else the wave's first thread index rounded down plus the lane.
     fn console_thread(&mut self) -> V {
         let (e, i32t) = (self.s.entry, self.s.t.i32);
-        let lane = self
-            .s
-            .op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
-        if let Some(base) = self.wave_base() {
-            return self.s.m.bin(e, Bin::Add, base, lane);
+        if self.thread_cache
+            && let Some(thread) = self.console_thread
+        {
+            return thread;
         }
-        let flat = self.s.op(
-            e,
-            "flattenedThreadIdInGroup.i32",
-            Attr::ReadNone,
-            i32t,
-            96,
-            &[],
-        );
-        let first = self.s.op(
-            e,
-            "waveReadLaneFirst.i32",
-            Attr::NoUnwind,
-            i32t,
-            118,
-            &[flat],
-        );
-        let wave = self.s.wave_size.unwrap_or(32);
-        let mask = self.s.m.i32(!(wave - 1));
-        let base = self.s.m.bin(e, Bin::And, first, mask);
-        self.s.m.bin(e, Bin::Add, base, lane)
+        #[cfg(test)]
+        TEST_CONSOLE_THREAD_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        let thread = if let Some(base) = self.wave_base() {
+            let rank = self.wave_rank.expect("made with the base");
+            self.s.m.bin(e, Bin::Add, base, rank)
+        } else {
+            let lane = self
+                .s
+                .op(e, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+            let flat = self.s.op(
+                e,
+                "flattenedThreadIdInGroup.i32",
+                Attr::ReadNone,
+                i32t,
+                96,
+                &[],
+            );
+            let first = self.s.op(
+                e,
+                "waveReadLaneFirst.i32",
+                Attr::NoUnwind,
+                i32t,
+                118,
+                &[flat],
+            );
+            let wave = self.s.wave_size.unwrap_or(32);
+            let mask = self.s.m.i32(!(wave - 1));
+            let base = self.s.m.bin(e, Bin::And, first, mask);
+            self.s.m.bin(e, Bin::Add, base, lane)
+        };
+        if self.thread_cache {
+            self.console_thread = Some(thread);
+        }
+        thread
     }
 
     /// This thread's console lane (0..63): its relabelled thread index (`thread_id`), whose host
@@ -3967,9 +4220,32 @@ impl<'a> Lower<'a> {
     /// the console's waves the host wave's answer is the console's; two host waves of 32
     /// exchange theirs, which needs every lane there.
     fn scc_some(&mut self, scc: Value) -> Result<V, Why> {
+        #[cfg(test)]
+        TEST_SCC_SOME_CALLS.with(|calls| calls.set(calls.get() + 1));
+        let result = self.scc_some_inner(scc);
+        #[cfg(test)]
+        if let Err(why) = result {
+            eprintln!("scc_some({scc:?}) refused: {why}");
+        }
+        result
+    }
+
+    fn scc_some_inner(&mut self, scc: Value) -> Result<V, Why> {
         let &m = self.x.st.scc_some.get(&scc).ok_or(LANE_MASK)?;
-        // (not for a console wave cut into host waves that do not exchange)
-        if !self.console_lanes || self.local || self.exchange.is_none() && self.halves.is_some() {
+        // Only the approximate local fallback may take this reduction per host wave.
+        if !self.console_lanes
+            || self.local && !self.local_any
+            || !self.local && self.exchange.is_none() && self.halves.is_some()
+        {
+            #[cfg(test)]
+            eprintln!(
+                "scc_some state: console_lanes={} local={} local_any={} exchange={:?} halves={:?}",
+                self.console_lanes,
+                self.local,
+                self.local_any,
+                self.exchange.as_ref().map(|e| (e.0, e.1)),
+                self.halves,
+            );
             return Err(LANE_MASK);
         }
         let made = self.def_block.get(&scc).copied();
@@ -3978,12 +4254,25 @@ impl<'a> Lower<'a> {
             Some(b) if b == self.cur_ir => self.cur,
             Some(b) => self.tail[b].ok_or("a lane mask written after its use")?,
         };
-        let bit = self.boolean(m, at)?;
+        let bit = match self.boolean(m, at) {
+            Ok(bit) => bit,
+            Err(why) => {
+                #[cfg(test)]
+                eprintln!("scc_some could not build its lane mask at {at}: {why}");
+                return Err(why);
+            }
+        };
         let (i1t, i32t) = (self.s.t.i1, self.s.t.i32);
         let some = self
             .s
             .op(at, "waveAnyTrue", Attr::NoUnwind, i1t, 113, &[bit]);
         self.s.flags |= flags::WAVE_OPS;
+        // The approximate local fallback runs each host wave independently. SCC of a
+        // save-exec mask is a wave reduction too, so its value is that host wave's answer;
+        // inventing the other half's answer would be worse than refusing the shader.
+        if self.local && self.local_any {
+            return Ok(some);
+        }
         if !self.exchange.as_ref().is_some_and(|e| !e.1) {
             return Ok(some);
         }
@@ -4145,6 +4434,10 @@ impl<'a> Lower<'a> {
 
     fn set(&mut self, v: Option<Value>, val: Val) {
         if let Some(v) = v {
+            #[cfg(test)]
+            if TEST_MISSING_VALUE.with(|missing| missing.get() == Some(v)) {
+                return;
+            }
             self.vals.insert(v, val);
         }
     }
@@ -4290,6 +4583,86 @@ impl<'a> Lower<'a> {
             .collect()
     }
 
+    /// A discarded-result raw-buffer add with a wave-uniform descriptor. If
+    /// every active lane names the same byte address, one lane adds their
+    /// unsigned 32-bit sum; otherwise every lane keeps its original add. The
+    /// caller has already entered the instruction's lane guard, so the wave
+    /// operations see exactly the lanes that would have performed the atomic.
+    fn wave_add_atomic(&mut self, h: V, address: V, value: V) {
+        let c = self.cur;
+        let (i1t, i32t) = (self.s.t.i1, self.s.t.i32);
+        self.s.flags |= flags::WAVE_OPS;
+        let lane = self
+            .s
+            .op(c, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
+        let first_address = self.s.op(
+            c,
+            "waveReadLaneFirst.i32",
+            Attr::NoUnwind,
+            i32t,
+            118,
+            &[address],
+        );
+        let first_lane = self.s.op(
+            c,
+            "waveReadLaneFirst.i32",
+            Attr::NoUnwind,
+            i32t,
+            118,
+            &[lane],
+        );
+        let equal = self.s.m.cmp(c, pred::EQ, address, first_address);
+        let same = self
+            .s
+            .op(c, "waveAllTrue", Attr::NoUnwind, i1t, 114, &[equal]);
+        let (summed, plain, join) = (
+            self.s.m.new_block(),
+            self.s.m.new_block(),
+            self.s.m.new_block(),
+        );
+        let zero = self.s.m.i32(0);
+        self.s.m.terminate(c, Term::CondBr(same, summed, plain));
+
+        self.cur = summed;
+        let (sum_op, unsigned) = (self.s.m.i8(0), self.s.m.i8(1));
+        let sum = self.s.op(
+            self.cur,
+            "waveActiveOp.i32",
+            Attr::NoUnwind,
+            i32t,
+            119,
+            &[value, sum_op, unsigned],
+        );
+        let leader = self.s.m.cmp(self.cur, pred::EQ, lane, first_lane);
+        let only_leader = self.begin_guarded(Some(leader));
+        let iu = self.s.m.undef(i32t);
+        self.s.op(
+            self.cur,
+            "atomicBinOp.i32",
+            Attr::NoUnwind,
+            i32t,
+            78,
+            &[h, zero, first_address, iu, iu, sum],
+        );
+        self.end_guarded(only_leader, &[]);
+        let then = self.cur;
+        self.s.m.terminate(then, Term::Br(join));
+
+        self.cur = plain;
+        let iu = self.s.m.undef(i32t);
+        self.s.op(
+            self.cur,
+            "atomicBinOp.i32",
+            Attr::NoUnwind,
+            i32t,
+            78,
+            &[h, zero, address, iu, iu, value],
+        );
+        let otherwise = self.cur;
+        self.s.m.terminate(otherwise, Term::Br(join));
+        self.cur = join;
+    }
+
     /// Code that depends on the lane layout: wave operations, and in compute
     /// the console's wave size (lanes are thread ids in group order there).
     /// Pixel lanes match only within a quad.
@@ -4309,10 +4682,10 @@ impl<'a> Lower<'a> {
     }
 
     /// Component `c` of the thread id in the group. With console lanes, the
-    /// thread is relabelled so that its host lane is its console lane: the
-    /// flat id is the wave's first lane's, rounded down to the wave size,
-    /// plus the lane index. (A bijection while each host wave holds a
-    /// wave-aligned run of flat ids, as the console's waves do.)
+    /// thread is relabelled so that its host lane is its console lane. A group
+    /// counter gives each host wave the next run of console threads; unlike
+    /// rounding a flat id down to the wave size, this stays a bijection when
+    /// the host fills a 2-D group from tiles and when its last wave is partial.
     fn thread_id(&mut self, c: u8) -> Val {
         if !self.console_lanes {
             return self.compute_id("threadIdInGroup.i32", 95, c);
@@ -4320,7 +4693,7 @@ impl<'a> Lower<'a> {
         let [x, y, _] = self.s.threads.expect("compute");
         let e = self.s.entry;
         let i32t = self.s.t.i32;
-        if self.halves.is_some() {
+        if self.halves.is_some() || self.ticket.is_some() {
             let f = self.console_thread();
             self.s.flags |= flags::WAVE_OPS;
             let (xk, yk, xy) = (self.s.m.i32(x), self.s.m.i32(y), self.s.m.i32(x * y));
@@ -4333,27 +4706,40 @@ impl<'a> Lower<'a> {
                 _ => self.s.m.bin(e, Bin::UDiv, f, xy),
             });
         }
-        let flat = self.s.op(
-            e,
-            "flattenedThreadIdInGroup.i32",
-            Attr::ReadNone,
-            i32t,
-            96,
-            &[],
-        );
-        let first = self.s.op(
-            e,
-            "waveReadLaneFirst.i32",
-            Attr::NoUnwind,
-            i32t,
-            118,
-            &[flat],
-        );
-        let wave = self.s.wave_size.expect("set with console lanes");
-        let mask = self.s.m.i32(!(wave - 1));
-        let base = self.s.m.bin(e, Bin::And, first, mask);
-        let lane = self.lane_index();
-        let f = self.s.m.bin(e, Bin::Add, base, lane);
+        let f = if self.thread_cache {
+            self.console_thread
+        } else {
+            None
+        }
+        .unwrap_or_else(|| {
+            #[cfg(test)]
+            TEST_CONSOLE_THREAD_BUILDS.with(|builds| builds.set(builds.get() + 1));
+            let flat = self.s.op(
+                e,
+                "flattenedThreadIdInGroup.i32",
+                Attr::ReadNone,
+                i32t,
+                96,
+                &[],
+            );
+            let first = self.s.op(
+                e,
+                "waveReadLaneFirst.i32",
+                Attr::NoUnwind,
+                i32t,
+                118,
+                &[flat],
+            );
+            let wave = self.s.wave_size.expect("set with console lanes");
+            let mask = self.s.m.i32(!(wave - 1));
+            let base = self.s.m.bin(e, Bin::And, first, mask);
+            let lane = self.lane_index();
+            let f = self.s.m.bin(e, Bin::Add, base, lane);
+            if self.thread_cache {
+                self.console_thread = Some(f);
+            }
+            f
+        });
         self.s.flags |= flags::WAVE_OPS;
         let (xk, yk, xy) = (self.s.m.i32(x), self.s.m.i32(y), self.s.m.i32(x * y));
         Val::I32(match c {
@@ -6491,6 +6877,20 @@ impl<'a> Lower<'a> {
             .max_by_key(|u| u.table_offset_dwords)
     }
 
+    /// A handle and whether its heap index is wave-uniform. Root descriptors
+    /// and scalar/table choices are uniform; a waterfall or a descriptor
+    /// fetched/joined per lane is not. The atomic reducer must not redirect
+    /// same-offset writes from different descriptors to its leader's buffer.
+    fn handle_with_uniformity(
+        &mut self,
+        site: Site,
+        src: &Source,
+        props: (u32, u32),
+    ) -> Result<(V, bool), Why> {
+        let uniform = descriptor_is_wave_uniform(src, &self.x.res.waterfall.loads);
+        Ok((self.handle(site, src, false, props)?, uniform))
+    }
+
     /// A handle for the descriptor `src` read at `site`.
     fn handle(
         &mut self,
@@ -7664,11 +8064,8 @@ impl<'a> Lower<'a> {
                     // this lane's bit of it. Exact where host lanes are
                     // the console's.
                     None if self.mask_data == MaskData::Console => {
-                        // Each host wave taken as a wave of its own has no
-                        // console lane numbers to pick the bits by.
-                        if self.local {
-                            return Err("a constant lane mask in a half-wave");
-                        }
+                        // The mask's own lane bit needs no other half: local lowering keeps the
+                        // console lane number (0..63) while the wave operation itself stays local.
                         let m = mask.ok_or(UNTRACKED)?;
                         let lo = self.i32_of(m).map_err(|_| UNTRACKED)?;
                         // wave64: the register after it holds lanes 32-63.
@@ -10664,21 +11061,25 @@ impl<'a> Lower<'a> {
         if let Some(op) = atomic {
             let d = data.as_ref().ok_or("buffer atomic data")?;
             let vals = self.vgprs(inst, d, if op == u32::MAX { 2 } else { 1 })?;
-            let (h, coords) = match index {
+            let (h, coords, byte_address, uniform_handle) = match index {
                 // A raw buffer (stride 1) read by index: the index is the byte.
                 Some(index) if used.is_some_and(|u| u.stride == 1) => {
                     let byte = self.s.m.bin(c, Bin::Add, index, off);
-                    (self.handle(site, src, false, (11 | u, 0))?, [byte, iu, iu])
+                    let (h, uniform) = self.handle_with_uniformity(site, src, (11 | u, 0))?;
+                    (h, [byte, iu, iu], true, uniform)
                 }
                 Some(index) => {
                     let stride = used.map_or(0, |u| u.stride);
                     if stride < 4 || !stride.is_multiple_of(4) {
                         return Err("a structured buffer of unknown stride");
                     }
-                    let h = self.handle(site, src, false, (12 | u, stride))?;
-                    (h, [index, off, iu])
+                    let (h, uniform) = self.handle_with_uniformity(site, src, (12 | u, stride))?;
+                    (h, [index, off, iu], false, uniform)
                 }
-                None => (self.handle(site, src, false, (11 | u, 0))?, [off, iu, iu]),
+                None => {
+                    let (h, uniform) = self.handle_with_uniformity(site, src, (11 | u, 0))?;
+                    (h, [off, iu, iu], true, uniform)
+                }
             };
             let Operand::Vector { reg, .. } = *d else {
                 return Err("buffer atomic data");
@@ -10689,6 +11090,18 @@ impl<'a> Lower<'a> {
                 _ => self.s.m.i32(0),
             };
             let at = self.begin_guarded(guard);
+            if !returns
+                && op == 0
+                && byte_address
+                && uniform_handle
+                && wave_atomic_add_on()
+                && self.s.threads.is_some()
+                && self.s.mesh.is_none()
+            {
+                self.wave_add_atomic(h, coords[0], vals[0]);
+                self.end_guarded(at, &[]);
+                return Ok(());
+            }
             let i32t = self.s.t.i32;
             let r = if op == u32::MAX {
                 // cmpswap: data is (new, compare).
@@ -11553,6 +11966,52 @@ mod tests {
     const S_ENDPGM: u32 = 0xBF81_0000;
 
     #[test]
+    fn atomic_reducer_accepts_only_wave_uniform_descriptors() {
+        use super::descriptor_is_wave_uniform;
+        use crate::ir::Value;
+        use crate::resource::Source;
+
+        let load = (0, 0);
+        let mut waterfall = Vec::new();
+        let loaded = Source::Loaded { load, first: 0 };
+        assert!(descriptor_is_wave_uniform(&loaded, &waterfall));
+        waterfall.push(load);
+        assert!(!descriptor_is_wave_uniform(&loaded, &waterfall));
+
+        assert!(descriptor_is_wave_uniform(
+            &Source::Constant(Vec::new()),
+            &waterfall
+        ));
+        assert!(descriptor_is_wave_uniform(
+            &Source::Phi {
+                block: 0,
+                args: Vec::new()
+            },
+            &waterfall
+        ));
+        assert!(descriptor_is_wave_uniform(
+            &Source::Select {
+                scc: Value(0),
+                args: Vec::new()
+            },
+            &waterfall
+        ));
+        for per_lane in [
+            Source::Fetched { load, first: 0 },
+            Source::Lanes {
+                mask: Value(0),
+                args: Vec::new(),
+            },
+            Source::LanePhi {
+                block: 0,
+                args: Vec::new(),
+            },
+        ] {
+            assert!(!descriptor_is_wave_uniform(&per_lane, &waterfall));
+        }
+    }
+
+    #[test]
     fn packed_pixel_inputs_find_their_second_row() {
         use super::super::container::SigElement;
         use super::half_input_partners;
@@ -11703,6 +12162,7 @@ mod tests {
             outputs: vec![],
             prims: vec![],
             mesh_stride: 0,
+            group_x_scale: 1,
         })
         .map(|_| ())
     }
@@ -11753,6 +12213,7 @@ mod tests {
             outputs: vec![],
             prims: vec![],
             mesh_stride: 0,
+            group_x_scale: 1,
         })
     }
 
@@ -11871,6 +12332,7 @@ mod tests {
             outputs: vec![],
             prims: vec![],
             mesh_stride: 0,
+            group_x_scale: 1,
         })
         .unwrap();
 

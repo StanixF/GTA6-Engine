@@ -251,6 +251,17 @@ fn apply_play_defaults() {
         ("GTA6_TEXTURE_NO_WAIT", "1"),
         ("GTA6_BACK_OWN_VIEW", "1"),
         ("GTA6_JOIN_PARTS", "1"),
+        // Paired 4K measurement (28/11, same binary, two identical saves, only
+        // this name changing): 326,70 → 312,05 ms median frame, -4,49 %, and
+        // 2 443,8 journal reads a frame answered without the exclusive lock
+        // with none needing the write-lock recheck. GTA6_JOURNAL_SHARED=0 puts
+        // the exclusive lock back for an isolated run.
+        ("GTA6_JOURNAL_SHARED", "1"),
+        // The title's own AMD FidelityFX loader runs as the ordinary x64 dll
+        // it is, so the upscaler behind it can be mapped and the five entry
+        // points our `fsr` module answers have something to forward to.
+        // GTA6_FFX_TITLE_DLL=0 puts the title's loader back out of the game.
+        ("GTA6_FFX_TITLE_DLL", "1"),
     ] {
         if std::env::var_os(name).is_none() {
             // SAFETY: called at the top of main, before any other thread exists.

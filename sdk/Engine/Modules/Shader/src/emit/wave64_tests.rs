@@ -109,6 +109,27 @@ fn lowered_on(
     wide: &HashSet<usize>,
     host_wave: u32,
 ) -> Result<HostShader, ShaderError> {
+    let (lowered, root_indexed_views) = lowered_result_on(native, p, wide, host_wave)?;
+    Ok(HostShader {
+        stage: HwStage::Cs,
+        dxil: lowered.dxil,
+        user_data: lowered.user_data,
+        samplers: lowered.samplers,
+        static_samplers: Vec::new(),
+        root_cbvs: lowered.root_cbvs,
+        root_srvs: lowered.root_srvs,
+        root_uavs: lowered.root_uavs,
+        root_indexed_views,
+    })
+}
+
+/// [`lowered_on`] before the host binding is packed, for allocation assertions.
+fn lowered_result_on(
+    native: &NativeProgram,
+    p: &ir::Program,
+    wide: &HashSet<usize>,
+    host_wave: u32,
+) -> Result<(lower::Lowered, Vec<crate::resource::RootIndexedView>), ShaderError> {
     let st = structure::structure_wide(p, wide).expect("structure");
     let res = resource::track(p, &native.layout, native.stage, Some(&st)).expect("resource::track");
     let io = io::raise(p, native).expect("io::raise");
@@ -123,20 +144,153 @@ fn lowered_on(
         outputs: Vec::new(),
         prims: Vec::new(),
         mesh_stride: 0,
+        group_x_scale: 1,
     });
     lower::TEST_HOST_WAVE.set(was);
-    let lowered = lowered?;
-    Ok(HostShader {
+    lowered.map(|l| (l, res.root_indexed_views))
+}
+
+#[test]
+fn local_waves_select_32_when_lds_exchanges_cannot_be_made_safe() {
+    // One console wave of 64 threads. The lanes below s0 write and read one LDS dword inside
+    // their per-lane branch. Two host waves cannot order that read and write with barriers, so
+    // the exact split keeps WaveSize(64); the local fallback must nevertheless select 32 and
+    // leave the LDS accesses without inserted exchange barriers.
+    let mut words = vec![
+        0x7E0A_0285, // v_mov_b32 v5, 0
+        0x7E0C_0200, // v_mov_b32 v6, s0
+        0x7DA8_0000, // v_cmpx_gt_u32 exec, s0, v0
+        0,           // s_cbranch_execz past the body (filled in below)
+        0xD834_0000,
+        0x0000_0605, // ds_write_b32 v5, v6
+        0xD8D8_0000,
+        0x0000_0005, // ds_read_b32 v0, v5
+        0x38 << 26 | 0x1C << 18,
+        0x80 << 24 | 2 << 16, // buffer_store_dword v0, off, s[8:11], 0
+    ];
+    words[3] = 0xBF88_0000 | (words.len() as u32 - 4);
+    let mut native = native(&words);
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.rsrc2 |= 1 << 15; // 512 bytes of LDS
+    }
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let translate = |local| {
+        let st = structure::structure(&p).expect("structure");
+        let res =
+            resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource::track");
+        let io = io::raise(&p, &native).expect("io::raise");
+        let parts = lower::Parts {
+            native: &native,
+            p: &p,
+            st: &st,
+            io: &io,
+            res: &res,
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            prims: Vec::new(),
+            mesh_stride: 0,
+            group_x_scale: 1,
+        };
+        let was = lower::TEST_HOST_WAVE.replace(Some(32));
+        let lowered = if local {
+            lower::with_local_waves(|| lower::lower(&parts))
+        } else {
+            lower::lower(&parts)
+        };
+        lower::TEST_HOST_WAVE.set(was);
+        lowered.expect("lower")
+    };
+    assert_eq!(translate(false).wave_size, Some(64));
+    let local = translate(true);
+    assert_eq!(local.wave_size, Some(32));
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        let mut copy = local.dxil.clone();
+        v.validate(&mut copy).expect("DXIL validation failed");
+    }
+}
+
+#[test]
+fn full_32_kib_lds_borrows_a_dword_without_losing_thread_identity() {
+    // A 1024-thread console wave64 group declares all 32 KiB. The swizzle makes thread ids follow
+    // console waves; the last original LDS dword is written and read after the borrowed counter's
+    // prologue. Each thread then stores its own id, which also checks relabelling on GPUs whose
+    // host waves do not hold consecutive flattened thread ids.
+    let words = [
+        0x7E0C_0200, // v_mov_b32 v6, s0
+        0x7E08_0201, // v_mov_b32 v4, s1 (32764: the last LDS dword)
+        0x340A_0082, // v_lshlrev_b32 v5, 2, v0 (output byte offset)
+        0xD8D4_001F,
+        0x0700_0006, // ds_swizzle_b32 v7, v6, 0x1f
+        0xD834_0000,
+        0x0000_0704, // ds_write_b32 v4, v7
+        0xBF8A_0000, // s_barrier
+        0xD8D8_0000,
+        0x0700_0004, // ds_read_b32 v7, v4
+        0xE070_1000,
+        0x8002_0005, // buffer_store_dword v0, v5, s[8:11], 0 offen
+    ];
+    let mut native = native_of(&words, true, 1024);
+    if let StageIo::Cs(cs) = &mut native.io {
+        cs.rsrc2 |= 64 << 15; // 64 * 512 bytes = 32 KiB
+    }
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    if std::env::var_os("GTA6_EMIT_DUMP").is_some() {
+        eprintln!("{p:#?}");
+    }
+    let (translated, root_indexed_views) =
+        lowered_result_on(&native, &p, &HashSet::new(), 32).expect("lower");
+    assert_eq!(translated.wave_size, Some(32));
+    assert_eq!(
+        translated.lds_dwords, 8192,
+        "the wave counter must fit in the original LDS"
+    );
+    if let Ok(out) = std::env::var("GTA6_EMIT_DUMP") {
+        std::fs::write(format!("{out}/full-32-kib-lds.cs.dxil"), &translated.dxil).unwrap();
+    }
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        v.validate(&mut translated.dxil.clone())
+            .expect("DXIL validation failed");
+    }
+    let shader = HostShader {
         stage: HwStage::Cs,
-        dxil: lowered.dxil,
-        user_data: lowered.user_data,
-        samplers: lowered.samplers,
+        dxil: translated.dxil,
+        user_data: translated.user_data,
+        samplers: translated.samplers,
         static_samplers: Vec::new(),
-        root_cbvs: lowered.root_cbvs,
-        root_srvs: lowered.root_srvs,
-        root_uavs: lowered.root_uavs,
-        root_indexed_views: res.root_indexed_views,
-    })
+        root_cbvs: translated.root_cbvs,
+        root_srvs: translated.root_srvs,
+        root_uavs: translated.root_uavs,
+        root_indexed_views,
+    };
+    let _one = super::valu_tests::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return;
+    };
+    let (root, pso) = host
+        .compute_pipeline(&shader)
+        .expect("the full-LDS pipeline must be accepted");
+    let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+    for u in &shader.user_data {
+        if let (RootType::Constants, 0, d @ 0..=1) = (u.root, u.slot, u.dword) {
+            ud[u.index as usize] = [0x1357, 32764][d as usize];
+        }
+    }
+    let out = host
+        .dispatch(
+            &root,
+            &pso,
+            &Dispatch {
+                roots: vec![(0, Root::Constants(ud))],
+                views: &[View::RawUav(1024)],
+                samplers: &[],
+                groups: [1, 1, 1],
+            },
+        )
+        .expect("dispatch failed");
+    assert_eq!(out[0], (0..1024).collect::<Vec<_>>());
 }
 
 #[test]
@@ -632,4 +786,327 @@ fn scc_of_a_mask_operation_joined_with_a_scalar_test_needs_the_skip_wave_wide() 
     eprintln!(
         "ran on the hardware device: the inner test's SCC for every lane once some lane is inside"
     );
+}
+
+#[test]
+fn thread_id_components_share_one_console_thread_identity() {
+    // One host wave, so no group counter is needed. Reading both x and y still asks for the same
+    // relabelled console thread: its wave base must be computed once in the entry block, not once
+    // per component. The counter is test-only and proves the generated value is shared.
+    let words = [
+        0xD765_0003, // v_mbcnt_lo_u32_b32 v3, exec_lo, 0
+        0x0001_007E,
+        0x3408_0200 | (0x80 + 3), // v_lshlrev_b32 v4, 8, v1
+        0x4A08_0104,              // v_add_nc_u32 v4, v4, v0
+        0x3408_0882,              // v_lshlrev_b32 v4, 2, v4
+        0x7E0A_0281,              // v_mov_b32 v5, 1
+        0x38 << 26 | 0x1C << 18 | 1 << 12,
+        0x80 << 24 | 2 << 16 | 5 << 8 | 4, // buffer_store_dword v5, v4, s[8:11], 0
+    ];
+    let mut native = native_of(&words, false, 32);
+    native.io = StageIo::Cs(ComputeIo {
+        rsrc2: 5 << 1 | 1 << 11,
+        threads: [8, 4, 1],
+    });
+    let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    let ticket = lower::TEST_THREAD_TICKET.replace(Some(false));
+    lower::TEST_CONSOLE_THREAD_BUILDS.set(0);
+    let shader = lowered_on(&native, &p, &HashSet::new(), 32);
+    let builds = lower::TEST_CONSOLE_THREAD_BUILDS.get();
+    lower::TEST_CONSOLE_THREAD_BUILDS.set(0);
+    lower::TEST_THREAD_TICKET.set(ticket);
+    let shader = shader.expect("lower");
+    assert_eq!(builds, 1, "x and y must share one console thread identity");
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        v.validate(&mut shader.dxil.clone())
+            .expect("DXIL validation failed");
+    }
+}
+
+/// A console wave32 program with console lanes (`v_mbcnt`) in a 2-D group: thread (x, y)
+/// stores 1 at dword `x * 2^shift + y * x`. Every dword must be written once. NVIDIA fills
+/// some 2-D groups from 16 x 2 tiles, so rounding a wave's first flat id down to 32 can give
+/// two waves the same console ids; the group counter gives each thread exactly once. The
+/// 16 x 3 case also exercises a partial last host wave.
+#[test]
+fn the_console_threads_of_a_two_dimensional_group_are_each_given_once() {
+    let _one = super::valu_tests::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return;
+    };
+    for (x, y, shift) in [(32u32, 2u32, 5u32), (16, 3, 4)] {
+        let words = [
+            0xD765_0003, // v_mbcnt_lo_u32_b32 v3, exec_lo, 0
+            0x0001_007E,
+            0x3408_0200 | (0x80 + shift), // v_lshlrev_b32 v4, 2^shift, v1
+            0x4A08_0104,                  // v_add_nc_u32 v4, v4, v0
+            0x3408_0882,                  // v_lshlrev_b32 v4, 2, v4
+            0x7E0A_0281,                  // v_mov_b32 v5, 1
+            0x38 << 26 | 0x1C << 18 | 1 << 12,
+            0x80 << 24 | 2 << 16 | 5 << 8 | 4, // buffer_store_dword v5, v4, s[8:11], 0 offen
+        ];
+        let mut native = native_of(&words, false, x * y);
+        native.io = StageIo::Cs(ComputeIo {
+            rsrc2: 5 << 1 | 1 << 11, // 5 user SGPRs, thread ids x and y in v0, v1
+            threads: [x, y, 1],
+        });
+        let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+        let lower_with = |ticket: bool| {
+            let was = lower::TEST_THREAD_TICKET.replace(Some(ticket));
+            let shader = lowered_on(&native, &p, &HashSet::new(), 32);
+            lower::TEST_THREAD_TICKET.set(was);
+            shader.expect("lower")
+        };
+        let shader = lower_with(true);
+        let old = lower_with(false);
+        assert_ne!(shader.dxil, old.dxil, "the counter is used for {x} x {y}");
+        if let Ok(mut v) =
+            validator::Validator::load(validator::Validator::default_path().as_deref())
+        {
+            let mut copy = shader.dxil.clone();
+            v.validate(&mut copy).expect("DXIL validation failed");
+        }
+        let run = |shader: &HostShader| -> Vec<u32> {
+            let (root, pso) = host
+                .compute_pipeline(shader)
+                .unwrap_or_else(|e| panic!("pipeline failed for {x} x {y}: {e}"));
+            let ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+            let out = host
+                .dispatch(
+                    &root,
+                    &pso,
+                    &Dispatch {
+                        roots: vec![(0, Root::Constants(ud))],
+                        views: &[View::RawUav(x * y)],
+                        samplers: &[],
+                        groups: [1, 1, 1],
+                    },
+                )
+                .unwrap_or_else(|e| panic!("dispatch failed for {x} x {y}: {e}"));
+            out[0][..(x * y) as usize].to_vec()
+        };
+        let got = run(&shader);
+        let missing: Vec<usize> = (0..(x * y) as usize).filter(|&i| got[i] != 1).collect();
+        assert!(
+            missing.is_empty(),
+            "{x} x {y}: dwords not written once: {missing:?}"
+        );
+        let before = run(&old);
+        let written = before.iter().filter(|&&d| d == 1).count();
+        eprintln!(
+            "the old rounding for {x} x {y}: {written} of {} dwords written",
+            x * y
+        );
+    }
+    eprintln!("ran on the hardware device: every 2-D group thread written once");
+}
+
+/// A console wave64 program where a uniform branch skips an SCC-setting operation and the SCC is
+/// then read as data. The exact local fallback must refuse this wave reduction; `local waves any`
+/// may answer it per host wave. Each thread stores the answer, so the second half's independent
+/// answer is checked too.
+#[test]
+fn local_waves_any_reduces_a_skipped_scc_per_host_wave() {
+    let words = [
+        0x7D88_0000, // v_cmp_gt_u32 vcc, s0, v0
+        0xBF06_8701, // s_cmp_eq_u32 s1, 7
+        0xBF84_0001, // s_cbranch_scc0 over the SCC-setting operation
+        0x878C_6A6A, // s_and_b64 s[12:13], vcc, vcc
+        0x8702_02FD, // s_and_b32 s2, s2, scc: inline SCC is operand 253, not vcc_hi (107)
+        0x7E0A_0202, // v_mov_b32 v5, s2
+        0x340C_0082, // v_lshlrev_b32 v6, 2, v0
+        0x38 << 26 | 0x1C << 18 | 1 << 12,
+        0x80 << 24 | 2 << 16 | 5 << 8 | 6, // buffer_store_dword v5, v6, s[8:11], 0 offen
+    ];
+    let native = native_of(&words, true, 64);
+    let mut p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
+    // An ordinary scalar read of SCC does not make `ir::build` join the values around this
+    // uniform skip. Make that data-flow join explicit to exercise `scc_some` in the lowering.
+    let join = p
+        .blocks
+        .iter()
+        .position(|b| b.insts.iter().any(|i| i.name() == "s_and_b32"))
+        .expect("the SCC read");
+    let skipped = p
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .find(|i| i.name() == "s_cbranch_scc0")
+        .and_then(|i| i.read(ir::Reg::Scc))
+        .expect("the skipped SCC");
+    let incoming = p
+        .blocks
+        .iter()
+        .flat_map(|b| &b.insts)
+        .find(|i| i.name() == "s_and_b64")
+        .and_then(|i| i.writes.iter().find(|(r, _)| *r == ir::Reg::Scc))
+        .map(|(_, v)| *v)
+        .expect("the taken SCC");
+    let next = p
+        .blocks
+        .iter()
+        .flat_map(|b| b.insts.iter().flat_map(|i| i.reads.iter().chain(&i.writes)))
+        .map(|(_, v)| v.0)
+        .max()
+        .unwrap_or(0)
+        + 1;
+    let joined = ir::Value(next);
+    p.blocks[join].phis.push(ir::Phi {
+        reg: ir::Reg::Scc,
+        value: joined,
+        args: vec![skipped, incoming],
+    });
+    eprintln!(
+        "SCC join block {join}, preds {:?}, phi args {:?} (skipped {skipped:?}, incoming {incoming:?})",
+        p.blocks[join].preds,
+        p.blocks[join]
+            .phis
+            .last()
+            .expect("the SCC phi just added")
+            .args,
+    );
+    for inst in &mut p.blocks[join].insts {
+        for (reg, value) in &mut inst.reads {
+            if *reg == ir::Reg::Scc {
+                *value = joined;
+            }
+        }
+    }
+    let st = structure::structure(&p).expect("structure");
+    if std::env::var_os("GTA6_EMIT_DUMP").is_some() {
+        eprintln!("{p:#?}\n{st:#?}");
+    }
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).expect("resource");
+    let io = io::raise(&p, &native).expect("io::raise");
+    let parts = lower::Parts {
+        native: &native,
+        p: &p,
+        st: &st,
+        io: &io,
+        res: &res,
+        inputs: Vec::new(),
+        outputs: Vec::new(),
+        prims: Vec::new(),
+        mesh_stride: 0,
+        group_x_scale: 1,
+    };
+    let lower_local = |any| {
+        lower::TEST_SCC_SOME_CALLS.set(0);
+        let was = lower::TEST_HOST_WAVE.replace(Some(32));
+        let missing = lower::TEST_MISSING_VALUE.replace(Some(incoming));
+        let r = if any {
+            lower::with_local_waves_any(|| lower::lower(&parts))
+        } else {
+            lower::with_local_waves(|| lower::lower(&parts))
+        };
+        eprintln!(
+            "local lowering (any={any}) SCC reduction calls: {}",
+            lower::TEST_SCC_SOME_CALLS.get()
+        );
+        lower::TEST_MISSING_VALUE.set(missing);
+        lower::TEST_HOST_WAVE.set(was);
+        r
+    };
+    let strict = lower_local(false);
+    assert!(
+        matches!(&strict, Err(ShaderError::Unsupported { what, .. }) if *what == "a lane mask read as data"),
+        "the exact local fallback must refuse this control flow"
+    );
+    assert!(
+        lower::TEST_SCC_SOME_CALLS.get() > 0,
+        "the strict fallback test must reach the SCC reduction"
+    );
+    let translated = lower_local(true).expect("local waves any");
+    assert!(
+        lower::TEST_SCC_SOME_CALLS.get() > 0,
+        "the local-any fallback must reach the SCC reduction"
+    );
+    assert_eq!(translated.wave_size, Some(32));
+    assert_eq!(
+        lower::TEST_SCC_SOME_CALLS.get(),
+        1,
+        "the local-any fallback must reduce the skipped SCC once"
+    );
+    if let Ok(out) = std::env::var("GTA6_EMIT_DUMP") {
+        std::fs::write(format!("{out}/local-any-scc.cs.dxil"), &translated.dxil).unwrap();
+    }
+    // DXIL stores the numeric opcode, not the textual name `waveAnyTrue`; the dump above can be
+    // checked with `dxc -dumpbin`. The counter proves this lowering took the SCC reduction path.
+    assert!(
+        translated.wave_ops,
+        "the local-any lowering must emit wave operations"
+    );
+    if let Ok(mut v) = validator::Validator::load(validator::Validator::default_path().as_deref()) {
+        v.validate(&mut translated.dxil.clone())
+            .expect("DXIL validation failed");
+    }
+    // The hardware oracle below uses the exact two-half exchange. `local waves any` is the
+    // approximate fallback: its translation is checked above, not treated as the console's
+    // whole-wave answer.
+    let was = lower::TEST_HOST_WAVE.replace(Some(32));
+    let missing = lower::TEST_MISSING_VALUE.replace(Some(incoming));
+    lower::TEST_SCC_SOME_CALLS.set(0);
+    let exact = lower::lower(&parts).expect("exact split-wave lowering");
+    let exact_calls = lower::TEST_SCC_SOME_CALLS.get();
+    eprintln!("exact lowering SCC reduction calls: {exact_calls}");
+    assert!(exact_calls > 0, "the exact lowering must reduce SCC too");
+    lower::TEST_MISSING_VALUE.set(missing);
+    lower::TEST_HOST_WAVE.set(was);
+    if let Ok(out) = std::env::var("GTA6_EMIT_DUMP") {
+        std::fs::write(format!("{out}/exact-scc.cs.dxil"), &exact.dxil).unwrap();
+    }
+    let shader = HostShader {
+        stage: HwStage::Cs,
+        dxil: exact.dxil,
+        user_data: exact.user_data,
+        samplers: exact.samplers,
+        static_samplers: Vec::new(),
+        root_cbvs: exact.root_cbvs,
+        root_srvs: exact.root_srvs,
+        root_uavs: exact.root_uavs,
+        root_indexed_views: res.root_indexed_views.clone(),
+    };
+    let _one = super::valu_tests::ONE_AT_A_TIME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let Ok(host) = Host::new(false) else {
+        eprintln!("no SM 6.6 hardware device; not run");
+        return;
+    };
+    let (root, pso) = host.compute_pipeline(&shader).expect("pipeline");
+    let mut failures = Vec::new();
+    for (below, other, expected) in [
+        (64, 7, vec![1; 64]),
+        (32, 7, vec![1; 64]),
+        (10, 7, vec![1; 64]),
+        (0u32, 7u32, vec![0; 64]),
+        (10, 3, vec![0; 64]),
+    ] {
+        let mut ud = vec![0u32; shader.user_data_dwords().max(1) as usize];
+        for u in &shader.user_data {
+            if let (RootType::Constants, 0, d @ 0..=2) = (u.root, u.slot, u.dword) {
+                ud[u.index as usize] = [below, other, 1][d as usize];
+            }
+        }
+        let out = host
+            .dispatch(
+                &root,
+                &pso,
+                &Dispatch {
+                    roots: vec![(0, Root::Constants(ud))],
+                    views: &[View::RawUav(64)],
+                    samplers: &[],
+                    groups: [1, 1, 1],
+                },
+            )
+            .expect("dispatch failed");
+        if out[0] != expected {
+            failures.push((below, other, out[0].clone()));
+        }
+    }
+    assert!(failures.is_empty(), "SCC cases: {failures:#?}");
+    eprintln!("ran on the hardware device: the exact whole-wave SCC answer");
 }

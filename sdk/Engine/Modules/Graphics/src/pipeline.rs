@@ -177,6 +177,9 @@ pub(crate) struct Translated {
     /// Whether the shader's code can store to buffer memory ([`stores`]);
     /// true when its code is not known.
     pub(crate) stores: bool,
+    /// Original x groups replaced by one translated group (1 unless the
+    /// measured `GTA6_COMPUTE_GROUP64` candidate applies).
+    pub(crate) dispatch_divisor: u32,
 }
 
 #[cfg(windows)]
@@ -238,13 +241,24 @@ impl Shader {
                     );
                 }
                 match &done {
-                    Ok(t) => tracing::info!(
-                        stage = self.stage,
-                        hash = %self.hash,
-                        user_data = t.host.user_data.len(),
-                        samplers = t.host.samplers.len(),
-                        "shader translated"
-                    ),
+                    Ok(t) => {
+                        tracing::info!(
+                            stage = self.stage,
+                            hash = %self.hash,
+                            user_data = t.host.user_data.len(),
+                            samplers = t.host.samplers.len(),
+                            dispatch_divisor = t.dispatch_divisor,
+                            "shader translated"
+                        );
+                        if t.dispatch_divisor != 1 {
+                            tracing::info!(
+                                stage = self.stage,
+                                hash = %self.hash,
+                                dispatch_divisor = t.dispatch_divisor,
+                                "compute thread groups merged (GTA6_COMPUTE_GROUP64)"
+                            );
+                        }
+                    }
                     Err(e) => tracing::warn!(
                         stage = self.stage,
                         hash = %self.hash,
@@ -269,6 +283,7 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         None => Vec::new(),
     };
     let host = crate::shader_cache::host_shader(container)?;
+    let dispatch_divisor = gta6_shader::emit::compute_dispatch_divisor(container);
     let stores = programs.is_empty() || programs.iter().any(stores);
     let used = programs
         .into_iter()
@@ -280,7 +295,12 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         })
         .map(|p| p.used)
         .unwrap_or_default();
-    Ok(Translated { host, used, stores })
+    Ok(Translated {
+        host,
+        used,
+        stores,
+        dispatch_divisor,
+    })
 }
 
 /// The compute pipelines of the console's ray-tracing structure builder
@@ -633,7 +653,7 @@ pub(crate) fn note_drop(this: This) -> bool {
             .map(|hash| format!("skipped shader {hash}"))
             .or_else(|| make::missing(&p.host))
     };
-    why.is_some_and(|why| note_why(&why))
+    why.is_some_and(|why| note_why_named(&why, this))
 }
 
 /// How many drops of one reason still get their detail listed, per window
@@ -668,6 +688,46 @@ pub(crate) fn note_why(why: &str) -> bool {
         crate::capture::op(0, || format!("DROPPED {why}"));
     }
     detail
+}
+
+/// `GTA6_DROPPED_NAMES=1` says which programs a dropped draw or dispatch
+/// belongs to, next to the reason (`note_why_named`). Off by default: the
+/// reason alone keeps one line per cause, the names split it per program and
+/// cost one allocation per drop while they are on.
+#[cfg(all(windows, feature = "diagnostics"))]
+fn named_drops() -> bool {
+    static ONCE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONCE.get_or_init(|| std::env::var_os("GTA6_DROPPED_NAMES").is_some_and(|value| value == "1"))
+}
+
+/// The program of `this` as the pipeline diagnostics name it: its stages and
+/// hashes, at most four of them.
+#[cfg(all(windows, feature = "diagnostics"))]
+fn program_of(this: This) -> String {
+    let shaders = &pipeline(this).shaders;
+    let mut names = String::new();
+    for shader in shaders.iter().take(4) {
+        if !names.is_empty() {
+            names.push_str(", ");
+        }
+        names.push_str(shader.stage);
+        names.push(' ');
+        names.push_str(&shader.hash);
+    }
+    if shaders.len() > 4 {
+        names.push_str(", ..");
+    }
+    names
+}
+
+/// [`note_why`] of a drop of `this`, with the program named after the reason
+/// while `GTA6_DROPPED_NAMES=1` is on (diagnostics).
+#[cfg(all(windows, feature = "diagnostics"))]
+pub(crate) fn note_why_named(why: &str, this: This) -> bool {
+    if !named_drops() || this.is_null() {
+        return note_why(why);
+    }
+    note_why(&format!("{why} [{}]", program_of(this)))
 }
 
 /// `GTA6_DROP_DETAIL=1` restores the per-drop detail for every reason, so one

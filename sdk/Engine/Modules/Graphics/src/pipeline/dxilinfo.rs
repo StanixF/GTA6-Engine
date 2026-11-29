@@ -8,18 +8,18 @@
 //!
 //! This file only reads bytes: it never calls the driver, and what it reads is
 //! the blob passed as `pShaderBytecode`. The layout is the DirectX container
-//! format: a 44-byte header (fourcc `DXBC`, a 16-byte digest, one spare word,
-//! a version pair, the whole size, the part count, flags), an offset table of
-//! one `u32` per part, then the parts, each opening with a fourcc, a word and
-//! the part's own size (that size counting its twelve header bytes), on
-//! 16-byte boundaries. Nothing inside a part is interpreted beyond the first
-//! two words of the `DXIL` part: the point is to say whether the container the
-//! driver refused is well-formed, how big it is and what it carries.
+//! format: a 32-byte header (fourcc `DXBC`, a 16-byte digest, a version pair,
+//! the whole size, the part count), an offset table of one `u32` per part,
+//! then the parts, each opening with a fourcc and a `u32` data length. The
+//! emitted containers put parts on 4-byte boundaries. Nothing inside a part is
+//! interpreted beyond the first two words of the `DXIL` part: the point is to
+//! say whether the container the driver refused is well-formed, how big it is
+//! and what it carries.
 
 /// The header's size, and where the offset table starts.
 pub(crate) const HEADER: usize = 32;
-/// A part's fourcc, word and size.
-const PART_HEADER: usize = 12;
+/// A part's fourcc and data length.
+const PART_HEADER: usize = 8;
 
 /// The container's own words, ready to log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,11 +138,11 @@ pub(crate) fn read(bytes: &[u8]) -> Container {
             continue;
         }
         let name = fourcc(&bytes[at..at + 4]);
-        let size = word(bytes, at + 8).unwrap_or(0);
-        let aligned = at.is_multiple_of(16);
+        let size = word(bytes, at + 4).unwrap_or(0);
+        let aligned = at.is_multiple_of(4);
         out.names.push((name.clone(), size, aligned));
         if !aligned {
-            note(format!("part {name} at {off:#x} is not 16-byte aligned"));
+            note(format!("part {name} at {off:#x} is not 4-byte aligned"));
         }
         if (size as usize) < PART_HEADER || at + size as usize > bytes.len() {
             note(format!("part {name} of size {size:#x} does not fit"));
@@ -194,11 +194,12 @@ mod tests {
         b.extend_from_slice(&v.to_le_bytes());
     }
 
-    /// A container of two parts, `SFI` then `DXIL`, both on a 16-byte
-    /// boundary, with the sizes a well-formed file carries.
+    /// A container of two parts, `SFI` then `DXIL`, with the data lengths a
+    /// well-formed file carries. `aligned=false` moves only the first part off
+    /// a 4-byte boundary; the reader must name that, not demand 16 bytes.
     fn container(declared: u32, aligned: bool) -> Vec<u8> {
-        let first = if aligned { 64 } else { 60 };
-        let second = 80;
+        let first = if aligned { 64 } else { 63 };
+        let second = 84;
         let mut b: Vec<u8> = Vec::new();
         b.extend_from_slice(b"DXBC");
         b.extend_from_slice(&[0xab; 16]);
@@ -211,13 +212,12 @@ mod tests {
             b.push(0);
         }
         b.extend_from_slice(b"SFI\0");
-        u32s(&mut b, 0);
         u32s(&mut b, 12);
+        b.resize(b.len() + 12, 0);
         while b.len() < second {
             b.push(0);
         }
         b.extend_from_slice(b"DXIL");
-        u32s(&mut b, 0);
         u32s(&mut b, 20);
         u32s(&mut b, 0x0001_0006);
         u32s(&mut b, 4);
@@ -249,6 +249,15 @@ mod tests {
         assert_eq!(c.declared, 0xd144, "the size the header carries");
         assert_eq!(c.parts, 6, "six parts declared");
         assert_eq!(c.offsets, vec![0x38, 0x48, 0x58, 0x68, 0x118, 0x134]);
+        assert_eq!(c.names[0].0, "SFI0");
+        assert_eq!(
+            c.names[0].1, 8,
+            "the word after the fourcc is the data length"
+        );
+        assert!(
+            !c.trouble.as_deref().unwrap_or_default().contains("aligned"),
+            "the measured parts are 4-byte aligned; 16-byte alignment is not required"
+        );
         assert!(
             c.trouble.is_some(),
             "only 64 of 0xd144 bytes were given, and the reader says so"
@@ -262,7 +271,7 @@ mod tests {
         assert_eq!(c.fourcc, "DXBC");
         assert_eq!(c.declared, 128);
         assert_eq!(c.parts, 2);
-        assert_eq!(c.offsets, vec![64, 80]);
+        assert_eq!(c.offsets, vec![64, 84]);
         assert_eq!(c.names[0].0, "SFI");
         assert_eq!(c.names[0].1, 12);
         assert_eq!(c.names[1].0, "DXIL");

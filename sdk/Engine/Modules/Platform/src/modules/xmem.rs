@@ -84,6 +84,21 @@ fn address_range(flags: u64) -> (usize, usize) {
     (1 << 32, (1 << bits) - 1)
 }
 
+/// The title's main CPU/GPU allocator reserves this exact pool. At native
+/// 3840x2160 it is 99.5% used during initialization and cannot satisfy the
+/// next aligned 2 MiB allocation. Keep the title's 32-bit block offsets valid
+/// while giving the native render targets another 1 GiB of headroom.
+const NATIVE_FSR_POOL_ORIGINAL: usize = 0x8970_0000;
+const NATIVE_FSR_POOL_EXTRA: usize = 0x4000_0000;
+
+fn native_fsr_pool_size(requested: usize, enabled: bool) -> usize {
+    if enabled && requested == NATIVE_FSR_POOL_ORIGINAL {
+        requested + NATIVE_FSR_POOL_EXTRA
+    } else {
+        requested
+    }
+}
+
 pub extern "system" fn XMemVirtualAlloc(
     base: *mut c_void,
     size: usize,
@@ -91,6 +106,16 @@ pub extern "system" fn XMemVirtualAlloc(
     flags: u64,
     protect: u32,
 ) -> *mut c_void {
+    let requested = size;
+    let native_fsr = std::env::var_os("GTA6_FSR_NATIVE").is_some_and(|value| value == "1");
+    let size = native_fsr_pool_size(size, native_fsr);
+    if size != requested {
+        tracing::info!(
+            requested,
+            size,
+            "GTA6_FSR_NATIVE: enlarged the title pool for native render targets"
+        );
+    }
     let (lowest, highest) = address_range(flags);
     let mut requirements = MEM_ADDRESS_REQUIREMENTS {
         LowestStartingAddress: lowest as *mut c_void,
@@ -397,6 +422,53 @@ fn physical() -> MutexGuard<'static, Physical> {
     PHYSICAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The checked title's static physical-page output array. Its original
+/// capacity is 0x4000 entries; the native texture budget asks for 0x6c60.
+const NATIVE_FSR_PAGE_TABLE_RVA: usize = 0x0075_eaee0;
+const NATIVE_FSR_PAGE_TABLE_CAPACITY: usize = 0x1_0000;
+
+fn native_fsr_page_table_enabled() -> bool {
+    std::env::var_os("GTA6_FSR_NATIVE").is_some_and(|value| value == "1")
+        && std::env::var_os("GTA6_FSR_NATIVE_TEXTURE").is_none_or(|value| value != "0")
+}
+
+fn native_fsr_page_table_slot(pages: *mut usize) -> Option<*mut usize> {
+    if !native_fsr_page_table_enabled() {
+        return None;
+    }
+    let base = crate::runtime::main_image()?;
+    (pages as usize == base + NATIVE_FSR_PAGE_TABLE_RVA).then_some(pages)
+}
+
+/// Returns the real output array and records it in the title's two-qword
+/// slot. The second qword is its capacity. The allocation is deliberately
+/// process-lifetime: page numbers already handed to the title remain valid.
+///
+/// # Safety
+/// `slot` must point to two writable `usize` values in the mapped title image.
+unsafe fn native_fsr_page_table_output(slot: *mut usize, count: usize) -> Option<*mut usize> {
+    // SAFETY: the caller identified the title's two-qword slot.
+    let (current, capacity) = unsafe { (*slot, *slot.add(1)) };
+    if current != 0 && capacity >= count {
+        return Some(current as *mut usize);
+    }
+    let capacity = count.max(NATIVE_FSR_PAGE_TABLE_CAPACITY);
+    let size = capacity.checked_mul(size_of::<usize>())?;
+    let layout = Layout::from_size_align(size, align_of::<usize>()).ok()?;
+    // SAFETY: `layout` has a non-zero size and valid alignment; the block is
+    // retained for the process lifetime and every requested entry is written.
+    let fresh = unsafe { alloc(layout) };
+    if fresh.is_null() {
+        return None;
+    }
+    // SAFETY: both qwords belong to the writable title slot.
+    unsafe {
+        slot.write(fresh as usize);
+        slot.add(1).write(capacity);
+    }
+    Some(fresh.cast())
+}
+
 /// `count` is in and out (pages wanted, pages given); all or nothing here.
 pub extern "system" fn XMemAllocatePhysicalPages(
     flags: u64,
@@ -410,6 +482,22 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     let n = unsafe { *count };
     let Some(size) = n.checked_mul(PAGE).filter(|&s| s > 0) else {
         return 0;
+    };
+    let output = match native_fsr_page_table_slot(pages) {
+        Some(slot) => {
+            // SAFETY: this is the checked title's writable pointer slot.
+            let Some(output) = (unsafe { native_fsr_page_table_output(slot, n) }) else {
+                // SAFETY: checked non-null.
+                unsafe { count.write(0) };
+                return 0;
+            };
+            tracing::info!(
+                pages = n,
+                "GTA6_FSR_NATIVE: moved the physical-page table out of the title's static array"
+            );
+            output
+        }
+        None => pages,
     };
     // A pagefile-backed section of `size` bytes, its pages committed when
     // first mapped or written (`commit`): the title asks for 6.1
@@ -455,8 +543,8 @@ pub extern "system" fn XMemAllocatePhysicalPages(
         };
         let number = first + index * FRAMES;
         physical.pages.insert(number, slice);
-        // SAFETY: the title passes room for `n` page numbers.
-        unsafe { pages.add(index).write(number) };
+        // SAFETY: `output` has room for all `n` page numbers.
+        unsafe { output.add(index).write(number) };
     }
     1
 }
@@ -1054,6 +1142,48 @@ mod tests {
         let process = unsafe { GetCurrentProcess() };
         assert_eq!(XMemVirtualQuery(process, address, &mut info), 1);
         info
+    }
+
+    #[test]
+    fn native_fsr_pool_growth_is_exact_and_keeps_32_bit_offsets() {
+        assert_eq!(
+            native_fsr_pool_size(NATIVE_FSR_POOL_ORIGINAL, true),
+            NATIVE_FSR_POOL_ORIGINAL + NATIVE_FSR_POOL_EXTRA
+        );
+        assert!(native_fsr_pool_size(NATIVE_FSR_POOL_ORIGINAL, true) < u32::MAX as usize);
+        assert_eq!(
+            native_fsr_pool_size(NATIVE_FSR_POOL_ORIGINAL, false),
+            NATIVE_FSR_POOL_ORIGINAL
+        );
+        assert_eq!(native_fsr_pool_size(4 * MIB, true), 4 * MIB);
+    }
+
+    #[test]
+    fn native_fsr_page_table_has_room_beyond_the_static_array() {
+        let mut slot = [0usize; 2];
+        let count = 0x6c60;
+        // SAFETY: `slot` is two writable qwords; the returned block is ours.
+        let output = unsafe { native_fsr_page_table_output(slot.as_mut_ptr(), count) }.unwrap();
+        assert_eq!(slot[1], NATIVE_FSR_PAGE_TABLE_CAPACITY);
+        assert!(slot[1] > count);
+        assert_eq!(output as usize, slot[0]);
+        // SAFETY: the block has `slot[1]` writable entries.
+        unsafe {
+            output.write(0x1000);
+            output.add(count - 1).write(0x2000);
+        }
+        // SAFETY: the same slot and a smaller request reuse the allocation.
+        let again = unsafe { native_fsr_page_table_output(slot.as_mut_ptr(), 0x2c60) }.unwrap();
+        assert_eq!(again, output);
+        // SAFETY: values written above are in the requested range.
+        unsafe {
+            assert_eq!(*output, 0x1000);
+            assert_eq!(*output.add(count - 1), 0x2000);
+            dealloc(
+                output.cast(),
+                Layout::from_size_align(slot[1] * size_of::<usize>(), align_of::<usize>()).unwrap(),
+            );
+        }
     }
 
     #[test]

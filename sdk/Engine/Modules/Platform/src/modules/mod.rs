@@ -18,6 +18,7 @@ pub mod dsp;
 pub mod dstorage;
 #[cfg(windows)]
 pub mod files;
+pub mod fsr;
 pub mod gameinput;
 pub mod kernel;
 #[cfg(windows)]
@@ -50,6 +51,7 @@ pub(crate) fn all() -> Vec<HleModule> {
         xgameruntime::module(),
         gameinput::module(),
         d3d12x::module(),
+        fsr::module(),
         audio::module(),
         dsp::module(),
         xg::module(),

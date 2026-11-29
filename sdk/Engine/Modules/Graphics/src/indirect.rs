@@ -902,6 +902,45 @@ void main() {
             buffer.unwrap()
         }
 
+        /// CPU-mapped READBACK-heap buffer, as the host uses for GPU results.
+        fn read_back_buffer(&self, size: u64) -> (ID3D12Resource, *mut u8) {
+            let heap = D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_READBACK,
+                ..Default::default()
+            };
+            let desc = D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+                Width: size.max(4),
+                Height: 1,
+                DepthOrArraySize: 1,
+                MipLevels: 1,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+                ..Default::default()
+            };
+            let mut buffer: Option<ID3D12Resource> = None;
+            let mut data = std::ptr::null_mut();
+            // SAFETY: plain read-back creation and persistent mapping.
+            unsafe {
+                self.device
+                    .CreateCommittedResource(
+                        &heap,
+                        D3D12_HEAP_FLAG_NONE,
+                        &desc,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        None,
+                        &mut buffer,
+                    )
+                    .unwrap();
+                let buffer = buffer.unwrap();
+                buffer.Map(0, None, Some(&mut data)).unwrap();
+                (buffer, data.cast())
+            }
+        }
+
         fn signature(&self, kind: u32, stride: u32) -> ID3D12CommandSignature {
             let arg = D3D12_INDIRECT_ARGUMENT_DESC {
                 Type: D3D12_INDIRECT_ARGUMENT_TYPE(kind as i32),
@@ -1011,9 +1050,9 @@ void main() {
                 }
                 warp.list.SetComputeRootSignature(&compare.root);
                 warp.list.SetPipelineState(&compare.pso);
-                let constants = [0u32, 0, size as u32, PIECES, 0, mode];
+                let constants = [0u32, 0, size as u32, PIECES, 0, mode, PIECE as u32];
                 warp.list
-                    .SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+                    .SetComputeRoot32BitConstants(0, 7, constants.as_ptr().cast(), 0);
                 warp.list.SetComputeRootShaderResourceView(1, now_gpu);
                 warp.list.SetComputeRootUnorderedAccessView(2, hashes_gpu);
                 warp.list.SetComputeRootUnorderedAccessView(3, differs_gpu);
@@ -1047,6 +1086,54 @@ void main() {
         assert_eq!(run(&mut warp, 2), [0, 0, 0]);
     }
 
+    /// The same compare with the 16 KiB candidate: the shader must use the
+    /// piece size it is told, including on both sides of a piece boundary.
+    #[test]
+    fn warp_card_compare_honors_16_kib_pieces() {
+        let Some(mut warp) = WarpHarness::new() else {
+            return;
+        };
+        let compare = compile_cs(&warp.device, crate::host::CARD_COMPARE)
+            .expect("the card compare must compile on WARP");
+        const PIECE: usize = 16 << 10;
+        const PIECES: u32 = 5;
+        let size = PIECE * PIECES as usize;
+        let (_now, now_ptr, now_gpu) = warp.shared_buffer(size as u64);
+        let (_hashes, _, hashes_gpu) = warp.shared_buffer(16 * u64::from(PIECES));
+        let (_differs, differs_ptr, differs_gpu) = warp.shared_buffer(64);
+        let content: Vec<u8> = (0..size).map(|i| (i * 31 + i / 251) as u8).collect();
+        // SAFETY: the mapping holds `size` bytes.
+        unsafe { std::ptr::copy_nonoverlapping(content.as_ptr(), now_ptr, size) };
+        let run = |warp: &mut WarpHarness, mode: u32| -> [u32; 5] {
+            // SAFETY: our open list, live buffers, and the compare's root
+            // signature; the mappings hold what is read and written.
+            unsafe {
+                warp.list.SetComputeRootSignature(&compare.root);
+                warp.list.SetPipelineState(&compare.pso);
+                let constants = [0u32, 0, size as u32, PIECES, 0, mode, PIECE as u32];
+                warp.list
+                    .SetComputeRoot32BitConstants(0, 7, constants.as_ptr().cast(), 0);
+                warp.list.SetComputeRootShaderResourceView(1, now_gpu);
+                warp.list.SetComputeRootUnorderedAccessView(2, hashes_gpu);
+                warp.list.SetComputeRootUnorderedAccessView(3, differs_gpu);
+                warp.list.Dispatch(1, 1, 1);
+            }
+            warp.submit_and_wait();
+            // SAFETY: the mapping holds the five result dwords.
+            [0, 1, 2, 3, 4].map(|i| unsafe { differs_ptr.cast::<u32>().add(i).read_volatile() })
+        };
+        run(&mut warp, 0);
+        assert_eq!(run(&mut warp, 1), [0; 5]);
+        for (at, piece) in [(PIECE - 1, 0), (PIECE, 1), (size - 1, 4)] {
+            // SAFETY: each offset is inside the copy's mapping.
+            unsafe { now_ptr.add(at).write_volatile(content[at] ^ 0x40) };
+            let mut wanted = [0; 5];
+            wanted[piece] = 1;
+            assert_eq!(run(&mut warp, 2), wanted, "byte {at}");
+            assert_eq!(run(&mut warp, 1), [0; 5], "byte {at} was stored");
+        }
+    }
+
     /// The fetch inside flights (`crate::host::CARD_FETCH`), on the software
     /// adapter, in one list behind the compare as `Host::card_before`
     /// records it: each flagged piece takes a ticket and, while it is
@@ -1072,7 +1159,13 @@ void main() {
         let (_now, now_ptr, now_gpu) = warp.shared_buffer(size as u64);
         let (_hashes, _, hashes_gpu) = warp.shared_buffer(16 * u64::from(PIECES + 1));
         let (_differs, _, differs_gpu) = warp.shared_buffer(64);
-        let (_table, table_ptr, table_gpu) = warp.shared_buffer(4 + 64);
+        // The ticket table is device-local, exactly as in the host. Its
+        // entries cross to the CPU only through the read-back copy below.
+        let table = warp.default_uav(4 + 64);
+        // SAFETY: the live device-local table has a GPU virtual address.
+        let table_gpu = unsafe { table.GetGPUVirtualAddress() };
+        let (_tickets, tickets_ptr) = warp.read_back_buffer(4 + 64);
+        let (_zero, zero_ptr, _) = warp.shared_buffer(4);
         let slots = 1u32;
         let (_fetched, fetched_ptr, fetched_gpu) =
             warp.shared_buffer(INFLIGHT_SLOT * u64::from(slots));
@@ -1080,8 +1173,20 @@ void main() {
         // SAFETY: the mappings hold what is written.
         unsafe {
             std::ptr::copy_nonoverlapping(content.as_ptr(), now_ptr, size);
-            table_ptr.cast::<u32>().write_volatile(0);
+            zero_ptr.cast::<u32>().write_volatile(0);
+            warp.list.ResourceBarrier(&[transition(
+                &table,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            )]);
+            warp.list.CopyBufferRegion(&table, 0, &_zero, 0, 4);
+            warp.list.ResourceBarrier(&[transition(
+                &table,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+                D3D12_RESOURCE_STATE_COMMON,
+            )]);
         }
+        warp.submit_and_wait();
         let pieces = PIECES + 1;
         let run = |warp: &mut WarpHarness, mode: u32, landed: u32| -> Vec<u32> {
             // SAFETY: our open list, live buffers, the shaders' own root
@@ -1089,32 +1194,65 @@ void main() {
             unsafe {
                 warp.list.SetComputeRootSignature(&compare.root);
                 warp.list.SetPipelineState(&compare.pso);
-                let constants = [0u32, SKEW, size as u32, pieces, 0, mode];
+                let constants = [0u32, SKEW, size as u32, pieces, 0, mode, PIECE as u32];
                 warp.list
-                    .SetComputeRoot32BitConstants(0, 6, constants.as_ptr().cast(), 0);
+                    .SetComputeRoot32BitConstants(0, 7, constants.as_ptr().cast(), 0);
                 warp.list.SetComputeRootShaderResourceView(1, now_gpu);
                 warp.list.SetComputeRootUnorderedAccessView(2, hashes_gpu);
                 warp.list.SetComputeRootUnorderedAccessView(3, differs_gpu);
                 warp.list.Dispatch(1, 1, 1);
                 if mode == 2 {
                     warp.list.ResourceBarrier(&[uav_barrier()]);
+                    warp.list.ResourceBarrier(&[transition(
+                        &table,
+                        D3D12_RESOURCE_STATE_COMMON,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    )]);
                     warp.list.SetComputeRootSignature(&fetch.root);
                     warp.list.SetPipelineState(&fetch.pso);
-                    // Two groups for four pieces: the loop over pieces.
-                    let constants = [0u32, SKEW, size as u32, pieces, 0, landed, slots, 2];
+                    // Tickets first, one thread per compared piece.
+                    let take = [0u32, SKEW, size as u32, pieces, 0, landed, slots, 1, 0];
                     warp.list
-                        .SetComputeRoot32BitConstants(0, 8, constants.as_ptr().cast(), 0);
+                        .SetComputeRoot32BitConstants(0, 9, take.as_ptr().cast(), 0);
                     warp.list.SetComputeRootShaderResourceView(1, now_gpu);
                     warp.list.SetComputeRootUnorderedAccessView(2, differs_gpu);
                     warp.list.SetComputeRootUnorderedAccessView(3, table_gpu);
                     warp.list.SetComputeRootUnorderedAccessView(4, fetched_gpu);
-                    warp.list.Dispatch(2, 1, 1);
+                    warp.list.Dispatch(1, 1, 1);
+                    warp.list.ResourceBarrier(&[uav_barrier()]);
+                    warp.list.ResourceBarrier(&[transition(
+                        &table,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    )]);
+                    warp.list.CopyBufferRegion(&_tickets, 0, &table, 0, 4);
+                    warp.list.CopyBufferRegion(&_tickets, 4, &table, 4, 64);
+                    warp.list.ResourceBarrier(&[transition(
+                        &table,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    )]);
+                    // Then the bytes: four pieces to a group, with no group
+                    // barrier inside the copy pass.
+                    let copy = [0u32, SKEW, size as u32, pieces, 0, landed, slots, 1, 1];
+                    warp.list
+                        .SetComputeRoot32BitConstants(0, 9, copy.as_ptr().cast(), 0);
+                    warp.list.SetComputeRootShaderResourceView(1, now_gpu);
+                    warp.list.SetComputeRootUnorderedAccessView(2, differs_gpu);
+                    warp.list.SetComputeRootUnorderedAccessView(3, table_gpu);
+                    warp.list.SetComputeRootUnorderedAccessView(4, fetched_gpu);
+                    warp.list.Dispatch(1, 1, 1);
+                    warp.list.ResourceBarrier(&[transition(
+                        &table,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COMMON,
+                    )]);
                 }
             }
             warp.submit_and_wait();
-            // SAFETY: as above.
+            // SAFETY: the read-back holds this plan's ticket entries.
             (0..=pieces as usize)
-                .map(|i| unsafe { table_ptr.cast::<u32>().add(i).read_volatile() })
+                .map(|i| unsafe { tickets_ptr.cast::<u32>().add(i).read_volatile() })
                 .collect()
         };
         // SAFETY (each): inside the mapping of the copy.

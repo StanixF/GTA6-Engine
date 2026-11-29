@@ -1,8 +1,10 @@
 //! DXIL emission (decision 0003, step 3): a console vertex, pixel, compute
 //! or mesh shader as a PC DXIL container (SM 6.6) that host D3D12 accepts.
-//! Compute shaders keep the console's thread-group size; one that depends
-//! on the lane layout (cross-lane operations) declares the console's wave
-//! size (`WaveSize`), so the host device must support it.
+//! Compute shaders keep the console's thread-group size, except for the
+//! measured `GTA6_COMPUTE_GROUP64` candidate: one known 32-thread program
+//! becomes two adjacent groups of 64, with the host dispatching half as many.
+//! A program that depends on the lane layout (cross-lane operations) declares
+//! the console's wave size (`WaveSize`), so the host device must support it.
 //!
 //! What the host binds for a translated shader ([`HostShader`]):
 //!
@@ -322,12 +324,62 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     }
 }
 
+/// The container digest of the title's 57,600-by-32 world-grid compute.
+/// Its global thread id is `groupId.x * 32 + threadIdInGroup`; it has no
+/// group-shared memory or barrier. Adjacent 32-thread groups can therefore
+/// be emitted as one 64-thread group without changing a thread's id.
+const GROUP64_DIGEST: [u8; 16] = [
+    0x97, 0xa2, 0xf1, 0x2b, 0x45, 0x83, 0x05, 0x78, 0xfe, 0x99, 0x02, 0x88, 0x69, 0xee, 0x60, 0xde,
+];
+
+fn compute_group64() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_COMPUTE_GROUP64").is_some_and(|v| v == "1"))
+}
+
+fn is_group64_program(c: &Container, native: &NativeProgram) -> bool {
+    compute_group64()
+        && c.digest == GROUP64_DIGEST
+        && native.stage == HwStage::Cs
+        && matches!(
+            &native.io,
+            crate::native::StageIo::Cs(cs) if cs.threads == [32, 1, 1]
+        )
+}
+
+/// How many original x groups one translated group replaces. The host uses
+/// this beside [`translate`]: changing `numthreads` alone would leave half
+/// the global thread ids uncovered. One means the console shape is kept.
+pub fn compute_dispatch_divisor(container: &[u8]) -> u32 {
+    if !compute_group64() {
+        return 1;
+    }
+    let Ok(c) = Container::parse(container) else {
+        return 1;
+    };
+    if c.digest != GROUP64_DIGEST {
+        return 1;
+    }
+    let Ok(programs) = c
+        .part(FourCC::DXIL)
+        .ok_or(crate::ShaderError::Malformed("no DXIL part"))
+        .and_then(|part| crate::native_programs(part.data))
+    else {
+        return 1;
+    };
+    if programs.iter().any(|p| is_group64_program(&c, p)) {
+        2
+    } else {
+        1
+    }
+}
+
 fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
         .ok_or(ShaderError::Malformed("no DXIL part"))?;
-    let native = crate::native_programs(dxil.data)?
+    let mut native = crate::native_programs(dxil.data)?
         .into_iter()
         .find(|p| {
             matches!(
@@ -339,6 +391,11 @@ fn translate_plain(container: &[u8]) -> Result<HostShader, ShaderError> {
             offset: 0,
             what: "a container without a vertex, pixel, compute or mesh program",
         })?;
+    if is_group64_program(&c, &native)
+        && let crate::native::StageIo::Cs(cs) = &mut native.io
+    {
+        cs.threads = [64, 1, 1];
+    }
     let p = crate::spill::build(&native)?;
     // Structurisation first: tracing per-lane descriptors needs it (its
     // failure is reported after the earlier stages').
@@ -703,6 +760,16 @@ fn emit_program(
         }
         _ => 0,
     };
+    let group_x_scale = if compute_group64()
+        && c.digest == GROUP64_DIGEST
+        && matches!(
+            &native.io,
+            crate::native::StageIo::Cs(cs) if cs.threads == [64, 1, 1]
+        ) {
+        2
+    } else {
+        1
+    };
     let l = lower::lower(&lower::Parts {
         native,
         p,
@@ -713,6 +780,7 @@ fn emit_program(
         outputs,
         prims,
         mesh_stride,
+        group_x_scale,
     })?;
     let wave_size = l.wave_size;
     let shader = HostShader {
@@ -1416,6 +1484,7 @@ mod tests {
             outputs: Vec::new(),
             prims: Vec::new(),
             mesh_stride: 0,
+            group_x_scale: 1,
         })
         .unwrap();
         let mut dxil = l.dxil;

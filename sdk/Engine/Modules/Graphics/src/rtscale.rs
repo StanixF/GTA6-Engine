@@ -11,10 +11,10 @@
 //! all drawn, on a smaller grid; the present stretches the result to the
 //! window, as it already does for a 16:9 source on a 21:9 screen.
 //!
-//! `GTA6_RT_SCALE` is the divisor: 2 by default — every eligible target at
-//! half a side, a quarter of the texels — and `1` puts every target back at
-//! the title's size; `3` and `4` go further. Nothing else changes about a
-//! frame: no format, no sample count, no mip count.
+//! `GTA6_RT_SCALE` is the divisor: 1 by default, which keeps every eligible
+//! target at the title's own resolution; `2` puts every eligible target at
+//! half a side, a quarter of the texels; `3` and `4` go further. Nothing else
+//! changes about a frame: no format, no sample count, no mip count.
 //!
 //! A copy the title records *inside* one of these textures names its pixels
 //! through the grids of the two ends, and `list::copy_texture_region` works
@@ -28,34 +28,17 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 
-/// The divisor asked for: 2 by default (each eligible target at half a
-/// side — measured in game: the card's lists 205 to 43-140 ms at ~4 700
-/// draws, the frame 311 to 269 ms median, no change to the picture); a
-/// `GTA6_RT_SCALE=1` puts every target back at the title's size. Both
-/// spellings work - a multiplier of the title's grid (`0,5` = half the sides,
-/// `0,25` = a quarter) or a plain divisor (`1`, `2`, `3`, `4`) - because the
-/// plan was written in multipliers and the code thinks in divisors.
+/// The divisor asked for: 1 by default, so the title's targets keep their
+/// full resolution. `GTA6_RT_SCALE=2` makes each eligible target half a side
+/// (a quarter of the texels). Both spellings work - a multiplier of the
+/// title's grid (`0,5` = half the sides, `0,25` = a quarter) or a plain
+/// divisor (`1`, `2`, `3`, `4`) - because the plan was written in multipliers
+/// and the code thinks in divisors.
 pub(crate) fn factor() -> u32 {
     static ON: OnceLock<u32> = OnceLock::new();
     *ON.get_or_init(|| {
-        let asked = std::env::var("GTA6_RT_SCALE")
-            .ok()
-            .map(|v| v.trim().replace(',', "."));
-        // "0.5" halves the sides: the divisor is its reciprocal. A value
-        // between 0 and 1 that is not a clean reciprocal still lands on the
-        // closest divisor, and anything else leaves the title's grid alone.
-        let factor = match asked.as_deref().and_then(|v| v.parse::<f64>().ok()) {
-            Some(scale) if (0.0..1.0).contains(&scale) => (1.0 / scale).round() as u32,
-            Some(whole) => whole as u32,
-            // The older integer spelling, kept working.
-            None => asked
-                .as_deref()
-                .and_then(|v| v.parse::<u32>().ok())
-                // The shipped default: half a side (the measured state of
-                // README 6.2 undecies).
-                .unwrap_or(2),
-        }
-        .clamp(1, 4);
+        let asked = std::env::var("GTA6_RT_SCALE").ok();
+        let factor = requested_factor(asked.as_deref());
         if factor != 1 {
             let (cap_w, cap_h) = caps();
             tracing::info!(
@@ -67,6 +50,23 @@ pub(crate) fn factor() -> u32 {
         }
         factor
     })
+}
+
+/// The requested divisor without the process-wide cache, so the native
+/// resolution default and both accepted spellings can be tested directly.
+fn requested_factor(asked: Option<&str>) -> u32 {
+    let asked = asked.map(|v| v.trim().replace(',', "."));
+    let asked = asked.as_deref();
+    // "0.5" halves the sides: the divisor is its reciprocal. A value
+    // between 0 and 1 that is not a clean reciprocal still lands on the
+    // closest divisor, and anything else leaves the title's grid alone.
+    let factor = match asked.and_then(|v| v.parse::<f64>().ok()) {
+        Some(scale) if (0.0..1.0).contains(&scale) => (1.0 / scale).round() as u32,
+        Some(whole) => whole as u32,
+        // The older integer spelling, kept working.
+        None => asked.and_then(|v| v.parse::<u32>().ok()).unwrap_or(1),
+    };
+    factor.clamp(1, 4)
 }
 
 /// `GTA6_RT_SCALE_WIDTH` / `_HEIGHT`: a ceiling in texels the divisor alone
@@ -375,7 +375,20 @@ pub(crate) fn census(width: u64, height: u32, flags: u32, samples: u32, texels: 
 
 #[cfg(test)]
 mod tests {
-    use super::{bound_factor, eligible, forget, note, of, rect, shape, viewport};
+    use super::{
+        bound_factor, eligible, forget, note, of, rect, requested_factor, shape, viewport,
+    };
+
+    #[test]
+    fn the_default_keeps_the_title_grid_and_scaling_stays_opt_in() {
+        assert_eq!(requested_factor(None), 1, "native resolution by default");
+        assert_eq!(requested_factor(Some("1")), 1);
+        assert_eq!(requested_factor(Some("2")), 2);
+        assert_eq!(requested_factor(Some("0.5")), 2);
+        assert_eq!(requested_factor(Some("0,25")), 4);
+        assert_eq!(requested_factor(Some("0.125")), 4, "the divisor is capped");
+        assert_eq!(requested_factor(Some("not a number")), 1);
+    }
 
     #[test]
     fn only_big_single_sample_targets_are_shrunk() {

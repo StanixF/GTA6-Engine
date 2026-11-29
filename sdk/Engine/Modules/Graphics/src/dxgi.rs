@@ -219,11 +219,28 @@ struct Mode {
 }
 const _: () = assert!(size_of::<Mode>() == 32);
 
+/// The primary display's current mode in physical pixels. Win32 monitor and
+/// window rectangles are virtualized by DPI on this host; `DEVMODEW` is not.
+fn physical_display_size() -> Option<(u32, u32)> {
+    use windows::Win32::Graphics::Gdi::{DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW};
+
+    let mut mode = DEVMODEW {
+        dmSize: size_of::<DEVMODEW>() as u16,
+        ..Default::default()
+    };
+    // SAFETY: `mode` is a correctly sized DEVMODEW and the call only fills it.
+    if unsafe { EnumDisplaySettingsW(None, ENUM_CURRENT_SETTINGS, &mut mode) }.as_bool() {
+        Some((mode.dmPelsWidth, mode.dmPelsHeight))
+    } else {
+        None
+    }
+}
+
 /// The size of the display the console reports: `GTA6_DISPLAY_MODE=WxH`
 /// if set (as a console reports the television it is plugged into: a
-/// Series X on a 1080p set lists a 1080p mode), else the host screen's
-/// own size, so the title renders for the real display — a full screen
-/// with neither bars nor stretching.
+/// Series X on a 1080p set lists a 1080p mode), else the primary display's
+/// physical mode, so DPI scaling cannot make a 4K panel look like a smaller
+/// display to the title.
 fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
@@ -231,21 +248,29 @@ fn display_size() -> (u32, u32) {
             let (w, h) = v.trim().split_once(['x', 'X'])?;
             Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
         });
-        let size = match asked {
-            Some((w, h)) if (640..=7680).contains(&w) && (360..=4320).contains(&h) => (w, h),
-            _ => {
-                let screen = crate::host::screen_rect();
-                let (w, h) = (screen.right.max(0) as u32, screen.bottom.max(0) as u32);
-                if (640..=7680).contains(&w) && (360..=4320).contains(&h) {
-                    (w, h)
-                } else {
-                    (3840, 2160)
+        let usable = |w: u32, h: u32| (640..=7680).contains(&w) && (360..=4320).contains(&h);
+        let (size, source) = match asked {
+            Some((w, h)) if usable(w, h) => ((w, h), "GTA6_DISPLAY_MODE"),
+            _ => match physical_display_size().filter(|&(w, h)| usable(w, h)) {
+                Some(size) => (size, "physical display mode"),
+                None => {
+                    let screen = crate::host::screen_rect();
+                    let logical = (
+                        (screen.right - screen.left).max(0) as u32,
+                        (screen.bottom - screen.top).max(0) as u32,
+                    );
+                    if usable(logical.0, logical.1) {
+                        (logical, "monitor bounds fallback")
+                    } else {
+                        ((3840, 2160), "4K fallback")
+                    }
                 }
-            }
+            },
         };
         tracing::info!(
             width = size.0,
             height = size.1,
+            source,
             "display mode reported to the title"
         );
         size
@@ -313,6 +338,13 @@ mod tests {
     type Get = extern "system" fn(This, *mut This) -> HRESULT;
     type Indexed = extern "system" fn(This, u32, *mut This) -> HRESULT;
     type Describe = extern "system" fn(This, *mut AdapterDescription) -> HRESULT;
+
+    #[test]
+    fn primary_display_mode_is_physical_and_usable() {
+        let (width, height) = physical_display_size().expect("the primary display has a mode");
+        assert!((640..=7680).contains(&width));
+        assert!((360..=4320).contains(&height));
+    }
 
     /// Minecraft's startup: device → DXGI device (newest first) → adapter →
     /// description, factory, first output.
