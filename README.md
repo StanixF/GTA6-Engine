@@ -1625,6 +1625,32 @@ fondateur ; le levier est mesuré, journalisé, et à un mot de lui. **Ce qu'il 
 à ÷2 est à ~240 ms, soit encore **3,6 fois au-dessus des 67 ms** — le diviseur seul n'atteint pas la cible, et comme il
 réduit d'un tiers notre propre trafic mémoire, **la tâche #35 doit être mesurée dans ce régime avant toute décision**.
 
+**Le ÷4 est joué, et il dit où est le mur (29/11, 16:58-17:03).** Course `20261129-165815-echelle-quatre-netrete-r49`
+(÷4, 300 s, trois captures, `factor=4` confirmé au journal, plafond accepté par `requested_factor` qui borne à 4) :
+**230,0 ms médians sur 32 lectures tenues** (min 197,7), **encore zéro image à 67 ms ou moins**. Les trois régimes côte
+à côte, même recette de touches, bandes ≥ 2 000 draws :
+
+| | ÷1 (38 lectures) | ÷2 (36) | ÷4 (32) |
+| --- | ---: | ---: | ---: |
+| frame | 310,8 | 239,4 | **230,0** |
+| préparation | 188,4 | 146,6 | **154,7** |
+| copies | 117,7 ms / 135,2 Mo | 93,2 / 107,5 | 95,7 / **104,3** |
+| textures | 61,5 ms / 140,4 Mo | 53,4 / 138,6 | 55,7 / **139,8** |
+| copie de retour | 85,1 ms / 74,1 Mo | 56,5 / 56,1 | 54,2 / **49,0** |
+| carte | 88,8 | 67,3 | **42,7** |
+| draws | 4 978 | 4 906 | 4 940 |
+
+**La carte continue de payer (88,8 → 67,3 → 42,7 ms, seize fois moins de texels), mais la frame s'arrête de descendre
+à ÷2 : 239,4 → 230,0 ms, soit 9,4 ms pour encore quatre fois moins de pixels.** La préparation, elle, **remonte**
+(146,6 → 154,7 ms). Preuve que le trafic qui reste n'est pas proportionnel aux pixels : les copies ne perdent que
+23 % d'octets entre ÷1 et ÷4 (135,2 → 104,3 Mo) et **le volume de textures ne bouge pas du tout** (140,4 → 139,8 Mo).
+**Le mur des 67 ms n'est donc pas la carte : c'est notre préparation par dessin et par ressource** — les ~21 000
+rafraîchissements et ~4 900 liaisons par image de la baseline — qui coûtait ~24,7 µs par record le 27/11 et ne se
+réduit pas en baissant la résolution. **Le ÷4 est regardé et refusé comme défaut** : la silhouette devient une masse
+tachetée, le ciel dégrade en bandes, le grillage revient en losanges grossiers — pour 9,4 ms. **Conséquence de
+plan :** le diviseur est à son rendement maximal (−23 % entre ÷1 et ÷2, −3,9 % de ÷2 à ÷4) ; toute la route restante
+passe par les tâches #35, #18 et #29, et une frame à ÷2 ne peut plus descendre sous ~150 ms sans les réduire.
+
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
 **notre propre copie** — un tiers des appels et la moitié du temps sur toute la course, **davantage en jeu**

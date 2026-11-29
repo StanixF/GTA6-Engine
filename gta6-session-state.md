@@ -152,7 +152,10 @@
    frame posée 310,8 → 239,4 ms (−23,0 %) à draws égaux, préparation 188,4 → 146,6, copies 117,7 ms/135,2 Mo →
    93,2/107,5, copie retour 85,1/74,1 → 56,5/56,1, carte 88,8 → 67,3 ; zéro incohérence signalée, zéro panique,
    32 calculs restent à la grille du titre.** Course de contrôle à ÷2 avec images (`…-echelle-deux-netrete-r48`) :
-   247,9 ms médians, **0 image à ≤ 67 ms**. **Coût visuel constaté à l'œil : grillage de la fenêtre fondu, mèches de
+   247,9 ms médians, **0 image à ≤ 67 ms**. **÷4 joué aussi (`…-echelle-quatre-netrete-r49`, `factor=4` confirmé) :
+   230,0 ms médians, soit 9,4 ms de mieux pour 4× moins de pixels ; la carte continue de payer (88,8 → 67,3 → 42,7 ms)
+   mais la préparation remonte (146,6 → 154,7) et le volume de textures ne bouge pas (140,4 → 139,8 Mo). Le mur n'est
+   donc pas la carte : c'est notre trafic par dessin et par ressource (#35, #18, #29).** **Coût visuel constaté à l'œil : grillage de la fenêtre fondu, mèches de
    cheveux en masse granuleuse ; invites et texte intacts.** **Le défaut reste donc ÷1** — l'acceptation dit « RT_SCALE
    libre », mais c'est un retrait visuel et il attend le mot du fondateur. Prochaine mesure : le même balayage à ÷4
    (avec images), puis la cible n°1 dans ce régime. **Image posée du même binaire**
