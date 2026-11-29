@@ -148,7 +148,14 @@
    journal d'erreurs identique, et **fidélité vérifiée sur la carte** (course avec `GTA6_INDIRECT_WINDOW_CHECK=1` :
    800 145 dessins servis d'une fenêtre re-clampés et comparés, **0 désaccord**, mais 363,5 ms — le vérificateur
    mange le gain et reste éteint). **Les fenêtres sont donc passées allumées par défaut** (`=0`/`off` pour éteindre).
-   Reste `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33). **Image posée du même binaire**
+   **Tâche #33 rendue (paire `pair-r45-rtscale-held.ps1`, 16:38-16:50, sur le binaire joué) : à `GTA6_RT_SCALE=2`,
+   frame posée 310,8 → 239,4 ms (−23,0 %) à draws égaux, préparation 188,4 → 146,6, copies 117,7 ms/135,2 Mo →
+   93,2/107,5, copie retour 85,1/74,1 → 56,5/56,1, carte 88,8 → 67,3 ; zéro incohérence signalée, zéro panique,
+   32 calculs restent à la grille du titre.** Course de contrôle à ÷2 avec images (`…-echelle-deux-netrete-r48`) :
+   247,9 ms médians, **0 image à ≤ 67 ms**. **Coût visuel constaté à l'œil : grillage de la fenêtre fondu, mèches de
+   cheveux en masse granuleuse ; invites et texte intacts.** **Le défaut reste donc ÷1** — l'acceptation dit « RT_SCALE
+   libre », mais c'est un retrait visuel et il attend le mot du fondateur. Prochaine mesure : le même balayage à ÷4
+   (avec images), puis la cible n°1 dans ce régime. **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

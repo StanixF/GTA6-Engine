@@ -100,7 +100,7 @@ prennent le pas sur le fichier. Sans `GTA6.toml`, le lancement direct cherche au
 | Variable | Effet | Statut |
 | --- | --- | --- |
 | `GTA6_NO_FPS_LIMIT` | Lève la limite Xbox d'origine pour mesurer le plafond réel. Ne réécrit pas les réglages du titre. | Commutateur de mesure, pas un levier de performance. |
-| `GTA6_RT_SCALE` | `1` par défaut, aucune cible réduite. `2` fabrique les grandes cibles éligibles à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | Réduction interne opt-in. Le facteur `1` conserve la grille du titre ; les facteurs supérieurs restent à valider en jeu. |
+| `GTA6_RT_SCALE` | `1` par défaut, aucune cible réduite. `2` fabrique les grandes cibles éligibles à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | Réduction interne opt-in. **Validé en jeu le 29/11 sur le binaire joué : à `2`, frame posée 310,8 → 239,4 ms (−23,0 %) à draws égaux, tous postes réduits, zéro incohérence signalée — mais le grillage fin et les mèches se perdent, donc le défaut reste `1` et le passage à `2` attend le mot du fondateur.** |
 | `GTA6_JOURNAL_SHARED` | `1` permet aux lectures du journal de write-watch de partager le verrou ; `0` conserve le verrou exclusif. Les demandes au noyau, les replis de garde et les mutations restent exclusifs. | **Gravé à `1` depuis le 29/11.** Gain apparié mesuré en 4K : −4,49 % du temps de frame (326,70 → 312,05 ms médiane), suffisant pour être gardé, insuffisant pour atteindre 67 ms. |
 | `GTA6_RENDER_SCALE` | Réécrit l'immédiat du plancher de résolution dynamique du titre (`0,6666667` livré) pour que la scène soit ombrée plus bas, sans toucher au format, à l'échantillonnage, ni à l'étirement hôte. | **Mesuré perdant, laissé éteint.** À `0,5` la grille passe bien de 2560×1440 à 1920×1080 (−43,75 % de texels) et la frame médiane en jeu monte de 262,4 à 500,8 ms. Détail : `render-scale.md`. |
 | `GTA6_XMEM_METER=1` | Décompose le temps d'un remappage de mémoire du titre : les appels Windows (couper le placeholder, montrer la section, commiter, **rendre les vues d'avant**), notre listing de pages, et la prévention du côté GPU. Compte les vues rendues, les pages désinscrites, les demandes page par page, dit si la plage arrivait déjà committée, et tient cinq jauges : **vues mappées et pages tenues maintenant, pages rendues depuis le dernier rapport, appels qui portaient déjà juste** (la vue **couvrante**, pas celle clée sur l'adresse), **et la part qui vient de notre propre copie de pages** avec ce que la destination montrait déjà. Rapport toutes les 64 demandes. | Instrument de mesure, sans effet sur le rendu. Ce qu'il a donné : section 6.2 nonagesimus quartus decimus (29/11) — la moitié du temps est notre copie, pas le titre, et **davantage en scène posée qu'au chargement** (croisement des horodatages, `sdk/Tools/perf/remap-phases.py`). |
@@ -1598,6 +1598,32 @@ joué est bien dans le régime des fenêtres allumées** (289-303 ms), pas dans 
 260 s montre l'**état jouable** avec les invites françaises « Se déplacer / Bouger la caméra ». **Et zéro image à
 67 ms ou moins dans cette bande : la cible des 15 fps n'est pas encore atteinte** — le gain est réel, la route
 restante est le mouvement de mémoire de `refresh_once` (tâche #35).
+
+**Le diviseur de cibles rend son verdict en scène posée : −23,0 %, et il se voit (29/11, 16:38-16:56).** Paire
+appariée sur le binaire joué (`pair-r45-rtscale-held.ps1`, 360 s chacun, une seule variable `GTA6_RT_SCALE`, clones de
+sauvegarde séparés, même recette de touches) : bande à ≥ 2 000 draws, **38 lectures à ÷1 contre 36 à ÷2** —
+frame **310,8 → 239,4 ms (−71,4 ms, −23,0 %)** à draws quasi égaux (4 978 contre 4 906). **Tous les postes paient en
+même temps** : préparation 188,4 → 146,6 ms, copies 117,7 ms/135,2 Mo → 93,2 ms/107,5 Mo, copie de retour
+85,1 ms/74,1 Mo → 56,5 ms/56,1 Mo, carte 88,8 → 67,3 ms. C'est le premier levier mesuré sur le binaire joué qui
+réduit aussi notre mouvement de mémoire — il réduit les pixels que nous déplaçons. Le journal confirme que le levier a
+agi (`render targets made smaller … factor=2`, chaîne de mip coupée) et **aucune incohérence de rendu n'est signalée** :
+zéro « a pass writes a target the scale never shrank », zéro « two grids », zéro panique, 260 refus du pilote à ÷1
+contre 267 à ÷2 (même ordre, le mesh `0x80070057` est présent des deux côtés). Seuls **32 calculs restent dimensionnés
+comme la grille du titre** à ÷2 — non accélérés, mais corrects. Course de contrôle à ÷2 avec images
+(`20261129-165107-echelle-deux-netrete-r48`, 300 s) : **247,9 ms médians sur 30 lectures tenues**, cohérent avec la
+paire, et **zéro image à 67 ms ou moins**.
+
+**Ce que le diviseur coûte à l'image, regardé et mesuré.** Les trois captures de ÷1 (150/240/320 s) contre les trois de
+÷2 (170/250/295 s) montrent la même cellule : à ÷2 **les mèches de cheveux deviennent une masse sombre granuleuse** et
+**le grillage de la fenêtre disparaît** (fusionné en un bloc clair bruité) ; le texte des invites reste net (il est
+dessiné sur la grille du titre, pas sur les cibles réduites), et les rectangles périmés du mur de gauche sont là des
+deux côtés. Coupe grossière d'énergie haute fréquence sur les images : 1,50 / 1,435 (÷1, 240 s) contre 0,918 / 0,926
+(÷2, 250 s), variance laplacienne 113,4 contre 98,8 — **mais les deux instants ne montrent pas le même cadrage, donc
+ce chiffre accompagne l'œil, il ne le remplace pas**. **Décision : le défaut reste à ÷1.** L'acceptation dit « RT_SCALE
+libre », donc le diviseur est autorisé, mais le retirer visuellement est un choix de qualité qui attend le mot du
+fondateur ; le levier est mesuré, journalisé, et à un mot de lui. **Ce qu'il faut en retenir pour la suite :** la frame
+à ÷2 est à ~240 ms, soit encore **3,6 fois au-dessus des 67 ms** — le diviseur seul n'atteint pas la cible, et comme il
+réduit d'un tiers notre propre trafic mémoire, **la tâche #35 doit être mesurée dans ce régime avant toute décision**.
 
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
