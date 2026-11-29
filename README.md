@@ -103,6 +103,7 @@ prennent le pas sur le fichier. Sans `GTA6.toml`, le lancement direct cherche au
 | `GTA6_RT_SCALE` | `1` par défaut, aucune cible réduite. `2` fabrique les grandes cibles éligibles à la moitié de la largeur et de la hauteur, et divise viewports et rectangles d'écrêtage. | Réduction interne opt-in. Le facteur `1` conserve la grille du titre ; les facteurs supérieurs restent à valider en jeu. |
 | `GTA6_JOURNAL_SHARED` | `1` permet aux lectures du journal de write-watch de partager le verrou ; `0` conserve le verrou exclusif. Les demandes au noyau, les replis de garde et les mutations restent exclusifs. | **Gravé à `1` depuis le 29/11.** Gain apparié mesuré en 4K : −4,49 % du temps de frame (326,70 → 312,05 ms médiane), suffisant pour être gardé, insuffisant pour atteindre 67 ms. |
 | `GTA6_RENDER_SCALE` | Réécrit l'immédiat du plancher de résolution dynamique du titre (`0,6666667` livré) pour que la scène soit ombrée plus bas, sans toucher au format, à l'échantillonnage, ni à l'étirement hôte. | **Mesuré perdant, laissé éteint.** À `0,5` la grille passe bien de 2560×1440 à 1920×1080 (−43,75 % de texels) et la frame médiane en jeu monte de 262,4 à 500,8 ms. Détail : `render-scale.md`. |
+| `GTA6_XMEM_METER=1` | Décompose le temps d'un remappage de mémoire du titre : les appels Windows (couper le placeholder, montrer la section, commiter, **rendre les vues d'avant**), notre listing de pages, et la prévention du côté GPU. Compte les vues rendues, les pages désinscrites, les demandes page par page, dit si la plage arrivait déjà committée, et tient cinq jauges : **vues mappées et pages tenues maintenant, pages rendues depuis le dernier rapport, appels qui portaient déjà juste** (la vue **couvrante**, pas celle clée sur l'adresse), **et la part qui vient de notre propre copie de pages** avec ce que la destination montrait déjà. Rapport toutes les 64 demandes. | Instrument de mesure, sans effet sur le rendu. Ce qu'il a donné : section 6.2 nonagesimus quartus (29/11) — dont le fait que la moitié du temps est notre copie, pas le titre. |
 
 Le jeu livré n'attend aucune de ces saisies : `apply_play_defaults`
 (`sdk/Engine/Main/src/main.rs`) pose avant toute chose
@@ -1390,6 +1391,107 @@ aucune cible. Plusieurs cibles internes sont toutefois observées à 2560×1440,
 1920×1088 ou 2048×2048 : la sortie présentée est 4K, mais le rendu intégral de
 toutes les passes internes en 4K n'est pas encore prouvé.
 
+### 6.2 nonagesimus quartus Le remappage démonté appel par appel, et le mur qui reste (29/11)
+
+La ligne de frame ne disait que le total (`remapping: 69 appels 190,8 ms`). `GTA6_XMEM_METER=1`
+le démonte maintenant appel par appel, et le démontage change le diagnostic. Course `…-xmem-split-jeu-r33a`
+(binaire `d20de0f52f05c44a…`, 5 121 lots, 327 744 appels) :
+
+| Part d'un remappage | Temps sur la course | Pour un appel |
+| --- | ---: | ---: |
+| **Tout l'appel** | **141,1 s** | **431 µs** |
+| Appels Windows (adresse + vues) | 136,6 s (96,8 %) | 417 µs |
+| — rendre les vues d'avant (`UnmapViewOfFile2`) | **77,5 s (54,9 %)** | 236 µs |
+| — montrer la section (`MapViewOfFile3`) | 55,3 s (39,2 %) | 169 µs |
+| — couper le placeholder (`VirtualFree`) | 3,5 s (2,5 %) | 11 µs |
+| — commiter (`VirtualAlloc`) | 0,3 s | 1 µs |
+| Notre listing de pages | 0,1 s | 0,4 µs |
+| Prévenir le côté GPU | 1,9 s | 6 µs |
+
+Le plus gros morceau n'était pas nommé : c'est **rendre la vue d'avant**, et il est prouvé par la
+corrélation au nombre de vues reprises. Les 3 224 lots qui n'avaient aucune vue à reprendre (206 336 appels)
+ne perdent que **2 µs par appel** hors `MapViewOfFile3` — le sondage du compteur ne fausse donc rien — pendant
+que les 1 897 lots qui en reprennent (121 408 appels, 128 663 vues) perdent **634 µs par appel, soit 598 µs par
+vue rendue**. Deux régimes, pas un : 3 992 lots légers à 51 µs l'appel, 1 129 lots lourds à 1 772 µs dont
+1 012 µs de vues rendues. Le plus large des appels est de 64 Kio dans 93 % des rapports (un appel = une page) ;
+les 353 autres montent jusqu'à 6,1 Go pour la réservation de démarrage et 4,1 MiB au percentile 99. Notre
+listing et la prévention du côté GPU réunis font 1,4 %.
+
+**Ce n'est pas une fuite de notre côté, et le titre ne rend rien.** « MB libres » descend de 43 134 à
+30 566 (r33a), 43 583 à 31 127 (r32a), 44 337 à 30 525 (r31a) : le même plateau vers 30 500 dans les trois
+courses, soit ~12,5 Go que le titre remplit et garde. Les jauges ajoutées au compteur le disent en nombres
+(`…-preflight-meter-avec-jauges-r35b`) : **122 899 vues mappées, 114 096 pages tenues (≈7,1 Go), 0 page rendue
+depuis le dernier rapport**. Les numéros de pages montent et ne servent jamais deux fois. `XMemFreePhysicalPages`
+ne fait que rayer l'inscription, sans défaire les vues : désamorcer là ne reprendrait rien, puisque le titre
+conserve son pool.
+
+**La première porte a été mesurée avec une sonde aveugle, et le faux verdict a été retiré.** Course
+`…-remappage-evitable-jeu-r36a` (binaire `44578f7402eb9480…`, 5 800 rapports, 371 200 appels) : **zéro** appel
+« tombait déjà juste » sur 371 200 — invraisemblable, donc traité comme un faux négatif et non comme un résultat.
+La sonde cherchait `views.get(&base)`, c'est-à-dire une vue **clée sur l'adresse demandée**, alors qu'une map
+groupie pose une vue sur beaucoup de pages et que nos copies en posent une par page : l'adresse d'un remappage
+est rarement le début de sa vue. Le contrôle ajouté l'a prouvé (`…-control-remap-deja-juste-r37a`, 248 256 appels :
+`at_base` encore 0 pendant que 42 % des appels renvoyaient une vue). La sonde lit maintenant la vue **couvrante**,
+comme le fait déjà `unmap`, et le test `a_remapping_of_the_same_pages_is_recognised` la vérifie sur la forme réelle
+— une adresse au milieu d'une vue plus longue. **Rien n'a été conclu sur le zéro de r36a.**
+
+**Avec la sonde corrigée, un fait nouveau : la moitié du temps est notre copie, pas le titre.** Course
+`…-sonde-corrigée-appelants-r38a` (binaire `1e02372296a38279…`, 438 464 appels, 184 212 vues rendues, tout à
+29,0 s dont 23,7 s d'appels Windows) : `map_alias` — notre copie des mappings de pages, appelée par
+`copy_page_mappings` (`Modules/Graphics/src/queue.rs:1567`) — fait **173 914 appels = 39,7 % des appels pour
+14,5 s = 50,1 % du temps de remappage**. En jeu, scène posée : frame **313,0 ms**, `remapping:` **631 appels /
+108,1 ms**, 2 816 draws. R39a (`…-copie-de-pages-deja-faite-r39a`, binaire `6cfad2c8dd6529b9…`, 358 336 appels)
+retrouve le même régime : **118 383 appels d'alias = 33,0 % des appels, 15,8 s sur 35,9 s = 44,1 %**, et
+**16,8 s (46,8 %) de « rendre les vues d'avant »** — reprise qui ne peut pas venir du titre puisque `at_base` y
+est encore 0 : ses appels remappent des adresses qui ne montrent rien. Le démontage de vue vit donc dans notre copie.
+
+**L'instrument ne fabrique pas ce coût.** R34a, compteur **éteint**, donne en médiane `remapping: 341 appels
+162,2 ms` à 3 033 draws. Sans instrumentation les courses disent 415 appels / 255,2 ms (r26), 319 / 308,2 (r29),
+311 / 306,1 (r17), 187 / 198,9 (r31b), 50 / 165,8 (r33a) : les 108-190 ms par frame sont réels.
+
+**Ce qui reste à prouver, et où.** R39a posait la question « notre copie redemande-t-elle ce que la destination
+montre déjà ? » : réponse 0 sur 118 383 appels — mais ce run n'a jamais posé la scène (draws médian 11, maximum
+749, les touches n'ont pas mis le jeu en course à temps). La paire appariée r40a/r40b, elle, atteint la scène posée
+(jusqu'à 3 853 draws) et rend le même 0 : **notre copie ne redemande rien de déjà montré**. Il reste que le compteur
+agrège depuis le dernier rapport, chargement compris : le taux n'est pas séparé « en jeu » seul, dette inscrite
+section 11.
+
+**Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
+**notre propre copie** — un tiers des appels, la moitié du temps. Porte #1, **jouée et mesurée sans gain** :
+`map_alias` posait **une vue par page de 64 Kio** même quand le titre demandait une plage entière (`kind 0`,
+`queue.rs:1598`), alors que `XMemMapPhysicalPages` regroupe déjà les pages qui se suivent en une seule vue. Le
+regroupement est fait (test `an_aliased_range_of_consecutive_pages_is_one_view`) et ne casse rien (zéro « a page
+mapping failed » sur les deux courses), **mais il n'a presque rien à regrouper** : la paire appariée du 29/11
+`…-plage-alias-une-vue-r40a` (binaire regroupé) contre `…-plage-alias-par-page-r40b` (binaire d'avant,
+`6cfad2c8dd6529b9…`, même recette de touches, compteur allumé des deux côtés) donne **0,42 vue rendue par appel
+contre 0,37** — au lieu de la baisse attendue. Les lots du titre sont donc **page par page** (`kind 1` : une même
+page répétée sur des adresses qui se suivent, et `kind 2` : démapper), et aucune vue unique ne peut les exprimer.
+Sur la bande appariée draws 2 000-4 000 : 4 lignes à médiane **418,5 ms** (remapping 968 appels / 277,4 ms) contre
+2 lignes à **432,0 ms** (878 appels / 334,2 ms) — effectifs trop faibles pour conclure, et qui ne montrent pas de
+régression. Porte #2 : ne pas défaire ce qui montre déjà la bonne page — mesurée 0 sur 118 383 appels d'alias et
+encore 0 sur les deux courses appariées, mais ces zéros viennent de sonde couvrante : la porte est **fermée tant
+que la redondance n'a pas de mesure sur une scène posée** (r39a n'a jamais dépassé 749 draws ; r40a r40b si, avec
+le même 0). Porte #3, la seule qui reste ouverte sur le mécanisme : **faire ce travail ailleurs que sur le fil de
+soumission** (il tient 45,2-46,9 % de son temps de remappage en démontage de vues) ou l'**arène où l'on copie au
+lieu d'aliaser** la section du titre ; elle supprime les trois opérations noyau par page, mais le détiled en place
+lit justement cette aliasing réelle — refonte à tenter sur une passe dédiée, avec la preuve de ce qui casse.
+
+**`GTA6_REFRESH_ONCE` re-vérifié sur le binaire du jour, toujours plat.** Course `…-refresh-once-alt-en-jeu-r34a`,
+même image que r33a, alternance 20 s ON / 20 s OFF dans la course (deux courses ne tiennent pas la même scène
+à la même seconde). Sur la seule scène posée (11 lignes, 4 969-4 988 draws) : frame **333,7 ms ON contre 350,9 ms OFF**,
+mais préparations 156,0 contre 146,0 ms et copies 96,2 contre 90,5 ms — le gain de frame n'est pas porté par le
+levier, et la fenêtre OFF tenait sur 7,6 ms d'écart-type. L'écart de 57 ms vu plus tôt dans la course était la
+descente de scène, pas l'interrupteur. **Fermé**, comme le 27/11 (section 6.2 septdecies) — la correction est
+dite ici : il avait bien été mesuré, contrairement à ce qu'une note de passes antérieures affirmait.
+
+**Ce qui est livré avec.** Le compteur nommé (vingt-deux compteurs, dont « taking views back », « pages given back »,
+« views mapped », « already showed the very pages » et le partage par appelant « came from our own page-mapping copy »)
+est dans le binaire de diagnostic `7b766d9b02cea8e8…` (celui des courses appariées r40a/r40b). Les binaires mesurés
+sont gardés à côté pour que les chiffres restent rejouables : `d20de0f52f05c44a…` (r33a/r34a), `44578f7402eb9480…`
+(r36a, la sonde aveugle), `6cfad2c8dd6529b9…` (r39a et r40b, une vue par page) et `7b766d9b02cea8e8…` (r40a, plages
+regroupées) dans `sdk/Build/`. Celui de r38a (`1e02372296a38279…`) a été écrasé par la reconstruction suivante — ses
+nombres restent dans son journal, son binaire n'est plus rejouable.
+
 ### 6.3 Cause identifiée sur les textures
 
 Le hachage est du **blake3** (`texture.rs`), pas du SHA-256. Un saut par write-watch existe
@@ -1477,6 +1579,7 @@ L'ordre est fixé par les mesures, pas par l'intuition. **Ne pas réordonner san
 | 4 | **Réduire les ~52 000 appels** : tables de descripteurs cachées, barrières groupées. Paralléliser seulement ce qui reste. | 704 ms ne descend pas sous ~58 ms par la seule parallélisation. | Histogramme des appels par API avant/après. |
 | 5 | **Render scale coordonné** (pièces 1 et 2). | Conditionnel. | **Ne s'engage que si le contrôle prouve que le temps carte est majoritairement du pixel.** |
 | 18 | **Traduction des natifs GFX10 vers DXIL sur `HostProfile`** — le chantier numéroté #18 (§6.1 quater, §6.1 septies), sans ligne dans ce tableau avant aujourd'hui. Détail : §8.3. | **Conditionnel**, suspendu au croisement bloc↔draw. | Zéro refus `E_INVALIDARG` lié aux vagues sur le contrôle ; un même bloc source donnant un bytecode cohérent sous profil 32 et profil 64 simulés. |
+| 19 | **Notre copie de pages d'abord** (tâches #25 et #26, §6.2 nonagesimus quartus) : le regroupement en plages est **fait et mesuré sans gain** — les lots du titre sont page par page. Reste : **jouer ce démontage hors du fil de soumission**, ou l'arène copiée plutôt que section aliasée, en montrant d'abord ce que le détiled en place perd en aliasing. | La sonde corrigée du 29/11 : notre copie fait 33-40 % des appels et **44-50 % du temps** de remappage (14,5 s sur 29,0 s en r38a) ; « rendre les vues d'avant » = 45,2-46,8 % du temps pendant que les appels du titre ne trouvent aucune vue (`at_base` 0 sur 358 336 + 418 880 + 374 976 appels) ; le remappage coûte 108,1-334,2 ms par frame en jeu, compteur éteint compris (r34a : 162,2 ms). | `remapping:` de la ligne de frame + compteurs du compteur, sur la même scène posée (draws > 2 000), **deux courses appariées avec la même recette de touches** ; zéro lecture en place refusée, zéro « a page mapping failed ». |
 
 **Porte de sortie globale :** même contrôle après chaque étape. On s'arrête dès que la frame
 passe sous 33,3 ms. Il n'est pas nécessaire d'aller au bout des cinq étapes.
@@ -1596,11 +1699,14 @@ cargo clippy --all-targets --features diagnostics -- -D warnings
 | Périmètre | Résultat | Date / commit |
 | --- | --- | --- |
 | `cargo test --features diagnostics` | 226 verts, 0 échec, 6 ignorés | 26 nov. 2026, commit 6050866 |
+| `cargo test --release --features diagnostics --workspace -- --test-threads=1 --skip queue2::tests::warp` | **725 verts, 0 échec, 13 ignorés** sur 23 suites, sortie 0 | 29 nov. 2026, copie de pages regroupée en plages |
+| `cargo clippy --workspace --all-targets --features diagnostics -- -D warnings` | 0 avertissement | 29 nov. 2026, idem |
+| `cargo fmt --all -- --check` | 0 différence | 29 nov. 2026, idem |
 | Crate principal | 2 tests verts | livraison du correctif DPI |
 | Présentation sur WARP isolée | 8 tests verts | idem |
 | Graphique GPU réel en parallèle | 204 tests verts | idem |
 | Graphique WARP en série | suite complète verte | idem |
-| Plateforme | 109 tests verts, **non rejoués** | validation historique du plein écran |
+| Plateforme | 127 tests verts, **rejoués** — dont le contrôle positif de la sonde (`a_remapping_of_the_same_pages_is_recognised`) et le groupage de notre copie (`an_aliased_range_of_consecutive_pages_is_one_view`) | 29 nov. 2026 |
 
 ---
 
@@ -1635,7 +1741,7 @@ Vérification du 26 novembre 2026.
 
 | Élément | Nature | Ouvert depuis |
 | --- | --- | --- |
-| 109 tests plateforme non rejoués sur le correctif DPI | couverture incomplète | 26 nov. 2026 |
+| Suite plateforme rejouée : 127 verts dans les 725 du 29 nov. — ferme la dette « 109 tests non rejoués sur le correctif DPI » | couverte | ouverte 26 nov. 2026, refermée 29 nov. 2026 |
 | Binaire publié ≠ commit source | traçabilité | 26 nov. 2026 |
 | Artefacts de sonde nommés `20261125`, vérification datée du 26 | date de run vs date de vérification à expliciter, ou renommer | 26 nov. 2026 |
 | Contrôle JSON sans empreinte de réglages, hash binaire ni id de scène | comparabilité | 26 nov. 2026 |
@@ -1645,6 +1751,9 @@ Vérification du 26 novembre 2026.
 | Scène et flags du profil 132,8 FPS non documentés | mesure non reproductible | 26 nov. 2026 |
 | Revue indépendante sans relecteur, périmètre ni date | non vérifiable | 26 nov. 2026 |
 | Attribution « temps carte » sans timestamps GPU confirmés | risque de diagnostic faux | 26 nov. 2026 |
+| Zéro image de référence (`cache/readme-validation` sans contenu utile, capture du harness en échec) | le visuel des livrables du 29 n'est pas prouvé image par image | 29 nov. 2026 |
+| Étape native du build hors diagnostic en échec (`Tools/Generator/gen_d3d12_stubs.py`) | `Tools/Build/workspace.ps1` injouable ; seule la voie `build-diag.ps1` est prouvée | 29 nov. 2026 |
+| Redondance de notre copie de pages : le compteur agrège depuis le dernier rapport, chargement compris, donc les zéro (`at_base`, « déjà juste ») ne sont pas des zéro « en jeu » séparés | la porte « ne pas défaire ce qui est déjà juste » n'a pas de taux restreint à la scène posée | 29 nov. 2026 |
 
 **Point de méthode :** aucune étape du roadmap ne doit être livrée sans contrôle avant/après.
 Attendre que « la méthode soit complète » pour mesurer garantit qu'aucune pièce ne sera

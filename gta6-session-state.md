@@ -1,11 +1,53 @@
-# État de session — GTA VI (couche traduction Rust) — 28/11/2026
+# État de session — GTA VI (couche traduction Rust) — 29/11/2026
 
 ## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, fenêtre 280-350, RT_SCALE libre). Autonomie totale.
 
-## main @ a83cafc ; travail du 28/11 non commité (journal partagé, instrumentation dispatch, correctifs shader/card/diag)
-- a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
+## main @ a220afb ; travail des 28-29/11 porté par les commits `a220afb` (journal partagé) et celui du 29/11 soir
+- a220afb feat: shared journal read + the title's real 2560x1440 grid · a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
-- Gates vertes tout du long : fmt; clippy -p gta6-graphics --all-targets --features diagnostics -- -D warnings; tests 256/0/6 (--test-threads=1 --skip 'queue2::tests::warp'; logs UTF-16LE).
+- Gates rejouées le 29/11 sur le binaire mesuré : fmt 0 différence, clippy workspace `-D warnings` 0 avertissement, **725 tests verts / 0 échec / 13 ignorés** sur 23 suites (`--test-threads=1 --skip 'queue2::tests::warp'`), dont 127 côté plateforme.
+
+## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, plateau de mémoire prouvé, objectif non atteint
+- **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
+  sur `…-xmem-split-jeu-r33a` (binaire `d20de0f52f05c44a…`, 327 744 appels) donnait 141,1 s dont **136,6 s (96,8 %)
+  d'appels Windows** et **77,5 s (54,9 %) de « rendre la vue d'avant »** (598 µs par vue reprise, 2 µs quand il n'y
+  a rien à reprendre) : le démontage est vrai, mais il avait été lu comme « ce n'est pas notre code ». Le compteur
+  sépare maintenant les appelants : sur `…-sonde-corrigée-appelants-r38a` (binaire `1e02372296a38279…`,
+  438 464 appels, 29,0 s), **`map_alias` — notre copie de mappings de pages — fait 173 914 appels = 39,7 % des
+  appels et 14,5 s = 50,1 % du temps** ; en jeu sur scène posée, frame 313,0 ms, `remapping:` 631 appels /
+  **108,1 ms**, 2 816 draws. `…-copie-de-pages-deja-faite-r39a` (binaire `6cfad2c8dd6529b9…`, 358 336 appels)
+  confirme : alias 33,0 % des appels / 44,1 % du temps, vues reprises 16,8 s = 46,8 %.
+- **Faux négatif retiré : la sonde « déjà juste » était aveugle.** R36a (`44578f7402eb9480…`, 371 200 appels)
+  comptait **0** remappage déjà juste, parce qu'elle cherchait une vue **clée sur l'adresse** alors que les vues
+  couvrent plusieurs pages. Le contrôle r37a (`…-control-remap-deja-juste-r37a`, 248 256 appels) l'a prouvé :
+  `at_base` restait 0 pendant que 42 % des appels renvoyaient une vue. Sonde corrigée (recherche **couvrante**,
+  comme `unmap`) + test positif `a_remapping_of_the_same_pages_is_recognised`. **Aucune conclusion n'a été gardée
+  du zéro de r36a.** Restent comme faits : `views` 133-184 k, `already committed` 70,1 % (r36a), plateau de
+  mémoire, et le coût mesuré **compteur éteint** (r34a : 341 appels / **162,2 ms** par frame à 3 033 draws) —
+  l'instrument n'invente donc pas les 108-190 ms.
+- **Plateau, pas fuite : le titre garde son pool.** « MB libres » 43 134→30 566 (r33a), 43 583→31 127 (r32a),
+  44 337→30 525 (r31a) — même plancher ~30 500, soit ~12,5 Go tenus. Jauges nouvelles (`…-r35b`) :
+  **122 899 vues mappées, 114 096 pages tenues (≈7,1 Go), 0 page rendue**. `XMemFreePhysicalPages` raye
+  l'inscription sans défaire les vues : désamorcer là ne reprend rien.
+- **Portes restantes, dans l'ordre (§8 étape 19)** : **#1 notre copie regroupe ses vues — jouée, mesurée sans
+  gain.** `map_alias` posait une vue par page de 64 Kio même quand le titre demandait une plage entière
+  (`kind 0`, `queue.rs:1598`) ; le regroupement est fait (test `an_aliased_range_of_consecutive_pages_is_one_view`,
+  zéro « a page mapping failed ») mais la paire appariée du 29/11 soir — `…-plage-alias-une-vue-r40a`
+  (binaire `7b766d9b02cea8e8…`) contre `…-plage-alias-par-page-r40b` (binaire `6cfad2c8dd6529b9…`, mêmes touches,
+  compteur allumé des deux côtés) — rend **0,42 vue rendue par appel contre 0,37**, au lieu de la baisse attendue :
+  les lots du titre sont page par page (une même page répétée sur des adresses qui se suivent) et aucune vue unique
+  ne les exprime. Bandes draws 2 000-4 000 : 4 lignes à 418,5 ms (remapping 968 appels / 277,4 ms) contre 2 lignes à
+  432,0 ms (878 / 334,2 ms) — effectifs trop faibles, pas de régression. **#2** ne pas défaire ce qui montre déjà la
+  bonne page : **0** sur 118 383 appels (r39a) et encore **0** sur la paire r40a/r40b qui atteint 3 853 draws — notre
+  copie ne redemande rien de déjà montré ; le taux n'est pas séparé « en jeu » seul (dette §11). **#3**, la seule
+  encore ouverte : **faire ce démontage de vues ailleurs que sur le fil de soumission** (45,2-46,9 % du temps de
+  remappage y passe), ou l'**arène copiée** au lieu d'aliaser la section du titre — le détiled en place lit
+  justement cette aliasing.
+- **`GTA6_REFRESH_ONCE` re-jugé sur le binaire du jour : toujours plat** (`…-r34a`, alternance 20 s/20 s, scène
+  posée draws 4 969-4 988) : frame 333,7 ms ON / 350,9 ms OFF mais préparations 156,0 / 146,0 ms et copies
+  96,2 / 90,5 ms — le gain de frame n'est pas porté par le levier. **Fermé**, comme le 27/11 ; la note qui
+  disait « jamais mesuré » était fausse et est corrigée.
+- Plancher du titre (`GTA6_RENDER_SCALE=0,5`) : **perdant de 91 %**, reste éteint (README §6.2 nonagesimus tertius).
 
 ## ÉTAT MESURÉ DU 28/11 — 4K native demandée, objectif non atteint
 - Paire appariée `20261128-052519-journal-shared-paired-control-4k` / `20261128-053325-journal-shared-paired-candidate-4k`, même binaire `59cb8fd2…eef51`, clones de sauvegarde identiques au départ, fenêtre 280-350, seule `GTA6_JOURNAL_SHARED` change (`0` → `1`).
@@ -41,10 +83,25 @@
 2. ~~Décider de l'activation par défaut de `GTA6_JOURNAL_SHARED=1`~~ — **fait le 29/11** : gravé,
    `=0` conservé pour l'A/B et le retour arrière.
 3. Choisir **un seul** prochain candidat sur les coûts dominants du run candidat : listes GPU « all other » ~194 ms, préparation 123 ms, copies 72,8 ms / 121,7 Mo, textures 46,75 ms / 143,45 Mo, copy-back 48 ms / 71,6 Mo.
+   **Depuis le 29/11, le remappage a sa ligne (§8 étape 19) et sa cible nommée :** notre copie de pages vaut
+   33-40 % des appels et **44-50 % du temps** de remappage, dont ~46 % passés à défaire des vues sur le fil de
+   soumission. Le regroupement en plages ne paie pas (les lots du titre sont page par page) et la copie n'est
+   jamais redondante (0 « déjà juste »). **Prochain candidat : faire ce travail hors du fil de soumission**
+   (files par plage d'adresses, ou anticipation des plages pendant que la carte travaille) — jugé sur `remapping:`
+   et la frame en bande appariée draws > 2 000. L'arène copiée reste derrière, avec la preuve préalable de ce que
+   le détiled en place perd en aliasing.
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
 ## Run dirs du jour (cache/perf-test/, gitignorés) — fenêtre 280-350
+**29/11 :** 130013-balayage-plancher-par-defaut-r31a (154,0 en jeu, base livrée) · 134704-xmem-meter-jeu-r32a ·
+**135602-xmem-split-jeu-r33a (remappage démonté)** · 140525-refresh-once-alt-en-jeu-r34a (plat) ·
+141518 / 141732 preflights du compteur nommé (r35a/r35b, 60 s et 110 s) ·
+142553-remappage-evitable-jeu-r36a (**sonde aveugle**, 371 200 appels à 0) ·
+143902-control-remap-deja-juste-r37a (l'aveuglement est prouvé) ·
+144234-sonde-corrigée-appelants-r38a (**notre copie = 39,7 % des appels, 50,1 % du temps**) ·
+144715-copie-de-pages-deja-faite-r39a (jamais en course, draws max 749) ·
+**150238-plage-alias-une-vue-r40a / 150543-plage-alias-par-page-r40b (paire appariée : regroupement sans gain)**.
 **28/11 : 052519-journal-shared-paired-control-4k (326,70)** · **053325-journal-shared-paired-candidate-4k (312,05, −4,49 %)** · 044852-copy-plain-paired-control-4k (308,50) · 045920-copy-plain-paired-candidate-4k (316,55, rejeté).
 **27/11 :** 113359-stalerisk (144,6) · 114051-stalerisk2 (169,2 dérive) · **114757-stalerisk3 (148,4)** · 115624-stalerisk-profile (154,6, mur nommé) · 120547-asyncpres1 (146,1) · 121209-asyncpres2 (150,9) · 122607-earlysig1 (145,0 INVALIDE) · 123901-earlysig2 (146,0) · 125120-earlysig3 (148,5) · 130103-texnowait1 (145,5) · 130642-texnowait2 (137,4, non reproduit) · 131303-texnowait3 (148,9) · 132257-cardacc1 (153,5, instrumentation) · 132945-preload1 (181,0 PIRE + sawtooth) · 134815-gputime1 (405,5, table commande absente) · 162557-pipemeter1 (instrumentation) · 170948-dispatchscale1 (instrumentation).
 Matin : 092906-turn (175,9) · 110012-plain2 (172,7) · 110647-plain3 (170,1) · 111515-nofps (180,3).
