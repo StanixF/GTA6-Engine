@@ -88,7 +88,7 @@
 - L'ancien meilleur état `RT_SCALE=0.25` à ~145 ms ci-dessous est une configuration différente, avec réduction interne. Il n'est pas la nouvelle baseline 4K et n'atteint pas non plus 67 ms.
 
 ## ÉTAT MESURÉ DU 27/11 — référence historique à RT_SCALE=0,25 (fenêtre honnête 280-350)
-- **Env du meilleur état : GTA6_RT_SCALE=0.25 + GTA6_INDIRECT_WINDOW=1 + GTA6_TEX_TURN=1 + GTA6_COPY_PLAIN=1 + GTA6_STALE_RISK=1 → 144,6 / 169,2* / 148,4 ms médianes (3 runs) ≈ 6,7-6,9 fps.** (*dérive de fin de run connue.)
+- **Env du meilleur état : GTA6_RT_SCALE=0.25 + GTA6_INDIRECT_WINDOW=1 (devenu le défaut le 29/11) + GTA6_TEX_TURN=1 + GTA6_COPY_PLAIN=1 + GTA6_STALE_RISK=1 → 144,6 / 169,2* / 148,4 ms médianes (3 runs) ≈ 6,7-6,9 fps.** (*dérive de fin de run connue.)
 - Ventilation stalerisk3 (145 ms usual) : preparing **114,0** (copies **87,5** / 116 Mo, textures 15,1), gpuMs **3,1** (= ATTENTE du fil d'envoi, PAS l'occupation carte !), back 58,6 / 46 Mo (fil relay, à côté), draws 5 130.
 - **DÉCOUVERTE CLÉ (gravée 6.2 nonagesimus undecimus) : à l'horloge de la carte, ~122 ms de listes/frame occupées (all other lists 95,5 en 201 + send-hash 15,8 + compare 10,4), idle 22,4, derrière nous 17,6. La frame de 145 ≈ le travail CARTE, pas seulement le CPU. Pour 67 ms il faut réduire le temps carte des listes traduites.**
 - Settles ~0 partout (le saut WHY_STALE a tué la seule attente qui payait). Fil relay : ~7 ms de vrai travail, 65-75 ms d'attente carte — pas un mur.
@@ -143,9 +143,12 @@
    ≥ 1 000 draws, **6 336 draws au pic**, images de **279,3 à 1 273,8 ms**, captures du logo puis de la cinématique
    « NINE MONTHS AGO ». **Le jeu livré n'est donc pas à 33 ms en jeu : il est entre 279 et 1 274 ms**, et **jusqu'à
    3 685 draws tombent sans pipeline hôte** sur une image. La première chaîne s'est arrêtée sur sa propre regex
-   d'extraction (pas sur le jeu) ; la paire `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` tourne
-   maintenant via `pair-r44-livre.ps1` sur `GTA6_INDIRECT_WINDOW` seul (tâche #30, −44 à −48 ms lus le 27/11 hors
-   jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33). **Image posée du même binaire**
+   d'extraction (pas sur le jeu) ; la paire `pair-r44-livre.ps1` sur `GTA6_INDIRECT_WINDOW` seul **a rendu son
+   verdict** (tâche #30) : bande posée t 210-300 s **357,3 → 289,4 ms** (−19,0 %), draws et dessins tombés égaux,
+   journal d'erreurs identique, et **fidélité vérifiée sur la carte** (course avec `GTA6_INDIRECT_WINDOW_CHECK=1` :
+   800 145 dessins servis d'une fenêtre re-clampés et comparés, **0 désaccord**, mais 363,5 ms — le vérificateur
+   mange le gain et reste éteint). **Les fenêtres sont donc passées allumées par défaut** (`=0`/`off` pour éteindre).
+   Reste `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33). **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

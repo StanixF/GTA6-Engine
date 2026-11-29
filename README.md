@@ -995,8 +995,8 @@ les coûts par commande du sondage invasif (25,6 indirect, 21,5 dispatch). Et le
 frame de 242 (préparer 130, copies 68, copy-back 41, attente carte ~0). La frame est la
 longueur de la chaîne des records ; la seule porte qui reste est le COÛT PAR RECORD.
 
-La première sonde de cette porte : les **fenêtres** (`GTA6_INDIRECT_WINDOW=1`, off par
-défaut — les smokes `rt2-bindjump-smoke5-win` n'avaient mesuré que des compteurs :
+La première sonde de cette porte : les **fenêtres** (`GTA6_INDIRECT_WINDOW` — éteint à
+l'époque, allumé par défaut depuis le 29/11, voir plus bas ; les smokes `rt2-bindjump-smoke5-win` n'avaient mesuré que des compteurs :
 1 066 records/frame lus d'une fenêtre, ~560 passes de clamp pour 4 439 records, contre
 une passe par record sans fenêtres). Verdict de frame en vol.
 
@@ -1538,7 +1538,8 @@ Décomposition d'une de ces images (388,4 ms) : **203,4 ms de préparation** (co
 hôte sur une même image** (246-2 540 sur les autres), avec `0 being made` — le pipeline manquait, il n'était pas en
 cours. La scène tenue du binaire livré coûte donc **quatre à dix-neuf fois les 67 ms** attendus :
 le menu à 33,3 ms n'a jamais été une image de jeu. La paire `pair-r44-livre.ps1` (2 × 360 s, une seule variable,
-`GTA6_INDIRECT_WINDOW`) tourne sur ce binaire, jugée sur les relevés à ≥ 2 000 draws.
+`GTA6_INDIRECT_WINDOW`) a rendu son verdict sur ce binaire : voir plus bas « **La paire des fenêtres a rendu son
+verdict sur le binaire joué** ».
 
 **Où part le temps d'une de ces images, colonne par colonne (`framelog`, 92 images longues).** Au menu, une adresse
 re-cartographiée coûte **0,01 ms** et le reste de l'image est banal. **Dès que le jeu apparaît (t ≥ 110 s), le
@@ -1561,6 +1562,42 @@ restent fermés sur ordre, et `GTA6_GPU_DETILE` est déjà jugé catastrophe (§
 est **moins de bytes et de plus grandes copies**, pas un autre present. Le compteur de copies du `framelog` ne donne
 que temps et octets — **le nombre de copies et leur taille se lisent par `copystat`, mais seulement dans un build de
 diagnostic** : c'est la prochaine mesure à jouer sur cette scène posée (tâche #15).
+
+**La paire des fenêtres a rendu son verdict sur le binaire joué, et le verdict est oui (29/11, 15:57-16:17).**
+`pair-r44-livre.ps1` court 2 × 360 s sur `GTA6.exe` `d9d879b2431d03bc0b9c…` avec **une seule variable** dans un
+tampon d'environnement de 62 clés (`GTA6_INDIRECT_WINDOW` : `null` contre `1`), même empreinte de réglages
+(`558c63ca0073281e…`) et la même recette de touches. Sur la bande posée (t 210-300 s, relevés ≥ 4 000 draws) :
+**357,3 ms médian contre 289,4 ms**, soit **−67,9 ms, −19,0 %**, avec **les mêmes dessins** (5 069 contre 4 972
+draws médians) et **les mêmes dessins tombés** (342 contre 345 par relevé) ; p75 362,3 → 303,6, pire image de la
+bande 382,8 → 334,9. Sur toute la bande ≥ 2 000 draws : 362,3 → 300,9 ms. Les lignes de frame longue du `framelog`
+(220-270 s) disent la même chose avec un autre compteur : **711,0 → 629,0 ms**. Les deux courses ont le même
+journal d'erreurs (une seule erreur d'appel, 253 contre 258 refus de DLL hors politique, zéro panique, zéro échec de
+validation), et **aucune image à 67 ms ou moins n'apparaît en scène posée des deux côtés** : le gain est réel, il ne
+passe pas encore la cible.
+
+**Et la fidélité a été vérifiée sur la carte, pas supposée.** Une troisième course (`20261129-161212-fenetres-verif-r44c-livre`,
+300 s, `GTA6_INDIRECT_WINDOW=1` + `GTA6_INDIRECT_WINDOW_CHECK=1`) a fait re-clamper **chaque dessin servi depuis une
+fenêtre** juste avant son draw et comparer les deux sur la carte : **800 145 dessins vérifiés, 0 qui ont différé**,
+zéro ligne de désaccord. Le vérificateur coûte cher — cette course-là est retombée à **363,5 ms** médians en bande
+posée, c'est-à-dire qu'il mange le gain — donc il reste **éteint par défaut** ; les fenêtres, elles, passent
+**allumées par défaut** (`GTA6_INDIRECT_WINDOW=0` ou `off` pour les éteindre ; test
+`windows_are_on_unless_the_environment_names_zero`). Les captures de cette course (150 s : cinématique avec
+sous-titre « Juste de l'eau. » ; 260 s : cour de prison au coucher du soleil, papiers au mur, lit superposé) rendent
+entièrement : **le gain ne coûte aucun pixel**.
+
+**Le défaut est livré et vérifié en jeu (29/11, 16:25-16:32).** Portes rejouées après le changement :
+`cargo fmt --all -- --check` sortie 0, `cargo clippy --workspace --all-targets --features diagnostics -- -D warnings`
+0 avertissement, `cargo test --release --features diagnostics --workspace` **727 verts, 0 échec, 13 ignorés sur 23
+suites** (dont le test du défaut). Le release reconstruit fait **8 989 696 octets**, empreinte
+`5fa9ee8ecfb9d80180584a57…`, **posé à la racine** ; l'ancien livré reste gardé
+(`sdk/Build/GTA6-livre-20261129-1624-d9d879b2431d03bc.exe`) et `build-info.json` régénéré. La course
+`20261129-162704-livre-fenetres-defaut-r46` (300 s, **aucune variable nommée dans le tampon d'environnement** :
+`GTA6_INDIRECT_WINDOW: null`, mêmes réglages `558c63ca0073281e…`, même clone de sauvegarde) rend **302,5 ms médians
+sur 21 relevés ≥ 4 000 draws** (t 173-290 s), 4 953 draws, 347 dessins tombés, zéro panique : **le nouveau binaire
+joué est bien dans le régime des fenêtres allumées** (289-303 ms), pas dans celui d'avant (357,3 ms). La capture de
+260 s montre l'**état jouable** avec les invites françaises « Se déplacer / Bouger la caméra ». **Et zéro image à
+67 ms ou moins dans cette bande : la cible des 15 fps n'est pas encore atteinte** — le gain est réel, la route
+restante est le mouvement de mémoire de `refresh_once` (tâche #35).
 
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
@@ -1816,9 +1853,9 @@ cargo clippy --all-targets --features diagnostics -- -D warnings
 | Périmètre | Résultat | Date / commit |
 | --- | --- | --- |
 | `cargo test --features diagnostics` | 226 verts, 0 échec, 6 ignorés | 26 nov. 2026, commit 6050866 |
-| `cargo test --release --features diagnostics --workspace -- --test-threads=1 --skip queue2::tests::warp` | **725 verts, 0 échec, 13 ignorés** sur 23 suites, sortie 0 | 29 nov. 2026, copie de pages regroupée en plages |
-| `cargo clippy --workspace --all-targets --features diagnostics -- -D warnings` | 0 avertissement | 29 nov. 2026, idem |
-| `cargo fmt --all -- --check` | 0 différence | 29 nov. 2026, idem |
+| `cargo test --release --features diagnostics --workspace -- --test-threads=1 --skip queue2::tests::warp` | **727 verts, 0 échec, 13 ignorés** sur 23 suites, sortie 0 (dont le nouveau test `draw::tests::windows_are_on_unless_the_environment_names_zero`) | 29 nov. 2026, fenêtres passées par défaut |
+| `cargo clippy --workspace --all-targets --features diagnostics -- -D warnings` | 0 avertissement, sortie 0 | 29 nov. 2026, mêmes sources que les 727 tests |
+| `cargo fmt --all -- --check` | 0 différence, sortie 0 | 29 nov. 2026, idem |
 | Crate principal | 2 tests verts | livraison du correctif DPI |
 | Présentation sur WARP isolée | 8 tests verts | idem |
 | Graphique GPU réel en parallèle | 204 tests verts | idem |
@@ -1868,12 +1905,12 @@ Vérification du 26 novembre 2026.
 | Scène et flags du profil 132,8 FPS non documentés | mesure non reproductible | 26 nov. 2026 |
 | Revue indépendante sans relecteur, périmètre ni date | non vérifiable | 26 nov. 2026 |
 | Attribution « temps carte » sans timestamps GPU confirmés | risque de diagnostic faux | 26 nov. 2026 |
-| Zéro image de référence (`cache/readme-validation` sans contenu utile, capture du harness en échec) | le visuel des livrables du 29 n'est pas prouvé image par image | 29 nov. 2026 |
+| ~~Zéro image de référence (`cache/readme-validation` sans contenu utile, capture du harness en échec)~~ **clos le 29/11** : trois images en jeu du binaire livré (`sdk/Tools/Build/render-reference/jeu-livre-20261129.*`, commit `1c7948a`) + une capture de cinématique avec fenêtres et vérificateur allumés | le visuel des livrables du 29 est prouvé image par image, mais ces captures sont de la fenêtre présentée en 3440×1440, pas le back buffer 4K | 29 nov. 2026 |
 | Étape native du build hors diagnostic en échec (`Tools/Generator/gen_d3d12_stubs.py`) | `Tools/Build/workspace.ps1` injouable ; seule la voie `build-diag.ps1` est prouvée | 29 nov. 2026 |
 | ~~Redondance de notre copie de pages : les zéro n'étaient pas séparés « en jeu »~~ **clos le 29/11 au soir** : croisement des horodatages du compteur et des lignes de frame (`sdk/Tools/perf/remap-phases.py`), `at_base` et « déjà juste » restent 0 sur 19 840 / 45 760 / 50 368 appels pris en scène posée | la porte #2 est fermée sur mesure, plus sur agrégat | 29 nov. 2026 |
 | Le compteur ne compte les **vues rendues** que par tranche de 64 appels, pas par appelant : le ratio « vues par appel de notre copie » mélange les appels du titre | la paire 360 s r41a/r41b a jugé le regroupement **par binaire** (frame et `remapping:` comparés à bande de draws égale), pas par appelant : le gain est attribué au changement, sa décomposition interne reste mélangée | 29 nov. 2026 |
 | La `GTA6.exe` livrée du 29/11 12:26 UTC (`b227a029b5d8b370…`, 8 968 704 octets) a été construite **avant** le regroupement adopté | comblé dans la passe : portes rejouées puis `build-for-install.ps1 -Configuration release`, puis vérification taille + empreinte + chaîne de log sur le poste | 29 nov. 2026 |
-| **Aucun chiffre « en jeu » du projet n'avait été pris sur le binaire livré** : `scripted()` (`GTA6_KEYS`) vivait derrière `#[cfg(feature = "diagnostics")]`, et la course de 360 s `20261129-153812-livre-r42-confirme` est restée à l'écran-titre (70 relevés à 13 draws/frame) | comblé par le code (`97ef766` : lecteur lu dans tous les builds, parsing extrait et testé, 128 tests plateforme avec et sans `diagnostics`), release reconstruit `d9d879b2431d03bc0b9c…` (8 989 184 octets) posé à la racine, ancienne copie gardée ; **preuve en jeu rendue** par `20261129-155130-preflight-clefs-livre-r44` (28 relevés ≥ 1 000 draws, 6 336 draws au pic, 279-1 274 ms, cinématique capturée) — **reste la paire 360 s** `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` sur ce même binaire | 29 nov. 2026 |
+| **Aucun chiffre « en jeu » du projet n'avait été pris sur le binaire livré** : `scripted()` (`GTA6_KEYS`) vivait derrière `#[cfg(feature = "diagnostics")]`, et la course de 360 s `20261129-153812-livre-r42-confirme` est restée à l'écran-titre (70 relevés à 13 draws/frame) | comblé par le code (`97ef766` : lecteur lu dans tous les builds, parsing extrait et testé, 128 tests plateforme avec et sans `diagnostics`), release reconstruit `d9d879b2431d03bc0b9c…` (8 989 184 octets) posé à la racine, ancienne copie gardée ; **preuve en jeu rendue** par `20261129-155130-preflight-clefs-livre-r44` (28 relevés ≥ 1 000 draws, 6 336 draws au pic, 279-1 274 ms, cinématique capturée) — **paire 360 s rendue** : `GTA6_INDIRECT_WINDOW` jugé sur ce binaire (**−19,0 %** en bande posée à draws égaux) et **passé allumé par défaut** après vérification sur la carte (800 145 dessins servis d'une fenêtre re-clampés et comparés, **0 désaccord**) | 29 nov. 2026 |
 | Le diviseur de cibles est jugé dans le mauvais régime : §6.2 octodecies (÷4 → 5,6 ms, 24,7 µs/record) a été lu où le fil d'envoi CPU bornait l'image, alors que l'image tenue passe 208 ms dans les listes carte | à rejouer en scène posée (draws ≥ 4 000) sur le binaire livré, ÷1 contre ÷2, captures 4K pour la netteté (`cache/perf-test/pair-r45-rtscale-held.ps1`) | 29 nov. 2026 |
 | La table du compteur de carte est tronquée (`rows(default)`, `cardmeter.rs:266`) : les lignes imprimées couvrent **128,1 ms sur 210,3**, l'autre moitié du temps carte reste sans nom | élargir avec `GTA6_CARD_METER_ROWS` sur une course posée, puis attribuer les dispatches lourdes au titre ou à nous | 29 nov. 2026 |
 | Un pipeline de mesh du titre est refusé par le pilote (`host mesh pipeline refused`, `error=0x80070057`, `shaders=[mesh f5e50eb2108c425b, pixel ce3f0432a08f1d35]`) alors que l'hôte déclare `mesh=true` | de la géométrie absente de l'image : **écart de qualité, pas de performance**. Reproduire la traduction refusée (`pipeline/host.rs:970`) par un test, corriger la cause, ne rien retirer sans accord | 29 nov. 2026 |

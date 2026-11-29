@@ -1,0 +1,42 @@
+{
+  "family": "jeu-fenetres-verifie-20261129",
+  "meaning": "Images taken while the indirect windows were on AND verified on the card: every draw served from a window was clamped again just before its draw and the two clamps compared (GTA6_INDIRECT_WINDOW_CHECK=1). 800145 draws checked, 0 differed. These are the visual evidence that turning the windows into the default costs no pixel.",
+  "images": [
+    {
+      "reference": "jeu-fenetres-verifie-20261129-cinematique-150s.png",
+      "sha256": "8d9808b71ae1dccb822c8d4b306743fe4206d85bcf8b1fccf74675ae623c0d29",
+      "width": 3440,
+      "height": 1440,
+      "shows": "In-game cinematic with two characters in a kitchen, French subtitle 'Juste de l'eau.', letterboxed; faces, cloth and props all present.",
+      "course": "cache/perf-test/20261129-161212-fenetres-verif-r44c-livre",
+      "at_seconds": 150,
+      "frame_at_capture": "0.8 fps, 1299.6 ms/frame, 3580 draws/frame, 1578 dropped (nearest reading, 146 s)"
+    },
+    {
+      "reference": "jeu-fenetres-verifie-20261129-scene-260s.png",
+      "sha256": "c4fb75d882f685204eba91b765ec4da79bb3a36703dc60c1c4829e88f4040301",
+      "width": 3440,
+      "height": 1440,
+      "shows": "Settled scene: inmate with ponytail in orange jumpsuit seen from behind, cell window onto the prison yard at sunset, sheet music and alphabet papers on the wall, bunk bed at right.",
+      "course": "cache/perf-test/20261129-161212-fenetres-verif-r44c-livre",
+      "at_seconds": 260,
+      "frame_at_capture": "3.0 fps, 334.8 ms/frame, 4997 draws/frame, 338 dropped"
+    }
+  ],
+  "engine_sha256": "d9d879b2431d03bc0b9c668e21960c7fe024a52f7c369abaea2a8909083c98bd",
+  "engine_bytes": 8989184,
+  "environment": {
+    "GTA6_INDIRECT_WINDOW": "1",
+    "GTA6_INDIRECT_WINDOW_CHECK": "1",
+    "settings_sha256": "558c63ca0073281e52487c52238be017ced26837d62e49f896f00acf537a4d22",
+    "data_dir": "saves-r44b"
+  },
+  "capture": "harness screen capture of the presented window at the monitor's 3440x1440; the title renders its own grid, so these are not the 4K back buffer.",
+  "settled_band_with_the_checker_on": "21 readings at >= 4000 draws, median 363.5 ms, median 4998 draws. The checker costs a clamp and a compare per window draw, so this run is slower than the windows-on course (289.4 ms) on purpose; the checker stays off by default.",
+  "known_visual_gaps": [
+    "same gaps as the jeu-livre-20261129 family: stale patches, dithered chain-link, draws dropped without a host pipeline, one refused mesh pipeline",
+    "no reference exists for the same scene on console hardware, so these prove integrity of our own path, not fidelity to Xbox"
+  ],
+  "scope": "Correctness evidence for the indirect-window default, taken on the binary the founder plays. Not a regression gate.",
+  "compare_command": "python sdk/Tools/Build/compare-render.py sdk/Tools/Build/render-reference/jeu-fenetres-verifie-20261129-scene-260s.png <candidate.png>"
+}
