@@ -1756,6 +1756,13 @@ tombée à ~112 ms, n'est plus le premier porteur — **la carte à ~120-128 ms 
 voie « gagner du CPU » comme réponse suffisante et remet #29 (les listes carte) et #32 (le maillage refusé) en tête.
 **15 fps reste hors de portée : 282,2 ms médians = 3,5 fps.**
 
+**Portée réelle de #32, lue dans le même journal :** le maillage refusé n'est pas un cas isolé — la course de
+confirmation porte **1 140 lignes de refus** couvrant **680 pipelines de maillage distincts**, et le binaire livré
+juste avant (`…-textures-hachees-chaque-image-r53a-livre`) sort **exactement les mêmes 1 140 lignes et 680
+pipelines**. Le tour des textures n'y change donc rien : **#32 est une perte de géométrie stable et chiffrée**, dont
+l'unique nom d'erreur est « paramètre incorrect ». Les 120,5 ms d'attente carte se mesurent **avec** cette géométrie
+absente, ce qui rend #29 et #32 solidaires.
+
 **Correction d'une note de l'anatomie :** il était écrit que « le binaire joué ne porte pas ces jauges ». C'est vrai
 pour la **coupe en huit postes** (`deciding pages`, `notes with them` : zéro occurrence dans r53) et les compteurs
 `copystat` (`copied whole`, `guard faults` : zéro occurrence), **faux pour les jauges de rafraîchissement des

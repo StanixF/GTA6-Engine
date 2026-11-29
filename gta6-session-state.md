@@ -207,7 +207,10 @@
    image** au lieu de 189, préparation **111,4 ms**, textures **19,2 ms / 23,1 MB**, carte **120,5 ms**, image
    **médiane 282,2**, plancher **224,3**, plafond **1 054,7**, dessins **4 964**, **2 captures sur 2 réussies** dont
    une scène de jeu réelle. **Conséquence : la préparation n'est plus le premier porteur, la carte l'est — #29 et #32
-   passent en tête, et 282,2 ms = 3,5 fps laisse 15 fps hors de portée.** **Image posée du même binaire**
+   passent en tête, et 282,2 ms = 3,5 fps laisse 15 fps hors de portée.** **Portée de #32 chiffrée dans le même
+   journal : 1 140 lignes de refus couvrant 680 pipelines de maillage distincts, et le binaire livré juste avant
+   sort exactement 1 140 / 680 — le tour des textures n'y change rien, la géométrie absente est stable, et les
+   120,5 ms de carte se mesurent avec elle : #29 et #32 sont solidaires.** **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire
