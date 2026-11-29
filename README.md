@@ -1497,6 +1497,36 @@ l'image à 4K, c'est le temps carte des listes traduites** (~240 ms sur 326), et
 interne est réduite — mais réduire la grille est mesuré perdant (6.2 nonagesimus tertius decimus). Porte #3 reste
 ouverte mais **bornée** : 21,4 ms sur une image tenue, 86,7 ms sur une image à 5 000+ draws.
 
+**Ces 208 ms de carte ne sont pas plates : 12 listes en portent 61 %.** La même table du compteur, lue ligne par
+ligne sur r41a (`card time of the title's lists by what they bind`, 256 frames) annonce **210,3 ms dans 210 listes de
+101 kinds**, puis les plus lourdes : **22,28 ms** pour 65 pipelines (`compute 00e6aef268b1ef81`), **16,95** pour 30,
+**11,31** pour 269, **11,23** pour 33 et **10,93** pour 42 (ces deux dernières dans la même paire `compute
+764ca63daec9c616` + `87bf9e3f2bf2f052`), **9,63** pour 180 pipelines de vertex+pixel, **9,23 pour 6 pipelines
+seulement** (1,5 ms par dispatch), 8,11 pour 19, 7,55 pour 4, 7,36 pour 39, 6,81 pour 269, **6,75 pour 2 mesh**. Total
+des douze premières : **128,1 ms sur 210,3**, et **dix des douze sont des listes de compute**. Une seule liste porte le
+mot « mesh programs, which the card cannot run » : le reste est du compute exécuté. La table est tronquée
+(`rows(default)`, `cardmeter.rs:266`) ; `GTA6_CARD_METER_ROWS` l'élargit pour couvrir l'autre moitié. Deux choses en
+découlent : la cible n'est plus « les listes » en général mais **quelques dispatches compute**, et il faut dire si elles
+sont celles du titre ou les nôtres (detile, clamp, écriture des cards) avant d'y toucher. **Et le diviseur de cibles
+n'a jamais été jugé dans ce régime** : §6.2 octodecies a rendu « ÷4 de pixels ne rend que 5,6 ms, 24,7 µs par record »
+sur une image où **le fil d'envoi CPU bornait l'image** (9 362 records, draws faibles), alors que §6.2 undecies avait vu
+la carte se libérer à 0,5. Une scène à 4 800 draws est l'autre régime : la course `pair-r45-rtscale-held.ps1` rejoue ÷1
+contre ÷2 sur le binaire livré, avec captures 4K pour juger la netteté remontée.
+
+**Ce qui reste à dire sur le binaire livré.** La course de confirmation `20261129-153812-livre-r42-confirme` (360 s,
+`133b9f506d6a812f…`) **n'est jamais entrée en jeu** : 70 relevés à **13 draws/frame**, 30,0 fps fictifs, titre de
+fenêtre « Americas | VIctory » — le jeu est resté à son écran-titre. La cause est dans le code, pas dans la course :
+`scripted()`, qui lit `GTA6_KEYS`, et ses deux appelants vivaient derrière `#[cfg(feature = "diagnostics")]`
+(`Modules/Platform/src/modules/gameinput.rs`). **Aucun des chiffres « en jeu » du projet n'a donc été pris sur le
+binaire que le fondateur joue** — ils décrivent un build de diagnostic. Le lecteur est désormais lu dans **tous** les
+builds, le parsing est extrait dans `script()` et testé (`scripted_keys_parse_and_default_to_nothing`) ; rien n'est
+inventé sans `GTA6_KEYS`, donc clavier du joueur intact (commit `97ef766`). Le release reconstruit après portes vertes
+(0 échec : fmt, `clippy --workspace --all-targets -D warnings`, clippy diagnostics plateforme et graphismes, 128 tests
+plateforme **avec et sans** `diagnostics`, 268 tests graphismes) est `d9d879b2431d03bc0b9c…`, 8 989 184 octets, posé à
+la racine ; le précédent reste gardé (`sdk/Build/GTA6-livre-20261129-1334-133b9f506d6a812f.exe`). Note d'intendance :
+`build-for-install.ps1 -Configuration release` **prépare `sdk\Build\package\release` sans toucher la racine** — livrer
+comprend la copie, pas seulement le build.
+
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
 **notre propre copie** — un tiers des appels et la moitié du temps sur toute la course, **davantage en jeu**
@@ -1630,7 +1660,7 @@ L'ordre est fixé par les mesures, pas par l'intuition. **Ne pas réordonner san
 | 4 | **Réduire les ~52 000 appels** : tables de descripteurs cachées, barrières groupées. Paralléliser seulement ce qui reste. | 704 ms ne descend pas sous ~58 ms par la seule parallélisation. | Histogramme des appels par API avant/après. |
 | 5 | **Render scale coordonné** (pièces 1 et 2). | Conditionnel. | **Ne s'engage que si le contrôle prouve que le temps carte est majoritairement du pixel.** |
 | 18 | **Traduction des natifs GFX10 vers DXIL sur `HostProfile`** — le chantier numéroté #18 (§6.1 quater, §6.1 septies), sans ligne dans ce tableau avant aujourd'hui. Détail : §8.3. | **Conditionnel**, suspendu au croisement bloc↔draw. | Zéro refus `E_INVALIDARG` lié aux vagues sur le contrôle ; un même bloc source donnant un bytecode cohérent sous profil 32 et profil 64 simulés. |
-| 19 | **Notre copie de pages, jugée en scène posée** (tâches #25, #26, #28 ; §6.2 nonagesimus quartus decimus) : le regroupement en plages est **fait, testé, mesuré gagnant et adopté** — paire 360 s r41a/r41b sur 218,9 s de scène posée. Porte #2 (sauter ce qui est déjà juste) **fermée sur mesure**. **La cible a bougé** : en scène tenue (≥ 4 000 draws), le remappage tombe à 21,4 ms sur 326,1 ms d'image et **le temps carte des listes traduites (208 ms dans 207 listes) tient l'image** ; la porte #3 (démontage hors du fil de soumission) reste ouverte mais **bornée** à ce reste, et l'arène copiée derrière elle. | Frame de fenêtre **328,2 contre 409,1 ms** (−80,9), `remapping:` **156 appels / 59,6 ms contre 304 / 115,8** ; bande 4 000-5 000 (27/15 lectures) **320,1 contre 370,7** avec remapping 16,6 contre 36,4, préparations 150,6 contre 173,7, et cartes presque égales (208,5 contre 215,8). **1,46 vue par appel contre 2,15**. `at_base` et « déjà juste » = **0 en jeu** (19 840 / 45 760 / 50 368 appels, puis 77 504 et 63 872 sur la paire). 88-95 % des appels agrégés précèdent la scène. | `remapping:` de la ligne de frame + compteurs du compteur, **restreints aux lectures à draws > 2 000** (`sdk/Tools/perf/remap-phases.py`, découpage par bande avec `band-compare`), sur deux courses appariées ≥ 300 s avec la même recette de touches et des clones de sauvegarde identiques ; zéro lecture en place refusée, zéro « a page mapping failed ». **Une bande en désaccord est écrite, pas effacée** (3 000-4 000 : 1 lecture contre 4). |
+| 19 | **Notre copie de pages, jugée en scène posée** (tâches #25, #26, #28 ; §6.2 nonagesimus quartus decimus) : le regroupement en plages est **fait, testé, mesuré gagnant et adopté** — paire 360 s r41a/r41b sur 218,9 s de scène posée. Porte #2 (sauter ce qui est déjà juste) **fermée sur mesure**. **La cible a bougé** : en scène tenue (≥ 4 000 draws), le remappage tombe à 21,4 ms sur 326,1 ms d'image et **le temps carte des listes traduites (210,3 ms dans 210 listes, dont **128,1 ms dans 12 listes et 10 de compute**) tient l'image** ; la porte #3 (démontage hors du fil de soumission) reste ouverte mais **bornée** à ce reste, et l'arène copiée derrière elle. | Frame de fenêtre **328,2 contre 409,1 ms** (−80,9), `remapping:` **156 appels / 59,6 ms contre 304 / 115,8** ; bande 4 000-5 000 (27/15 lectures) **320,1 contre 370,7** avec remapping 16,6 contre 36,4, préparations 150,6 contre 173,7, et cartes presque égales (208,5 contre 215,8). **1,46 vue par appel contre 2,15**. `at_base` et « déjà juste » = **0 en jeu** (19 840 / 45 760 / 50 368 appels, puis 77 504 et 63 872 sur la paire). 88-95 % des appels agrégés précèdent la scène. | `remapping:` de la ligne de frame + compteurs du compteur, **restreints aux lectures à draws > 2 000** (`sdk/Tools/perf/remap-phases.py`, découpage par bande avec `band-compare`), sur deux courses appariées ≥ 300 s avec la même recette de touches et des clones de sauvegarde identiques ; zéro lecture en place refusée, zéro « a page mapping failed ». **Une bande en désaccord est écrite, pas effacée** (3 000-4 000 : 1 lecture contre 4). |
 
 
 **Porte de sortie globale :** même contrôle après chaque étape. On s'arrête dès que la frame
@@ -1808,6 +1838,10 @@ Vérification du 26 novembre 2026.
 | ~~Redondance de notre copie de pages : les zéro n'étaient pas séparés « en jeu »~~ **clos le 29/11 au soir** : croisement des horodatages du compteur et des lignes de frame (`sdk/Tools/perf/remap-phases.py`), `at_base` et « déjà juste » restent 0 sur 19 840 / 45 760 / 50 368 appels pris en scène posée | la porte #2 est fermée sur mesure, plus sur agrégat | 29 nov. 2026 |
 | Le compteur ne compte les **vues rendues** que par tranche de 64 appels, pas par appelant : le ratio « vues par appel de notre copie » mélange les appels du titre | la paire 360 s r41a/r41b a jugé le regroupement **par binaire** (frame et `remapping:` comparés à bande de draws égale), pas par appelant : le gain est attribué au changement, sa décomposition interne reste mélangée | 29 nov. 2026 |
 | La `GTA6.exe` livrée du 29/11 12:26 UTC (`b227a029b5d8b370…`, 8 968 704 octets) a été construite **avant** le regroupement adopté | comblé dans la passe : portes rejouées puis `build-for-install.ps1 -Configuration release`, puis vérification taille + empreinte + chaîne de log sur le poste | 29 nov. 2026 |
+| **Aucun chiffre « en jeu » du projet n'avait été pris sur le binaire livré** : `scripted()` (`GTA6_KEYS`) vivait derrière `#[cfg(feature = "diagnostics")]`, et la course de 360 s `20261129-153812-livre-r42-confirme` est restée à l'écran-titre (70 relevés à 13 draws/frame) | comblé par le code (`97ef766` : lecteur lu dans tous les builds, parsing extrait et testé, 128 tests plateforme avec et sans `diagnostics`), release reconstruit `d9d879b2431d03bc0b9c…` (8 989 184 octets) posé à la racine, ancienne copie gardée ; **la preuve en jeu reste à rendre** — courses `preflight-clefs-livre-r44`, `fenetres-hors-r44a-livre`, `fenetres-allume-r44b-livre` | 29 nov. 2026 |
+| Le diviseur de cibles est jugé dans le mauvais régime : §6.2 octodecies (÷4 → 5,6 ms, 24,7 µs/record) a été lu où le fil d'envoi CPU bornait l'image, alors que l'image tenue passe 208 ms dans les listes carte | à rejouer en scène posée (draws ≥ 4 000) sur le binaire livré, ÷1 contre ÷2, captures 4K pour la netteté (`cache/perf-test/pair-r45-rtscale-held.ps1`) | 29 nov. 2026 |
+| La table du compteur de carte est tronquée (`rows(default)`, `cardmeter.rs:266`) : les lignes imprimées couvrent **128,1 ms sur 210,3**, l'autre moitié du temps carte reste sans nom | élargir avec `GTA6_CARD_METER_ROWS` sur une course posée, puis attribuer les dispatches lourdes au titre ou à nous | 29 nov. 2026 |
+| Un pipeline de mesh du titre est refusé par le pilote (`host mesh pipeline refused`, `error=0x80070057`, `shaders=[mesh f5e50eb2108c425b, pixel ce3f0432a08f1d35]`) alors que l'hôte déclare `mesh=true` | de la géométrie absente de l'image : **écart de qualité, pas de performance**. Reproduire la traduction refusée (`pipeline/host.rs:970`) par un test, corriger la cause, ne rien retirer sans accord | 29 nov. 2026 |
 | Une course de 170 s ne laisse que 6-22 s de scène posée : les agrégats de ces courses décrivent le menu (draws 3-13 pendant ~110 s) | tout A/B de remappage, de textures ou de préparation doit durer ≥ 300 s avec la recette complète de touches | 29 nov. 2026 |
 
 

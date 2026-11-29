@@ -121,14 +121,27 @@
    démontage hors du fil de soumission (files par plage d'adresses, ou anticipation des plages pendant que la carte
    travaille), jugé sur `remapping:` et la frame **sur les seules lectures à draws > 4 000** — la bande 2 000-4 000
    n'est plus le régime tenu. L'arène copiée reste derrière, avec la preuve préalable de ce que le détiled en place
-   perd en aliasing. **Mais la cible n°1 est devenue la carte : 208,4 ms de « all other lists » (207 listes de
-   3,7 ms) sur une image tenue à 326,1 ms** (tâche #29) — aucun levier CPU ne peut atteindre les 15 fps sans elle.
-3b. **Le jeu livré est un autre binaire que celui mesuré.** Les courses tournaient sur le build diagnostic ; la
-   `GTA6.exe` de la racine est un build release, et sa première minute au menu montre **1 370-1 556 pipelines hôtes
-   « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité moteur : il est froid pour le
-   release). Le menu reste cadencé à 33,3 ms des deux côtés, mais la scène jouée du jeu livré n'avait **jamais été
-   mesurée** : course de confirmation `20261129-153812-livre-r42-confirme` (360 s, mêmes touches que r41a, clone
-   `saves-r42` à inventaire identique, release `133b9f506d6a812f…`) **en cours**.
+   perd en aliasing. **Mais la cible n°1 est devenue la carte : 210,3 ms dans 210 listes sur une image tenue à
+   326,1 ms** (tâche #29) — aucun levier CPU ne peut atteindre les 15 fps sans elle. **Et cette masse n'est pas plate :
+   12 listes portent 128,1 des 210,3 ms, dont 10 listes de compute** (22,28 ms / 65 pipelines, 16,95 / 30, 11,31 / 269,
+   9,23 ms pour 6 pipelines = 1,5 ms par dispatch). La table est tronquée : l'autre moitié du temps carte n'a pas de nom
+   (`GTA6_CARD_METER_ROWS`). Avant d'y toucher, dire si ces dispatches sont celles du titre ou les nôtres.
+3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
+   sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
+   **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
+   moteur : il est froid pour le release). La course de confirmation `20261129-153812-livre-r42-confirme` (360 s,
+   release `133b9f506d6a812f…`) **a échoué pour une raison de code** : `scripted()` et ses deux appelants étaient
+   derrière `#[cfg(feature = "diagnostics")]` dans `Modules/Platform/src/modules/gameinput.rs`, donc les touches
+   scriptées n'existaient pas dans le jeu livré — 70 relevés à **13 draws/frame**, le titre n'a jamais quitté son
+   écran. **Aucun chiffre « en jeu » du projet n'a donc été pris sur la `GTA6.exe` jouée.** Corrigé : lecteur lu dans
+   tous les builds, parsing extrait dans `script()` + test `scripted_keys_parse_and_default_to_nothing`, portes vertes
+   (0 échec, 128 tests plateforme avec et sans `diagnostics`, 268 graphismes), release reconstruit
+   `d9d879b2431d03bc0b9c…` (8 989 184 octets) **copié à la racine** — `build-for-install.ps1` ne fait que préparer
+   `sdk\Build\package\release`, la copie à la racine est une étape à part. Ancien livré gardé
+   (`sdk/Build/GTA6-livre-20261129-1334-133b9f506d6a812f.exe`), commit `97ef766`. **Courses en cours** sur le binaire
+   livré : `preflight-clefs-livre-r44` (190 s, porte d'entrée en jeu avant toute dépense), puis la paire
+   `fenetres-hors-r44a-livre` / `fenetres-allume-r44b-livre` sur `GTA6_INDIRECT_WINDOW` seul (tâche #30, −44 à −48 ms
+   lus le 27/11 hors jeu), puis `pair-r45-rtscale-held.ps1` sur `GTA6_RT_SCALE` (tâche #33).
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
