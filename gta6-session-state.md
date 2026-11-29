@@ -157,8 +157,18 @@
    mais la préparation remonte (146,6 → 154,7) et le volume de textures ne bouge pas (140,4 → 139,8 Mo). Le mur n'est
    donc pas la carte : c'est notre trafic par dessin et par ressource (#35, #18, #29).** **Coût visuel constaté à l'œil : grillage de la fenêtre fondu, mèches de
    cheveux en masse granuleuse ; invites et texte intacts.** **Le défaut reste donc ÷1** — l'acceptation dit « RT_SCALE
-   libre », mais c'est un retrait visuel et il attend le mot du fondateur. Prochaine mesure : le même balayage à ÷4
-   (avec images), puis la cible n°1 dans ce régime. **Image posée du même binaire**
+   libre », mais c'est un retrait visuel et il attend le mot du fondateur. **La cible n°1 est décomposée le 29/11**
+   (`20261129-171154-anatomie-trafic-diag-r50`, binaire de diagnostic **seul** — le binaire joué ne porte pas ces
+   jauges, vérifié dans ses octets ; régime livré ÷1, fenêtres par défaut ; 23 lectures en jeu à ≥ 2 000 dessins) :
+   **19 487 rafraîchissements par image pour 8,5 soumissions, 6 980,4 Mo contrôlés dont 6 846,4 Mo inchangés
+   (98,1 %)**, alors que les copies du titre ne déplacent que **6,8 Mo en 14 219 appels** et que la recopie intégrale
+   « mémoire non surveillée » compte **0 plage**. Le temps du poste se partage : **27,9 ms pour 1 760 appels-kernel de
+   surveillance d'écriture, 32,2 ms pour 1 367 lectures, 39,1 ms de notes de plages**, plus **36,9 ms et 1 376 défauts
+   de page** de démontage/remontage de vues. **Donc : ni la bande passante, ni un défaut de recopie — le nombre de
+   redemandes de la même plage dans la même soumission.** Deux leviers sans toucher un pixel, à juger séparément :
+   **dédoublonner** les rafraîchissements répétés (tâche #37, la liste des pas est matérialisée avant l'exécution) et
+   **étaler** les copies d'un lot sur les fils gardés (`GTA6_WIDE_REFRESH`, éteint par défaut, jamais jugé en régime
+   livré : la 09:53 était hors jeu à 3 049 ms, la 10:00 sur un autre binaire) — **paire r51 lancée à ce mot**. **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

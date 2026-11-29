@@ -1651,6 +1651,31 @@ tachetée, le ciel dégrade en bandes, le grillage revient en losanges grossiers
 plan :** le diviseur est à son rendement maximal (−23 % entre ÷1 et ÷2, −3,9 % de ÷2 à ÷4) ; toute la route restante
 passe par les tâches #35, #18 et #29, et une frame à ÷2 ne peut plus descendre sous ~150 ms sans les réduire.
 
+**L'anatomie de ce trafic est lue le 29/11** (course `anatomie-trafic-diag-r50`, 16:11-16:18, **binaire de diagnostic
+seul** — vérifié dans ses octets : le binaire joué ne porte pas ces jauges, `copied whole` et `guard faults` y sont
+absents ; régime livré : fenêtres d'indirect par défaut, ÷1 ; 23 lectures en jeu à ≥ 2 000 dessins, 19 487
+rafraîchissements par image). Le poste « copies » n'est **pas de la bande passante** :
+
+| Ce que la carte voit par image | Médiane en jeu |
+| --- | --- |
+| copies du titre elles-mêmes | 14 219 appels pour **6,8 Mo** (≈ 0,5 Kio par appel) |
+| plages examinées par nos rafraîchissements | 17 439,3 Mo demandés, **6 980,4 Mo contrôlés** |
+| dont **inchangés** | **6 846,4 Mo, soit 98,1 %** |
+| recopie intégrale « mémoire non surveillée » | **0 plage** — le chemin n'est pas en cause |
+| part du temps : demander la surveillance d'écriture | 27,9 ms pour 1 760 appels-kernel |
+| part du temps : lire la mémoire du titre | 32,2 ms pour 1 367 lectures |
+| part du temps : tenir les notes de plages | **39,1 ms** |
+| démontage/remontage de vues | 36,9 ms, 1 376 défauts de page |
+
+**Verdict : ~98 % de ce que nous vérifions est inchangé, et le temps n'est ni dans l'octet déplacé ni dans une
+recopie par défaut — il est dans le nombre de fois où la même plage est redemandée dans la même soumission**
+(19 487 rafraîchissements pour 8,5 soumissions, soit ~2 290 enregistrements par soumission, contre 1 760 appels au
+noyau : la même plage est demandée plus d'une fois). Deux leviers **sans toucher un pixel** en découlent :
+**dédoublonner** les rafraîchissements répétés d'une même soumission (la liste des pas est déjà matérialisée avant
+l'exécution, donc une plage déjà tenue à jour n'a pas à être redemandée), et **étaler** sur les fils gardés pour les
+instantanés les copies d'un même lot (`GTA6_WIDE_REFRESH`, éteint par défaut) — les deux cours ne se jugent pas sur
+le même compte : le premier attaque les notes et les appels-kernel, le second les 34 ms de lecture.
+
 
 **Les portes, dans l'ordre, avec la cible déplacée.** Le coût est une vue défaite puis refaite, et la cible est
 **notre propre copie** — un tiers des appels et la moitié du temps sur toute la course, **davantage en jeu**
