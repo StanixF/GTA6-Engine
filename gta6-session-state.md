@@ -184,7 +184,14 @@
    pas du temps mur. **Reste : préparation ~153 ms et carte 91-95 ms médiane**, plus la **décision ÷2 (−23 %)** qui
    appartient au fondateur. **Binaire joué remplacé à 17:35** par `6e837262b4881e6f…` (portes vertes : fmt 0,
    clippy workspace et diagnostic à `-D warnings` 0, les deux suites de tests à 0 échec), l'ancien conservé en
-   `sdk/Build/GTA6-livre-20261129-1735-5fa9ee8ecfb9d801.exe`. **Image posée du même binaire**
+   `sdk/Build/GTA6-livre-20261129-1735-5fa9ee8ecfb9d801.exe`. **Paire r53 lancée à 17:52 sur ce binaire joué** : le
+   poste textures (**61,5 ms pour 140,4 MB**) vient d'~190 textures **sans aucun détecteur** — `GTA6_TEXTURE_GUARD=0`
+   est un défaut du moteur livré, donc `writes(guarded=true)` rend `None` (`is_view` ne voit que du MEM_MAPPED) et
+   elles sont hachées entières à chaque image pour **~98,5 % d'octets inchangés** ; `GTA6_TEX_TURN=1` ne les hache
+   plus qu'à leur tour (une image sur 8, le compromis déjà livré des vues gardées). Déjà chiffré le 27/11 **hors du
+   régime livré** (÷4, fenêtre, build de diagnostic : 188-194 → 175,9-181,0 ms, textures 50 → 12,6 ms, préparation
+   140 → 99-103, **mais carte montée de 27-33 → 55-62 ms**) — à rejouer sur le binaire joué à ÷1, plus une course
+   seule de 360 s à captures pour juger à l'œil le retard de 8 images. **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire
