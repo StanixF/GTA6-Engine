@@ -1761,7 +1761,13 @@ confirmation porte **1 140 lignes de refus** couvrant **680 pipelines de maillag
 juste avant (`…-textures-hachees-chaque-image-r53a-livre`) sort **exactement les mêmes 1 140 lignes et 680
 pipelines**. Le tour des textures n'y change donc rien : **#32 est une perte de géométrie stable et chiffrée**, dont
 l'unique nom d'erreur est « paramètre incorrect ». Les 120,5 ms d'attente carte se mesurent **avec** cette géométrie
-absente, ce qui rend #29 et #32 solidaires.
+absente, ce qui rend #29 et #32 solidaires. **Mécanisme lu dans la source :** à la construction d'un pipeline de
+maillage, le refus de `mesh_pipeline` (`sdk/Engine/Modules/Graphics/src/pipeline/host.rs:670`) fait **rendre `None`**
+— il n'y a **aucun repli** pour le maillage, à la différence des rectangles, qui reçoivent un étage de géométrie de
+repli juste après (`host.rs:692`). Une description refusée = les dessins du titre qui ne produisent rien. La cause
+est donc à chercher dans la description elle-même (`host.rs:970` pour la confection côté hôte,
+`sdk/Engine/Modules/Shader/src/emit/host.rs:410` et `:425` pour ce que le titre demande), paramètre par paramètre,
+sur **un** pipeline avant de généraliser aux 680.
 
 **Correction d'une note de l'anatomie :** il était écrit que « le binaire joué ne porte pas ces jauges ». C'est vrai
 pour la **coupe en huit postes** (`deciding pages`, `notes with them` : zéro occurrence dans r53) et les compteurs
