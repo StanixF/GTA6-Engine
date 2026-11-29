@@ -1165,7 +1165,6 @@ mod host {
             // pad's buttons, by the stand-in pad's table: with a real pad
             // connected the stand-in is not there, and a title that listens
             // to the pad (the title's start screen) saw nothing.
-            #[cfg(feature = "diagnostics")]
             if slot == 0 {
                 for vk in scripted() {
                     if let Some(&(_, button)) =
@@ -1179,10 +1178,7 @@ mod host {
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
-            #[cfg(feature = "diagnostics")]
             let mut down = scripted();
-            #[cfg(not(feature = "diagnostics"))]
-            let mut down = Vec::new();
             mouse_look(focused());
             if focused() {
                 // Left/right modifier keys only, as devices report them; no
@@ -1221,11 +1217,32 @@ mod host {
     /// the title's input reads) that long after input starts, with or without focus. A key is a
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
-    #[cfg(feature = "diagnostics")]
+    ///
+    /// Read in every build, not only diagnostics ones: without it the installed
+    /// game cannot be walked through its start screen by a measured course, and
+    /// the numbers would only ever describe a build nobody plays. Nothing is
+    /// invented while `GTA6_KEYS` is unset — the list is empty and both callers
+    /// add no button and no key.
     fn scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, u8, Duration)>)> = LazyLock::new(|| {
-            let list = std::env::var("GTA6_KEYS").unwrap_or_default();
-            let keys = list.split(',').filter_map(|entry| {
+            (
+                Instant::now(),
+                script(&std::env::var("GTA6_KEYS").unwrap_or_default()),
+            )
+        });
+        let (start, keys) = &*SCRIPT;
+        let now = start.elapsed();
+        keys.iter()
+            .filter(|&&(at, _, hold)| (at..at + hold).contains(&now))
+            .map(|&(_, vk, _)| vk)
+            .collect()
+    }
+
+    /// Parse one `GTA6_KEYS` list into (when, virtual key, how long) entries.
+    /// An unset or unusable entry yields nothing rather than a guess.
+    fn script(list: &str) -> Vec<(Duration, u8, Duration)> {
+        list.split(',')
+            .filter_map(|entry| {
                 let mut parts = entry.split(':');
                 let (at, key) = (parts.next()?, parts.next()?);
                 let hold = match parts.next() {
@@ -1251,14 +1268,7 @@ mod host {
                     vk,
                     hold,
                 ))
-            });
-            (Instant::now(), keys.collect())
-        });
-        let (start, keys) = &*SCRIPT;
-        let now = start.elapsed();
-        keys.iter()
-            .filter(|&&(at, _, hold)| (at..at + hold).contains(&now))
-            .map(|&(_, vk, _)| vk)
+            })
             .collect()
     }
 
@@ -1345,6 +1355,32 @@ mod host {
             ),
             (1.0, -1.0, 1.0, 0.0)
         );
+    }
+
+    /// The scripted-keys reader works in every build now, so its two jobs are
+    /// tested here: an unset list adds nothing, and a course recipe parses into
+    /// the right key held for the right span.
+    #[test]
+    fn scripted_keys_parse_and_default_to_nothing() {
+        assert!(script("").is_empty());
+        assert_eq!(
+            script("45:Enter:1.5"),
+            vec![(
+                Duration::from_secs(45),
+                0x0D_u8,
+                Duration::try_from_secs_f64(1.5).unwrap()
+            )]
+        );
+        // One list, several presses, plus the entries a course should not act on.
+        let list = script(" 10:Up:0.4 , 20:x , 5:Nope , junk , 30:Enter ");
+        assert_eq!(
+            list.iter().map(|&(_, vk, _)| vk).collect::<Vec<_>>(),
+            vec![0x26, 0x58, 0x0D]
+        );
+        assert_eq!(list[0].2, Duration::try_from_secs_f64(0.4).unwrap());
+        // Unnamed hold keeps the default press length.
+        assert_eq!(list[2].1, 0x0D);
+        assert_eq!(list[2].2, Duration::from_millis(200));
     }
 }
 
