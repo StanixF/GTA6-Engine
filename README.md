@@ -110,12 +110,14 @@ Le jeu livré n'attend aucune de ces saisies : `apply_play_defaults`
 `GTA6_FULLSCREEN=1`, `GTA6_TEXTURE_GUARD=0`, `GTA6_SHADER_OPT=0`, `GTA6_TEXTURE_ROOM_PERCENT=94`,
 `GTA6_LATE_WAIT=3`, `GTA6_PIPELINE_WAIT_MS=24`, `GTA6_POOL_NO_ASSERT=1`, `GTA6_AMBIENT=0.6`,
 `GTA6_ASYNC_SUBMIT=1`, `GTA6_QUEUE2=1`, `GTA6_ASYNC_PRESENT=1`, `GTA6_TEXTURE_NO_WAIT=1`,
-`GTA6_BACK_OWN_VIEW=1`, `GTA6_JOIN_PARTS=1`, `GTA6_JOURNAL_SHARED=1`, `GTA6_FFX_TITLE_DLL=1`,
-et laisse `GTA6_RT_SCALE` et `GTA6_RENDER_SCALE` où le titre les veut. Trois de ces valeurs
+`GTA6_BACK_OWN_VIEW=1`, `GTA6_JOIN_PARTS=1`, `GTA6_TEX_TURN=1`, `GTA6_JOURNAL_SHARED=1`,
+`GTA6_FFX_TITLE_DLL=1`,
+et laisse `GTA6_RT_SCALE` et `GTA6_RENDER_SCALE` où le titre les veut. Quatre de ces valeurs
 sont gravées sur une mesure appariée de frame (`GTA6_LATE_WAIT=3`, `GTA6_ASYNC_PRESENT=1`,
-`GTA6_JOURNAL_SHARED=1`, sections 6.2) ; les autres tiennent un comportement prouvé en justesse
+`GTA6_JOURNAL_SHARED=1`, `GTA6_TEX_TURN=1`, sections 6.2) ; les autres tiennent un comportement prouvé en justesse
 ou une frame mesurée plate. Remise à zéro pour une course isolée
-(`GTA6_JOURNAL_SHARED=0` rend le verrou exclusif, `GTA6_ASYNC_PRESENT=0` le présentoir synchrone).
+(`GTA6_JOURNAL_SHARED=0` rend le verrou exclusif, `GTA6_ASYNC_PRESENT=0` le présentoir synchrone,
+`GTA6_TEX_TURN=0` le hachage de chaque image).
 Le cache et les sauvegardes se règlent aussi seuls quand `GTA6.exe` trouve `cache` et `saves`
 à côté de lui.
 
@@ -1108,7 +1110,8 @@ write-watch, lui, est mort (0-55 Ko/frame) : le pagehash qui y était posé ne
 pouvait rien (`rt4-win-pagehash2/3`, plats, `maps filled 0`) ; le turn des vues
 non plus (`rt4-win-he64`, plat, HASH_EVERY=64) car les vues ne portent rien.
 
-**Le fix : `GTA6_TEX_TURN=1`** (défaut OFF) — une texture sans détecteur
+**Le fix : `GTA6_TEX_TURN=1`** (défaut OFF au 27/11, **défaut du moteur livré depuis le 29/11, r55**)
+— une texture sans détecteur
 n'est hachée entière qu'à son tour, un frame sur `GTA6_TEX_HASH_EVERY`
 (défaut 8) par son adresse, le compromis déjà délivré des vues. Un changement
 réel est vu avec au plus ce retard. Deux runs (`rt4-win-turn`, `rt4-win-turn2`) :
@@ -1725,14 +1728,33 @@ image sur 8 :
   **3 250,4 → 1 474,3**, moyenne **509,7 → 423,8 (−17 %)** ; copie retour 78,2 → 74,1 ms.
 
 **Verdict : `GTA6_TEX_TURN=1` gagne à la mesure — aucune statistique ne recule, ce qui n'était arrivé ni en r51 ni
-en r52 — mais le rendre défaut du moteur attend la preuve à l'œil** : un changement réel sur ces textures sans
-détecteur est vu jusqu'à 8 images plus tard (**~2,2 s à nos cadences actuelles, 0,53 s à 15 fps**). Une course seule
-de 360 s avec captures à 150/200/250/300/340 s (`…-textures-par-tour-r53c-visuel`) juge ce retard ; le 27/11 avait
-laissé la dette (« à juger à l'œil à la prochaine session branchée ») et n'avait jamais chiffré le tour sur le
-binaire joué. **Ce que r53 change au plan :** la préparation, tombée à 112 ms, n'est plus le premier porteur —
-**la carte à 127,8 ms d'attente l'est devenu**, ce qui ferme la voie « gagner du CPU » comme réponse suffisante et
-remet #29 (les listes carte) et #32 (le maillage refusé) en tête. **15 fps reste hors de portée : 279,3 ms médians =
-3,6 fps.**
+en r52 — et il est devenu défaut du moteur le 29/11 à 18:21 après la preuve à l'œil.** Un changement réel sur ces
+textures sans détecteur est vu jusqu'à 8 images plus tard (**~2,2 s à nos cadences actuelles, 0,53 s à 15 fps**), et
+le 27/11 avait laissé cette dette (« à juger à l'œil à la prochaine session branchée ») sans jamais chiffrer le tour
+sur le binaire joué.
+
+**La dette d'image est payée, et c'est le harnais qui la bloquait.** Depuis r44, les captures échouaient
+« GTA6 could not be brought to the foreground » : Windows refuse `SetForegroundWindow` à un thread qui ne tient pas
+le verrou du premier plan, et `CopyFromScreen` ne photographiait alors que le bureau — r53a avait eu ses deux images
+(verrou libre), r53b et r53c les avaient toutes perdues. `run-direct-diag.ps1` joint maintenant la file d'entrée du
+thread au premier plan et tappe ALT (les deux voies documentées pour passer) dans `TryForeground`. **Course seule
+`…-captures-corrigees-r54a`** (130 s, tour déjà allumé, quatre captures) : **40 s, 70 s, 100 s, 120 s toutes réussies**.
+À 120 s, le gros plan de la cinématique montre les affiches lisibles (« …ale Fest! »), la peau et le hoodie complets ;
+le même mur de posters, rendu avec le tour éteint (`…-r53a-livre`, capture de 160 s), est identique — **aucune texture
+manquante, aucune texture figée**. Le blanc de la capture de 100 s est le fondu du carton « NINE MONTHS AGO », pas un
+défaut de composition : #34 se range de ce côté. Les yeux très clairs du gros plan se voient **aussi** tour éteint,
+donc ne sont pas imputables au tour.
+
+**Confirmation sur le binaire livré (`…-182136-defaut-tour-textures-r55-livre`, 300 s, 18:21-18:26, aucune variable
+d'environnement, moteur `5b5c7914d07ea508…`, mêmes réglages `558c63ca…`, 30 lectures à ≥ 2 000 dessins, 53 au total) :**
+la jauge du détecteur dit **17 à 28 textures entières par image** au lieu de 189 — **le gain vient donc du défaut du
+moteur et non d'un lancement particulier** — préparation **111,4 ms** (contre 169,2 à l'ancien défaut), poste textures
+**19,2 ms / 23,1 MB**, carte **120,5 ms**, copie retour **71,2 ms**, image **médiane 282,2 ms**, plancher **224,3**,
+plafond **1 054,7**, dessins **4 964**. Les deux captures (160 s, 250 s) sont réussies, et celle de 250 s est une image
+de jeu réelle (Lucia dans la cour, cheveux et HUD complets). **Ce que r53/r55 changent au plan :** la préparation,
+tombée à ~112 ms, n'est plus le premier porteur — **la carte à ~120-128 ms d'attente l'est devenu**, ce qui ferme la
+voie « gagner du CPU » comme réponse suffisante et remet #29 (les listes carte) et #32 (le maillage refusé) en tête.
+**15 fps reste hors de portée : 282,2 ms médians = 3,5 fps.**
 
 **Correction d'une note de l'anatomie :** il était écrit que « le binaire joué ne porte pas ces jauges ». C'est vrai
 pour la **coupe en huit postes** (`deciding pages`, `notes with them` : zéro occurrence dans r53) et les compteurs

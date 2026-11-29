@@ -239,6 +239,19 @@ fn apply_play_defaults() {
         // display. Set GTA6_FULLSCREEN=0 for a diagnostic windowed run.
         ("GTA6_FULLSCREEN", "1"),
         ("GTA6_TEXTURE_GUARD", "0"),
+        // The title's ~190 textures that the write watch cannot see (the guard
+        // above is off as delivered) were being hashed whole at every frame —
+        // 189 textures and 139,1 MB, 47,3 ms of hashing. Paired 300 s
+        // measurement on the played binary (29/11, r53, same build, two fresh
+        // saves, only this name changing): 31 textures and 37,2 MB, 11,2 ms,
+        // preparation 169,2 → 112,1 ms (-34 %), median frame 286,7 → 279,3 ms,
+        // mean 509,7 → 423,8 ms (-17 %), worst frame 3 250 → 1 474 ms; no
+        // statistic went back. Four captures of the same cutscene with it on
+        // (r54) show the same posters, skin and cloth as with it off: the
+        // change defers a re-hash by eight frames, and the same deferral
+        // already runs on the views. GTA6_TEX_TURN=0 puts the per-frame hash
+        // back for an isolated run.
+        ("GTA6_TEX_TURN", "1"),
         ("GTA6_SHADER_OPT", "0"),
         ("GTA6_TEXTURE_ROOM_PERCENT", "94"),
         ("GTA6_LATE_WAIT", "3"),

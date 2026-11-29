@@ -195,11 +195,19 @@
    37,2 MB**, hachage **47,3 → 11,2 ms**, préparation **169,2 → 112,1 ms (−34 %)**, et **toutes les statistiques
    d'image avancent** (plancher 250,4 → 235,6, quartile bas 269,2 → 256,4, médiane **286,7 → 279,3**, quartile haut
    432,2 → 422,4, pic 3 250 → 1 474, moyenne 509,7 → 423,8 = −17 %) — **mais la carte remonte de 88,8 → 127,8 ms** :
-   le CPU libéré est repris par elle. **Rendu défaut du moteur = en attente de la preuve à l'œil** (8 images de
-   retard sur ~190 textures sans détecteur, soit ~2,2 s aujourd'hui ; course seule `…-r53c-visuel`, captures à
-   150/200/250/300/340 s). **Conséquence : la préparation n'est plus le premier porteur, la carte l'est — #29 et #32
-   passent en tête, et 279,3 ms = 3,6 fps laisse 15 fps hors de portée.** **Course seule de 360 s à captures pour
-   juger à l'œil le retard de 8 images.** **Image posée du même binaire**
+   le CPU libéré est repris par elle. **Rendu défaut du moteur : ACTIVÉ à 18:21 après la preuve à l'œil** — le blocage
+   était le harnais, pas le jeu : les captures échouaient « GTA6 could not be brought to the foreground » depuis r44
+   (Windows refuse `SetForegroundWindow` hors du verrou du premier plan, `CopyFromScreen` ne photographiait que le
+   bureau) ; `TryForeground` joint maintenant la file d'entrée du thread au premier plan et tappe ALT, et
+   `…-captures-corrigees-r54a` sort **4 captures sur 4** (40/70/100/120 s, tour allumé) : affiches lisibles, peau et
+   hoodie complets, identiques à la même scène rendue tour éteint en r53a — **aucune texture manquante ou figée** ;
+   le blanc de 100 s est le fondu du carton « NINE MONTHS AGO » (#34 tranché : fondu, pas défaut). **Confirmation
+   `…-182136-defaut-tour-textures-r55-livre`** (300 s, **aucune variable d'environnement**, moteur
+   `5b5c7914d07ea508…`, réglages `558c63ca…`, 30 lectures à ≥ 2 000 dessins) : jauge **17-28 textures entières par
+   image** au lieu de 189, préparation **111,4 ms**, textures **19,2 ms / 23,1 MB**, carte **120,5 ms**, image
+   **médiane 282,2**, plancher **224,3**, plafond **1 054,7**, dessins **4 964**, **2 captures sur 2 réussies** dont
+   une scène de jeu réelle. **Conséquence : la préparation n'est plus le premier porteur, la carte l'est — #29 et #32
+   passent en tête, et 282,2 ms = 3,5 fps laisse 15 fps hors de portée.** **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

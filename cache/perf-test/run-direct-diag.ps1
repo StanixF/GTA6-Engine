@@ -89,6 +89,54 @@ public static class Gta6ScreenCapture {
     public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int command);
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")]
+    private static extern bool BringWindowToTop(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+
+    // CopyFromScreen grabs the desktop, so the title must be the window the
+    // desktop shows. Windows refuses SetForegroundWindow to a process whose
+    // thread is not the one holding the focus lock (r53b/r53c lost both
+    // captures that way, r44/r45/r51/r52 all five). The documented way round is
+    // to join the foreground thread's input queue, which lets the call through,
+    // and an ALT tap on its own releases the lock for the next call.
+    public static bool TryForeground(IntPtr handle) {
+        if (GetForegroundWindow() == handle) {
+            return true;
+        }
+        uint own = GetCurrentThreadId();
+        for (int tryRound = 0; tryRound < 3; tryRound++) {
+            IntPtr fg = GetForegroundWindow();
+            uint other = 0;
+            uint fgThread = GetWindowThreadProcessId(fg, out other);
+            bool attached = fgThread != 0 && fgThread != own &&
+                AttachThreadInput(fgThread, own, true);
+            keybd_event(0x12, 0, 0, UIntPtr.Zero);          // ALT down
+            keybd_event(0x12, 0, 2, UIntPtr.Zero);          // ALT up
+            ShowWindow(handle, 9);                          // SW_RESTORE
+            BringWindowToTop(handle);
+            SetForegroundWindow(handle);
+            SwitchToThisWindow(handle, true);
+            if (attached) {
+                AttachThreadInput(fgThread, own, false);
+            }
+            for (int attempt = 0; attempt < 40; attempt++) {
+                if (GetForegroundWindow() == handle) {
+                    return true;
+                }
+                System.Threading.Thread.Sleep(25);
+            }
+        }
+        return GetForegroundWindow() == handle;
+    }
 }
 '@
     [Gta6ScreenCapture]::SetProcessDpiAwarenessContext([IntPtr]::new(-4)) | Out-Null
@@ -145,17 +193,7 @@ try {
             $foreground = $false
             $failure = 'GTA6 window unavailable'
             if ($gp -and $gp.MainWindowHandle -ne 0) {
-                $handle = $gp.MainWindowHandle
-                [Gta6ScreenCapture]::ShowWindow($handle, 9) | Out-Null
-                [Gta6ScreenCapture]::SetForegroundWindow($handle) | Out-Null
-                for ($attempt = 0; $attempt -lt 20; $attempt++) {
-                    $gp.Refresh()
-                    if ([Gta6ScreenCapture]::GetForegroundWindow() -eq $handle) {
-                        $foreground = $true
-                        break
-                    }
-                    Start-Sleep -Milliseconds 50
-                }
+                $foreground = [Gta6ScreenCapture]::TryForeground($gp.MainWindowHandle)
                 if (-not $foreground) { $failure = 'GTA6 could not be brought to the foreground' }
             }
             if ($foreground) {
