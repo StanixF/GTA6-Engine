@@ -1,0 +1,47 @@
+{
+  "family": "jeu-livre-20261129",
+  "meaning": "First images of real game content taken from the binary the founder plays (root GTA6.exe), not from a diagnostics build.",
+  "images": [
+    {
+      "reference": "jeu-livre-20261129-cinematique-120s.png",
+      "sha256": "8c0484961bfa54e0c2f0ddbd8d4f732192015a1fbff470e188a8ea44a08b282c",
+      "width": 3440,
+      "height": 1440,
+      "shows": "Intro cinematic: 'NINE MONTHS AGO' burned into concrete, French subtitle 'IL Y A NEUF MOIS', letterboxed.",
+      "course": "cache/perf-test/20261129-155130-preflight-clefs-livre-r44",
+      "at_seconds": 120,
+      "frame_at_capture": "3 fps, 301.0 ms/frame, 1034 draws/frame"
+    },
+    {
+      "reference": "jeu-livre-20261129-scene-200s.png",
+      "sha256": "5896f4c67655861bff2e63fb24f8ced03522904d6583ad8292b7305b60c215a4",
+      "width": 3440,
+      "height": 1440,
+      "shows": "Rendered gameplay scene: inmate in orange jumpsuit seen from behind, cell window onto a prison yard at sunset.",
+      "course": "cache/perf-test/20261129-155757-fenetres-hors-r44a-livre",
+      "at_seconds": 200,
+      "frame_at_capture": "in the 957-1034 draws band, 245-431 ms/frame"
+    },
+    {
+      "reference": "jeu-livre-20261129-scene-300s.png",
+      "sha256": "3b4e15dd9825e96dfc9cbf602b4b1a66af5ddb471310f5f447bcc72bb98f754e",
+      "width": 3440,
+      "height": 1440,
+      "shows": "Same scene settled: 10118 draws/frame, 706.5 ms median frame, copies 244.3 MB, copy-back 151.4 MB.",
+      "course": "cache/perf-test/20261129-155757-fenetres-hors-r44a-livre",
+      "at_seconds": 300,
+      "frame_at_capture": "2.7-3.0 fps, 335.4-368.7 ms/frame, ~5075 draws/frame on the fps line"
+    }
+  ],
+  "engine_sha256": "d9d879b2431d03bc0b9c668e21960c7fe024a52f7c369abaea2a8909083c98bd",
+  "engine_bytes": 8989184,
+  "capture": "harness screen capture of the presented window at the monitor's 3440x1440; the title renders its own 3840x2160 grid, so these are not the 4K back buffer.",
+  "known_visual_gaps": [
+    "patchy stale rectangles on the left wall and lower right of both scene images",
+    "noisy/dithered look through the chain-link window area",
+    "up to 3685 draws per frame dropped without a host pipeline on this binary",
+    "one mesh pipeline refused by the driver (0x80070057)"
+  ],
+  "scope": "Evidence that the delivered binary renders real game content, and the first visual baseline to compare future levers against. Not a regression gate: no reference exists for the same scene on console hardware.",
+  "compare_command": "python sdk/Tools/Build/compare-render.py sdk/Tools/Build/render-reference/jeu-livre-20261129-scene-300s.png <candidate.png>"
+}
