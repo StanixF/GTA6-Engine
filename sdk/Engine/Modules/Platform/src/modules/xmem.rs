@@ -564,6 +564,8 @@ pub extern "system" fn XMemFreePhysicalPages(n: usize, pages: *const usize) -> B
         // SAFETY: the title passes `n` page numbers.
         physical.pages.remove(&unsafe { *pages.add(i) });
     }
+    remap_meter::freed(n);
+    remap_meter::holding(physical.views.len(), physical.pages.len());
     1
 }
 
@@ -753,6 +755,279 @@ pub(crate) fn pages_written(pages: &[usize], offset: usize, len: usize) {
     }
 }
 
+/// What one remap of title memory is made of (`GTA6_XMEM_METER=1`). The frame
+/// line says the whole only — `remapping: 69 calls 190.8 ms` on the 29/11
+/// in-game frame, and `48 calls 169.1 ms` on the run that measured it apart,
+/// which is as much as the submit thread spent at work — and the whole is worth
+/// more than a knob: it is several different costs. `host` is our own Windows
+/// calls, which the meter splits again into cutting the hole in the placeholder
+/// (`VirtualFree`), showing the section there (`MapViewOfFile3`), committing it
+/// (`VirtualAlloc`) and taking an older view back first (`UnmapViewOfFile2`);
+/// `listing` is the page bookkeeping we keep so a read finds what the title
+/// shows, and `told` is the GPU side learning that a range changed. Measured on
+/// the 29/11 in-game run: 96,8 % of the time was in `host`, and inside it the
+/// largest single part was taking views back (77,5 s of the 136,6 s — about
+/// 600 µs per view, against 2 µs per call when no view had to go). Four gauges
+/// answer the other questions about this cost: how many pages the title handed
+/// back since the last report, how many views and pages the translation holds
+/// now, — twice, so a nil answer can be told from a probe that never saw a
+/// view — how many calls found a view sitting at that very address and how many
+/// of those already showed the exact pages being asked for, and how many calls
+/// came from our own page-mapping copy instead of the title. That pair names the
+/// one class of remap that could simply not happen, and on the 29/11 in-game
+/// course it came out of 371 200 calls at zero. Reports every 64 calls and starts
+/// its counts again, so a busy moment shows up on its own.
+mod remap_meter {
+    use std::sync::LazyLock;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Instant;
+
+    static ON: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("GTA6_XMEM_METER").is_some_and(|v| v == "1"));
+
+    const HOST: usize = 0;
+    const LISTING: usize = 1;
+    const TOLD: usize = 2;
+    const CALLS: usize = 3;
+    const VIEWS: usize = 4;
+    const PAGES: usize = 5;
+    const WIDEST: usize = 6;
+    const WHOLE: usize = 7;
+    const SCATTER: usize = 8;
+    const SPLIT: usize = 9;
+    const MAPPING: usize = 10;
+    const COMMITTING: usize = 11;
+    const ALREADY: usize = 12;
+    const UNMAP: usize = 13;
+    const FREED: usize = 14;
+    const LIVE_VIEWS: usize = 15;
+    const LIVE_PAGES: usize = 16;
+    const SHOWING: usize = 17;
+    const ATBASE: usize = 18;
+    const ALIAS: usize = 19;
+    const ALIAS_WHOLE: usize = 20;
+    const ALIAS_SAME: usize = 21;
+    static PARTS: [AtomicU64; 22] = [const { AtomicU64::new(0) }; 22];
+
+    fn add(part: usize, value: u64) {
+        PARTS[part].fetch_add(value, Ordering::Relaxed);
+    }
+
+    /// Whether the marks below are worth taking. Their timing calls are cheap
+    /// next to a mapping, so they are taken whether or not the meter is on, and
+    /// only the adding is conditional.
+    pub(super) fn on() -> bool {
+        *ON
+    }
+
+    /// One remapping call, from its first lock to the caller letting go of the
+    /// returned guard.
+    pub(super) struct Call(Instant, usize, bool);
+
+    /// Count a remapping call of `bytes` pages' worth of address space.
+    pub(super) fn call(bytes: usize) -> Call {
+        Call(Instant::now(), bytes, false)
+    }
+
+    /// The same, for a call that comes from our own GPU page-mapping copy
+    /// (`map_alias`) rather than from the title's `XMem` entry points. Which
+    /// caller a remap belongs to decides whether reducing it is ours to decide.
+    pub(super) fn alias_call(bytes: usize) -> Call {
+        Call(Instant::now(), bytes, true)
+    }
+
+    impl Drop for Call {
+        fn drop(&mut self) {
+            if !on() {
+                return;
+            }
+            let whole = self.0.elapsed().as_micros() as u64;
+            add(CALLS, 1);
+            add(WHOLE, whole);
+            if self.2 {
+                add(ALIAS, 1);
+                add(ALIAS_WHOLE, whole);
+            }
+            PARTS[WIDEST].fetch_max(self.1 as u64, Ordering::Relaxed);
+            if PARTS[CALLS].load(Ordering::Relaxed) >= 64 {
+                report();
+            }
+        }
+    }
+
+    /// Time spent in the host's own mapping calls since `from`.
+    pub(super) fn host(from: Instant) {
+        if on() {
+            add(HOST, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// The host call that cuts a hole in a placeholder, so the section can be
+    /// mapped into it (`VirtualFree` with `MEM_PRESERVE_PLACEHOLDER`).
+    pub(super) fn split(from: Instant) {
+        if on() {
+            add(SPLIT, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// The host call that shows the section's pages at the address
+    /// (`MapViewOfFile3`).
+    pub(super) fn mapping(from: Instant) {
+        if on() {
+            add(MAPPING, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// The host call that commits the range once it is mapped
+    /// (`VirtualAlloc` with `MEM_COMMIT`).
+    pub(super) fn committing(from: Instant) {
+        if on() {
+            add(COMMITTING, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// A mapped range the host had already committed by itself, which makes
+    /// the commit above a formality rather than work.
+    pub(super) fn already_committed() {
+        if on() {
+            add(ALREADY, 1);
+        }
+    }
+
+    /// Time spent listing and unlisting pages since `from`.
+    pub(super) fn listing(from: Instant) {
+        if on() {
+            add(LISTING, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// Time spent telling the GPU side since `from`.
+    pub(super) fn told(from: Instant) {
+        if on() {
+            add(TOLD, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// A view returned to placeholders, and the pages it had listed.
+    pub(super) fn view(pages: usize) {
+        if on() {
+            add(VIEWS, 1);
+            add(PAGES, pages as u64);
+        }
+    }
+
+    /// Pages the title asked for one at a time in one scatter call, each of
+    /// which took the remapping guard on its own.
+    pub(super) fn scatter(pages: usize) {
+        if on() {
+            add(SCATTER, pages as u64);
+        }
+    }
+
+    /// The host call that takes a mapped view back (`UnmapViewOfFile2`), which
+    /// every remap of an address already showing a page pays first.
+    pub(super) fn unmapping(from: Instant) {
+        if on() {
+            add(UNMAP, from.elapsed().as_micros() as u64);
+        }
+    }
+
+    /// Physical pages the title gave back. A run whose numbers never move is
+    /// a title that fills its pool and keeps it.
+    pub(super) fn freed(pages: usize) {
+        if on() {
+            add(FREED, pages as u64);
+        }
+    }
+
+    /// What the translation holds at that moment: views mapped at title
+    /// addresses, and physical pages handed out. Called from inside the remap
+    /// lock, so the two belong to each other and no report has to take it.
+    pub(super) fn holding(views: usize, pages: usize) {
+        if on() {
+            PARTS[LIVE_VIEWS].store(views as u64, Ordering::Relaxed);
+            PARTS[LIVE_PAGES].store(pages as u64, Ordering::Relaxed);
+        }
+    }
+
+    fn take(part: usize) -> f64 {
+        PARTS[part].swap(0, Ordering::Relaxed) as f64
+    }
+
+    /// A gauge reads without clearing: the next report should see what the
+    /// translation holds now, not what was left of an older report.
+    fn live(part: usize) -> f64 {
+        PARTS[part].load(Ordering::Relaxed) as f64
+    }
+
+    /// `near` says whether a view sat at that address at all: a zero `hit`
+    /// count is only a verdict when `near` is not zero, otherwise the probe
+    /// never had anything to look at. `hit` counts the calls that already
+    /// showed exactly the pages being asked for — the remap would have torn a
+    /// view down to put the same one back. Counting this is the cheap way to
+    /// find out whether a whole class of remaps is avoidable; nothing here
+    /// changes what the mapping does.
+    pub(super) fn showing(near: bool, hit: bool) {
+        if near {
+            add(ATBASE, 1);
+        }
+        if hit {
+            add(SHOWING, 1);
+        }
+    }
+
+    /// Our own page-mapping copies that asked the destination to show what it
+    /// already shows. Those remaps would tear a view down to rebuild the same
+    /// one, and counting them is the cheap way to size that share.
+    pub(super) fn alias_already(hit: bool) {
+        if hit {
+            add(ALIAS_SAME, 1);
+        }
+    }
+
+    fn ms(us: f64) -> f64 {
+        us / 1000.0
+    }
+
+    fn report() {
+        let calls = take(CALLS).max(1.0);
+        let whole = take(WHOLE);
+        let (host, listing, told) = (take(HOST), take(LISTING), take(TOLD));
+        let (split, mapping, committing, already) =
+            (take(SPLIT), take(MAPPING), take(COMMITTING), take(ALREADY));
+        let (views, pages, widest, scatter) =
+            (take(VIEWS), take(PAGES), take(WIDEST), take(SCATTER));
+        let (unmapping, freed) = (take(UNMAP), take(FREED));
+        let (held_views, held_pages) = (live(LIVE_VIEWS), live(LIVE_PAGES));
+        let (at_base, showing) = (take(ATBASE), take(SHOWING));
+        let (alias, alias_ms, same) = (take(ALIAS), take(ALIAS_WHOLE), take(ALIAS_SAME));
+        tracing::info!(
+            "title memory remap meter: {calls:.0} calls, {} ms each ({} ms the host's mapping calls \
+             = {} ms splitting the placeholder + {} ms mapping the view + {} ms committing it \
+             + {} ms taking views back, {} ms our page listing, {} ms telling the GPU side); \
+             {views:.0} views returned, {pages:.0} pages unlisted, {scatter:.0} of them asked for \
+             one page at a time, widest call {:.0} KiB, {already:.0} of the maps came in already \
+             committed; {held_views:.0} views mapped and {held_pages:.0} physical pages held, \
+             {freed:.0} pages given back since the last report, {at_base:.0} of the calls found a \
+             view showing that address and {showing:.0} of them showed already the exact \
+             pages being asked for; {alias:.0} of the calls came from our own page-mapping copy \
+             and are worth {} ms of the {} ms, {same:.0} of them asked the destination to show \
+             what it already shows (GTA6_XMEM_METER=1)",
+            ms(whole / calls),
+            ms(host / calls),
+            ms(split / calls),
+            ms(mapping / calls),
+            ms(committing / calls),
+            ms(unmapping / calls),
+            ms(listing / calls),
+            ms(told / calls),
+            widest / 1024.0,
+            ms(alias_ms),
+            ms(whole),
+        );
+    }
+}
+
 /// Maps `n` pages at `address`, in place of what is mapped there; null
 /// `pages` unmaps. Returns `address`, or null if a page or the host fails.
 pub extern "system" fn XMemMapPhysicalPages(
@@ -761,12 +1036,26 @@ pub extern "system" fn XMemMapPhysicalPages(
     pages: *const usize,
 ) -> *mut c_void {
     let base = address as usize;
+    let _meter = remap_meter::call(n * PAGE);
     let mut physical = physical();
     // Until the pages are mapped again: `unmap` takes whole views away and
     // maps what stays of them again, and a mapped view is a reservation
     // until it is committed. A read of title memory in place must not fall
     // into that gap (`gta6_graphics::title_memory_remapping`).
     let _changing = gta6_graphics::title_memory_remapping();
+    if remap_meter::on() && !pages.is_null() {
+        // How much of the remapping churn is avoidable: an address that already
+        // shows the pages being asked for would be taken down and put back the
+        // same. Reading only — the mapping goes ahead either way. The second
+        // answer says whether anything sat at that address at all, so a zero
+        // above is a finding and not a probe that never saw a view.
+        // SAFETY: the title passes `n` page numbers.
+        let asked = unsafe { std::slice::from_raw_parts(pages, n) };
+        remap_meter::showing(
+            view_at(&physical, base).is_some(),
+            shows_already(&physical, base, asked),
+        );
+    }
     unmap(&mut physical, base, n * PAGE);
     if pages.is_null() {
         return address;
@@ -807,6 +1096,7 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     if addresses.is_null() {
         return 0;
     }
+    remap_meter::scatter(n);
     for i in 0..n {
         // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
         let (address, page) = unsafe {
@@ -833,46 +1123,121 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
 /// heap. Page by page; false if a source page is not mapped physical memory.
 pub fn map_alias(to: u64, from: u64, len: u64) -> bool {
     let (to, from, len) = (to as usize, from as usize, len as usize);
+    let _meter = remap_meter::alias_call(len.max(PAGE));
     let mut physical = physical();
     // As in `XMemMapPhysicalPages`: no read in place meets the gap.
     let _changing = gta6_graphics::title_memory_remapping();
+    if remap_meter::on() && from != 0 {
+        // How much of our own copying is redundant: a destination already
+        // showing the same pages would be taken down and put back identical.
+        // Reading only — the copy goes ahead either way.
+        remap_meter::alias_already(shows_the_same(&physical, to, from, len));
+    }
     unmap(&mut physical, to, len);
-    for k in (0..len).step_by(PAGE) {
-        if from == 0 {
-            break;
-        }
-        let at = from + k;
-        let Some(slice) = physical
-            .views
-            .range(..=at)
-            .next_back()
-            .filter(|(base, (size, _))| at < *base + size)
-            .map(|(base, (_, s))| Slice {
-                index: s.index + (at - base) / PAGE,
-                section: s.section.clone(),
+    if from == 0 {
+        return true;
+    }
+    // One view per run of consecutive slices, as in `XMemMapPhysicalPages`. The
+    // title's `CopyPageMappingsBatchX` asks for whole ranges at once (kind 0), and
+    // a view per page was paying `MapViewOfFile3` + commit + GPU notice per 64 KiB
+    // instead of once per range. The pages shown end up the same either way.
+    let mut at = 0usize;
+    while at < len {
+        let Some(first) = slice_at(&physical, from + at) else {
+            return false;
+        };
+        let mut run = PAGE;
+        while at + run < len
+            && slice_at(&physical, from + at + run).is_some_and(|next| {
+                Arc::ptr_eq(&next.section, &first.section) && next.index == first.index + run / PAGE
             })
+        {
+            run += PAGE;
+        }
+        if !map(&mut physical, to + at, run, first) {
+            return false;
+        }
+        at += run;
+    }
+    true
+}
+
+/// The physical slice shown at `address`, wherever in the views it sits.
+fn slice_at(physical: &Physical, address: usize) -> Option<Slice> {
+    let (start, _, view) = view_at(physical, address)?;
+    Some(Slice {
+        index: view.index + (address - start) / PAGE,
+        section: view.section.clone(),
+    })
+}
+
+/// Whether `base` already shows exactly these pages, as one view of the same
+/// length. The meter asks (`GTA6_XMEM_METER=1`); nothing changes course on the
+/// answer.
+/// The view that shows `address`, with the address it starts at and its length.
+/// As in `unmap`: the GPU's page mappings make one view per page, and a bulk map
+/// makes one view over many, so an address is rarely the start of its view.
+fn view_at(physical: &Physical, address: usize) -> Option<(usize, usize, &Slice)> {
+    physical
+        .views
+        .range(..=address)
+        .next_back()
+        .filter(|(at, (size, _))| *at + *size > address)
+        .map(|(at, (size, view))| (*at, *size, view))
+}
+
+/// Whether `base` already shows exactly these pages, page by page, wherever in
+/// the views they sit. The meter asks (`GTA6_XMEM_METER=1`); nothing changes
+/// course on the answer. A previous version looked only for a view keyed at
+/// `base` itself and counted nil over 371 200 calls, which was the probe being
+/// blind and not the title: remaps land inside longer views.
+fn shows_already(physical: &Physical, base: usize, pages: &[usize]) -> bool {
+    pages.iter().enumerate().all(|(k, page)| {
+        let at = base + k * PAGE;
+        let Some((start, _, view)) = view_at(physical, at) else {
+            return false;
+        };
+        let offset = (at - start) / PAGE;
+        physical.pages.get(page).is_some_and(|slice| {
+            Arc::as_ptr(&slice.section) == Arc::as_ptr(&view.section)
+                && slice.index == view.index + offset
+        })
+    })
+}
+/// Whether `to` already shows exactly what `from` shows, page for page over
+/// `len` bytes. Our own page-mapping copy asks this (`GTA6_XMEM_METER=1`);
+/// nothing changes course on the answer. Reading the views rather than the
+/// pages, because the copy's whole point is that two addresses show one page.
+fn shows_the_same(physical: &Physical, to: usize, from: usize, len: usize) -> bool {
+    (0..len).step_by(PAGE).all(|k| {
+        let (Some((fstart, _, f)), Some((tstart, _, t))) =
+            (view_at(physical, from + k), view_at(physical, to + k))
         else {
             return false;
         };
-        if !map(&mut physical, to + k, PAGE, slice) {
-            return false;
-        }
-    }
-    true
+        Arc::as_ptr(&f.section) == Arc::as_ptr(&t.section)
+            && f.index + (from + k - fstart) / PAGE == t.index + (to + k - tstart) / PAGE
+    })
 }
 
 /// Maps `slice` and the slices after it over `[base, base + len)`, which
 /// must lie in one placeholder.
 fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice) -> bool {
-    // SAFETY: splits the placeholder around the range (failing harmlessly
-    // when the range is the whole placeholder), then maps the section
-    // there; both act only on placeholders.
-    let view = unsafe {
+    let host = std::time::Instant::now();
+    // SAFETY: cuts a hole in the placeholder the range lies in; it fails
+    // harmlessly when the range is the whole placeholder.
+    let split = std::time::Instant::now();
+    unsafe {
         VirtualFree(
             base as *mut c_void,
             len,
             MEM_RELEASE | MEM_PRESERVE_PLACEHOLDER,
         );
+    }
+    remap_meter::split(split);
+    // SAFETY: maps the section there; acts only on a placeholder.
+    let mapping = std::time::Instant::now();
+    let view = unsafe {
         MapViewOfFile3(
             slice.section.0,
             GetCurrentProcess(),
@@ -885,6 +1250,7 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice) -> bool {
             0,
         )
     };
+    remap_meter::mapping(mapping);
     if view.Value as usize != base {
         tracing::warn!(
             address = format_args!("{base:#x}"),
@@ -892,13 +1258,38 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice) -> bool {
             error = %std::io::Error::last_os_error(),
             "mapping physical pages failed (not a placeholder?)"
         );
+        remap_meter::host(host);
         return false;
     }
-    if !commit(base, len) {
+    if remap_meter::on() {
+        // Whether the host committed the view with the mapping decides if the
+        // `commit` below is work or a formality. A read-only question about
+        // our own address space.
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        if unsafe {
+            VirtualQueryEx(
+                GetCurrentProcess(),
+                base as *const c_void,
+                &mut info,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        } != 0
+            && info.State == MEM_COMMIT
+        {
+            remap_meter::already_committed();
+        }
+    }
+    let committing = std::time::Instant::now();
+    let committed = commit(base, len);
+    remap_meter::committing(committing);
+    if !committed {
         // SAFETY: the view just mapped, back to a placeholder.
         unsafe { UnmapViewOfFile2(GetCurrentProcess(), view, MEM_PRESERVE_PLACEHOLDER) };
+        remap_meter::host(host);
         return false;
     }
+    remap_meter::host(host);
+    let told = std::time::Instant::now();
     // New contents, read-write: the GPU side's copies no longer guard it.
     gta6_graphics::title_memory_remapped(base, len);
     // What the range shows now, for the GPU side's in-place census.
@@ -908,6 +1299,8 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice) -> bool {
         slice.section.0 as usize,
         (slice.index * PAGE) as u64,
     );
+    remap_meter::told(told);
+    let listing = std::time::Instant::now();
     for k in 0..len.div_ceil(PAGE) {
         physical
             .shown
@@ -916,6 +1309,8 @@ fn map(physical: &mut Physical, base: usize, len: usize, slice: Slice) -> bool {
             .push(base + k * PAGE);
     }
     physical.views.insert(base, (len, slice));
+    remap_meter::listing(listing);
+    remap_meter::holding(physical.views.len(), physical.pages.len());
     true
 }
 
@@ -993,6 +1388,8 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
         let Some((size, slice)) = physical.views.remove(&at) else {
             continue;
         };
+        remap_meter::view(size.div_ceil(PAGE));
+        let listing = std::time::Instant::now();
         for k in 0..size.div_ceil(PAGE) {
             let key = slice.key(k);
             if let Some(addresses) = physical.shown.get_mut(&key) {
@@ -1002,7 +1399,11 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
                 }
             }
         }
+        remap_meter::listing(listing);
+        let told = std::time::Instant::now();
         gta6_graphics::title_memory_remapped(at, size);
+        remap_meter::told(told);
+        let host = std::time::Instant::now();
         // SAFETY: a view we mapped; it becomes a placeholder again.
         unsafe {
             UnmapViewOfFile2(
@@ -1013,6 +1414,8 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
                 MEM_PRESERVE_PLACEHOLDER,
             )
         };
+        remap_meter::host(host);
+        remap_meter::unmapping(host);
         if at < base {
             map(physical, at, base - at, slice.clone());
         }
@@ -1021,6 +1424,7 @@ fn unmap(physical: &mut Physical, base: usize, len: usize) {
             map(physical, end, at + size - end, Slice { index, ..slice });
         }
     }
+    remap_meter::holding(physical.views.len(), physical.pages.len());
 }
 
 /// The oldest layout we know; newer titles pass other flag values (Minecraft
@@ -1418,6 +1822,143 @@ mod tests {
         assert!(reader.join().expect("the reader never faulted") > 0);
         assert_eq!(XMemMapPhysicalPages(a, 3, std::ptr::null()), a);
         assert_eq!(XMemFreePhysicalPages(3, pages.as_ptr()), 1);
+    }
+
+    /// The question behind the avoidable-remap counter has to be able to answer
+    /// yes: mapping the same pages again at the same address leaves the very view
+    /// that was already there. The in-game course of the 29/11 counted nil out of
+    /// 371 200 calls, and that is a finding only while this test holds — otherwise
+    /// the counter never had a view to compare with.
+    #[test]
+    fn a_remapping_of_the_same_pages_is_recognised() {
+        let pages = allocate(3);
+        let a = XMemVirtualAlloc(
+            std::ptr::null_mut(),
+            3 * PAGE,
+            MEM_RESERVE | PAGES_64K,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!a.is_null());
+        assert_eq!(XMemMapPhysicalPages(a, 3, pages.as_ptr()), a);
+        // A run of consecutive pages is laid out as one view of that length.
+        assert_eq!(
+            physical().views.get(&(a as usize)).map(|v| v.0),
+            Some(3 * PAGE)
+        );
+        // The very pages at the very address: nothing to take down, nothing to
+        // put back.
+        assert!(shows_already(&physical(), a as usize, &pages));
+        // The middle two of them, asked one page in: inside that same view, and
+        // already right. This is the shape the live remaps take, and the reason
+        // an earlier probe keyed on the address itself counted nil.
+        assert!(view_at(&physical(), a as usize + PAGE).is_some());
+        assert!(shows_already(&physical(), a as usize + PAGE, &pages[1..],));
+        // The same pages at an address which shows nothing yet.
+        let b = XMemVirtualAlloc(
+            std::ptr::null_mut(),
+            3 * PAGE,
+            MEM_RESERVE | PAGES_64K,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!b.is_null());
+        assert!(view_at(&physical(), b as usize).is_none());
+        assert!(!shows_already(&physical(), b as usize, &pages));
+        // Another page in the run: the view would not come back the same.
+        let swapped = [pages[0], pages[2], pages[2]];
+        assert!(!shows_already(&physical(), a as usize, &swapped));
+        // Our own page-mapping copy, asked the same question: the destination
+        // shows nothing yet, then shows the very pages, then not the same ones.
+        assert!(!shows_the_same(
+            &physical(),
+            b as usize,
+            a as usize,
+            3 * PAGE
+        ));
+        assert!(map_alias(b as u64, a as u64, (3 * PAGE) as u64));
+        assert!(shows_the_same(
+            &physical(),
+            b as usize,
+            a as usize,
+            3 * PAGE
+        ));
+        assert!(shows_the_same(
+            &physical(),
+            b as usize + PAGE,
+            a as usize + PAGE,
+            2 * PAGE
+        ));
+        assert!(!shows_the_same(
+            &physical(),
+            b as usize,
+            a as usize + PAGE,
+            3 * PAGE
+        ));
+        assert!(map_alias(b as u64, 0, (3 * PAGE) as u64));
+        assert_eq!(XMemMapPhysicalPages(a, 3, std::ptr::null()), a);
+        // Once the address shows no view there is nothing to recognise.
+        assert!(!shows_already(&physical(), a as usize, &pages));
+        assert_eq!(XMemFreePhysicalPages(3, pages.as_ptr()), 1);
+    }
+
+    /// What the range copy costs the host. The title's `CopyPageMappingsBatchX`
+    /// asks for a range of consecutive pages in one call, so one view per range is
+    /// one `MapViewOfFile3` + commit + GPU notice instead of one per 64 KiB page.
+    /// A source whose pages are not consecutive still needs a view each.
+    #[test]
+    fn an_aliased_range_of_consecutive_pages_is_one_view() {
+        let pages = allocate(4);
+        let reserve = |bytes: usize| {
+            XMemVirtualAlloc(
+                std::ptr::null_mut(),
+                bytes,
+                MEM_RESERVE | PAGES_64K,
+                0,
+                PAGE_READWRITE,
+            )
+        };
+        let (src, dst, mixed, spread) = (
+            reserve(4 * PAGE),
+            reserve(4 * PAGE),
+            reserve(3 * PAGE),
+            reserve(3 * PAGE),
+        );
+        assert!(!src.is_null() && !dst.is_null() && !mixed.is_null() && !spread.is_null());
+        assert_eq!(XMemMapPhysicalPages(src, 4, pages.as_ptr()), src);
+        let before = physical().views.len();
+        assert!(map_alias(dst as u64, src as u64, (4 * PAGE) as u64));
+        assert_eq!(
+            physical().views.len(),
+            before + 1,
+            "a consecutive range aliases as one view, not one per page"
+        );
+        assert_eq!(
+            physical().views.get(&(dst as usize)).map(|v| v.0),
+            Some(4 * PAGE)
+        );
+        // The same physical memory shows through both addresses.
+        // SAFETY: both ends show the first page, read-write.
+        unsafe { src.cast::<u8>().write(9) };
+        assert_eq!(unsafe { dst.cast::<u8>().read() }, 9);
+        // A source built from pages that do not follow each other: three views,
+        // because no single view can show them as one range.
+        let scrambled = [pages[3], pages[0], pages[2]];
+        assert_eq!(XMemMapPhysicalPages(mixed, 3, scrambled.as_ptr()), mixed);
+        let before = physical().views.len();
+        assert!(map_alias(spread as u64, mixed as u64, (3 * PAGE) as u64));
+        assert_eq!(
+            physical().views.len(),
+            before + 3,
+            "scattered source pages still need one view each"
+        );
+        assert_eq!(unsafe { spread.cast::<u8>().read() }, unsafe {
+            mixed.cast::<u8>().read()
+        });
+        for (at, n) in [(src, 4), (dst, 4), (mixed, 3), (spread, 3)] {
+            assert_eq!(XMemMapPhysicalPages(at, n, std::ptr::null()), at);
+        }
+        assert_eq!(XMemFreePhysicalPages(4, pages.as_ptr()), 1);
     }
 
     #[test]
