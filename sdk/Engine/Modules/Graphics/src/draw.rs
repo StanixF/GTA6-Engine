@@ -250,8 +250,17 @@ struct Window {
 const WINDOW_MOST: u64 = 64;
 
 /// Whether indirect draws that read record after record of one argument
-/// buffer are clamped a window at a time (`GTA6_INDIRECT_WINDOW=1`; off
-/// by default).
+/// buffer are clamped a window at a time (`GTA6_INDIRECT_WINDOW=0` or `off`
+/// to turn off; on by default since 29/11).
+///
+/// Measured on the binary the founder plays (`d9d879b2…`, the pair of
+/// 29/11 15:57-16:10, 360 s into the game each side, one variable in a
+/// 62-key environment stamp): in the settled scene (t 210-300 s, ~5 000
+/// draws/frame read either way) the median frame went 357,3 → 289,4 ms, a
+/// 19,0 % cut, with the same draws dropped per reading (342 vs 345) and the
+/// same 67-ms-or-better readings (0 in the settled scene either way, 11 vs
+/// 10 across the whole course — the menu). The `framelog` long-frame lines
+/// of the same band agree: 711,0 → 629,0 ms.
 ///
 /// The title issues its mesh draws one record per call, each from the next
 /// slot of the same argument buffer: 3,460 a frame in gameplay, and before
@@ -295,9 +304,22 @@ const WINDOW_MOST: u64 = 64;
 /// Off for the rest of the run from the first error the card's driver
 /// reports to the system (`crate::drvwatch`): every loss of the card in a
 /// run with windows was announced that way seconds ahead.
+/// What the environment says about windows: on unless the value names `0`
+/// or `off`. Kept apart from [`windows`] so the default is a testable claim.
+fn windows_setting(setting: Option<std::ffi::OsString>) -> bool {
+    !matches!(
+        setting
+            .as_deref()
+            .and_then(|v| v.to_str())
+            .map(|v| v.to_ascii_lowercase())
+            .as_deref(),
+        Some("0") | Some("off")
+    )
+}
+
 fn windows() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("GTA6_INDIRECT_WINDOW").is_some_and(|v| v == "1"))
+    *ON.get_or_init(|| windows_setting(std::env::var_os("GTA6_INDIRECT_WINDOW")))
         && !crate::drvwatch::tripped()
 }
 
@@ -4614,6 +4636,18 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_are_on_unless_the_environment_names_zero() {
+        // On by default since 29/11: the pair of 15:57-16:10 on the delivered
+        // binary cut the settled frame 357,3 → 289,4 ms with the same draws
+        // and the same drops, so `0` is the only value that has to turn it off.
+        assert!(windows_setting(None));
+        assert!(windows_setting(Some(std::ffi::OsString::from("1"))));
+        assert!(!windows_setting(Some(std::ffi::OsString::from("off"))));
+        assert!(!windows_setting(Some(std::ffi::OsString::from("OFF"))));
+        assert!(!windows_setting(Some(std::ffi::OsString::from("0"))));
+    }
 
     #[test]
     fn a_bind_is_skippable_only_until_the_title_touches_its_state() {

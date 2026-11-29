@@ -510,8 +510,9 @@ fn record_clamp_as(
 }
 
 /// Whether every draw served from a window is checked against a fresh
-/// clamp of its record (`GTA6_INDIRECT_WINDOW_CHECK=1`, with
-/// `GTA6_INDIRECT_WINDOW=1`; off by default). A window clamps its
+/// clamp of its record (`GTA6_INDIRECT_WINDOW_CHECK=1`, while windows are
+/// on, which they have been by default since 29/11; the checker itself is
+/// off by default). A window clamps its
 /// records once, ahead of their draws; if anything wrote a record between
 /// the window's clamp and its draw, the draw reads the old one. The check
 /// clamps the record again just before the draw (into a buffer of its own,
