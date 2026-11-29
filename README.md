@@ -1766,6 +1766,26 @@ pas sur 680 ; son poids réel n'est pas mesuré** (on ne sait pas combien de des
 carte se mesurent avec ce qu'elle produit — rien — mais **on ne peut plus affirmer que #29 et #32 sont solidaires**.
 La prochaine mesure doit compter les dessins de cette paire avant de lui attribuer un coût.
 
+**Cause trouvée et corrigée (29/11, r57-r59) :** la couche D3D12 détaillée nomme le refus exact : la
+cible 2 est `DXGI_FORMAT_R8_UINT`, donc une cible entière, mais le flux demande `BlendEnable=true` sur
+cette cible. D3D12 refuse le pipeline avant création ; les signatures mesh et pixel correspondent pourtant,
+elles ne sont pas la cause. `pipeline/host.rs` interroge maintenant le périphérique et neutralise
+**uniquement** `BlendEnable` et `LogicOpEnable` des cibles dont le format n'accepte pas le mélange.
+`RenderTargetWriteMask` est conservé : la cible entière reçoit toujours les écritures du pixel, et les
+cibles couleur gardent leur mélange. La normalisation précède la description qui nomme le pipeline, donc
+le cache ne peut plus rendre l'ancienne description invalide. Deux tests ajoutés : un test pur des masques
+et une création D3D12 réelle d'un pipeline mesh vers `R8_UINT`.
+
+**Preuve en jeu et livraison :** le préflight r58 (150 s, diagnostic) crée la paire
+`f5e50eb2108c425b` / `ce3f0432a08f1d35` sans aucun WARN de refus, dépasse 2 000 dessins et réussit ses
+captures. Le release r59, installé après **fmt, clippy workspace, clippy diagnostics, tests graphics et
+platform tous verts**, est mesuré 300 s sans variable d'environnement : **30 lectures à ≥ 2 000 dessins,
+médiane 283,9 ms, préparation 125,8 ms dont copies 112,3 ms / 122,1 MB, textures 19,3 ms / 27,3 MB,
+GPU 118,4 ms, copie retour 73,6 ms / 76,8 MB, 4 975 dessins**, deux captures réussies. Contre r55 :
+**282,2 → 283,9 ms**, donc **aucun gain de fps mesurable** ; la paire est créée puis liée en jeu, mais son
+coût GPU n'est pas isolé. Le binaire livré est `b47664b9b92fce55…` (8 997 376 octets), le précédent
+`5b5c7914d07ea508…` est conservé. **#32 est corrigé ; 15 fps reste hors de portée.**
+
 **Mécanisme lu dans la source :** à la construction d'un pipeline de maillage, le refus de `mesh_pipeline`
 (`sdk/Engine/Modules/Graphics/src/pipeline/host.rs:670`) fait **rendre `None`** — il n'y a **aucun repli** pour le
 maillage, à la différence des rectangles, qui reçoivent un étage de géométrie de repli juste après (`host.rs:692`).

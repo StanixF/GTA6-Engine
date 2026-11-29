@@ -211,7 +211,18 @@
    journal : **CORRECTION 18:35 — j'avais compté les succès INFO comme des refus : il n'y a qu'UN refus WARN sur
    r55 et le même sur r53a, la même paire (maillage `f5e50eb2108c425b`, pixel `ce3f0432a08f1d35`) ; 1 139 pipelines
    de maillage réussis, et les 680 shaders distincts viennent de ces succès. #32 porte donc sur une seule paire,
-   dont le poids réel reste à compter ; on ne peut plus affirmer que #29 et #32 sont solidaires.** **Image posée du même binaire**
+   dont le poids réel reste à compter ; on ne peut plus affirmer que #29 et #32 sont solidaires.**
+   **Cause et correctif #32 (29/11, r57-r59) :** D3D12 détaillé refuse la cible 2 `DXGI_FORMAT_R8_UINT`
+   parce que le flux partagé demande le mélange sur cette cible entière. Le moteur neutralise maintenant
+   seulement `BlendEnable` et `LogicOpEnable` des formats non mélangeables, conserve tous les masques
+   d'écriture et laisse le mélange des cibles couleur intact. Test pur + création D3D12 réelle verts ;
+   préflight r58 : paire créée, aucun refus, > 2 000 dessins, captures réussies. Portes complètes vertes ;
+   release r59 mesuré 300 s sans variable : **283,9 ms**, préparation **125,8 ms** (copies **112,3 ms /
+   122,1 MB**, textures **19,3 ms / 27,3 MB**), GPU **118,4 ms**, retour **73,6 ms / 76,8 MB**, **4 975
+   dessins**, 30 lectures en jeu, 2 captures. Contre r55 **282,2 ms**, aucun gain de fps mesurable ; la
+   géométrie est restaurée, pas la vitesse. Binaire livré `b47664b9b92fce55…`, 8 997 376 octets ;
+   prédécesseur conservé. **#32 clos. Prochaine cible : copies 112,3 ms + retour 73,6 ms par image.**
+   **Image posée du même binaire**
    (`20261129-155757-fenetres-hors-r44a-livre`, après 220 s) : **706,5 ms par image à 10 118 draws**, copies
    **228,7 ms / 244,3 MB**, copie retour **158,7 ms / 151,4 MB**, textures **116,9 ms**, carte **ennuyée
    187,3 ms**, remappage retombé à **15,4 ms pour 3 appels**. **La cible n°1 est donc notre mouvement de mémoire

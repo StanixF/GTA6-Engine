@@ -48,6 +48,7 @@ fn remember_refusal(name: &str) {
 
 /// A stream's graphics state, owned (the title's stream lives only for the
 /// creation call). Subobjects the stream leaves out keep D3D12's defaults.
+#[derive(Clone)]
 pub(crate) struct GraphicsState {
     blend: D3D12_BLEND_DESC,
     sample_mask: u32,
@@ -629,6 +630,10 @@ impl HostPipeline {
         let Some(g) = g else {
             return refuse("graphics state not kept (plain description)", shaders);
         };
+        let mut g = g.clone();
+        g.blend = blend_for_targets(g.blend, g.targets, |format| {
+            device_blends(&host.device, format)
+        });
         let depth_bounds = if g.depth_bounds {
             if host.depth_bounds() {
                 true
@@ -661,14 +666,23 @@ impl HostPipeline {
                 &root,
                 code(0),
                 code(1),
-                g,
+                &g,
                 depth_bounds,
                 &name,
             ) {
                 Ok(pso) => pso,
                 Err(e) => {
-                    tracing::warn!(error = %e, ?shaders, "host mesh pipeline refused");
-                    host.log_messages();
+                    tracing::warn!(
+                        error = %e,
+                        ?shaders,
+                        state = %state,
+                        depth_bounds,
+                        pipeline = %name,
+                        "host mesh pipeline refused"
+                    );
+                    if let Some(error) = host.log_messages() {
+                        tracing::warn!(%error, "D3D12 refused mesh pipeline");
+                    }
                     return None;
                 }
             };
@@ -840,6 +854,48 @@ impl HostPipeline {
             },
         })
     }
+}
+
+/// D3D12 rejects a blend-enabled integer render target before it creates the
+/// pipeline. The title's blend subobject is shared across colour and integer
+/// targets, so keep every requested write and disable only the operations the
+/// target's format cannot perform. Colour targets are left untouched.
+fn blend_for_targets(
+    mut blend: D3D12_BLEND_DESC,
+    targets: D3D12_RT_FORMAT_ARRAY,
+    mut supports_blend: impl FnMut(DXGI_FORMAT) -> bool,
+) -> D3D12_BLEND_DESC {
+    for (slot, target) in blend
+        .RenderTarget
+        .iter_mut()
+        .zip(targets.RTFormats)
+        .take(targets.NumRenderTargets as usize)
+    {
+        if target != DXGI_FORMAT_UNKNOWN && !supports_blend(target) {
+            slot.BlendEnable = false.into();
+            slot.LogicOpEnable = false.into();
+        }
+    }
+    blend
+}
+
+/// Whether this device can blend on `format`. Queried only while a pipeline
+/// is made, never in a draw.
+fn device_blends(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
+    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+        Format: format,
+        ..Default::default()
+    };
+    // SAFETY: the query writes the one structure passed with its exact size.
+    let answered = unsafe {
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_FORMAT_SUPPORT,
+            (&raw mut support).cast(),
+            std::mem::size_of_val(&support) as u32,
+        )
+    }
+    .is_ok();
+    answered && support.Support1.0 & D3D12_FORMAT_SUPPORT1_BLENDABLE.0 != 0
 }
 
 /// A stream subobject: its type, then its description, pointer-aligned.
@@ -1202,6 +1258,82 @@ mod tests {
         let (compute, compute_blob) = root_signature(host, &[], &[], true).unwrap();
         assert_ne!(first.as_raw(), compute.as_raw());
         assert_ne!(first_blob, compute_blob);
+    }
+
+    #[test]
+    fn integer_targets_disable_only_unsupported_blend_operations() {
+        let mut blend = D3D12_BLEND_DESC {
+            IndependentBlendEnable: true.into(),
+            ..Default::default()
+        };
+        for slot in &mut blend.RenderTarget {
+            slot.BlendEnable = true.into();
+            slot.LogicOpEnable = true.into();
+            slot.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8;
+        }
+        let targets = D3D12_RT_FORMAT_ARRAY {
+            RTFormats: [
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                DXGI_FORMAT_R8_UINT,
+                DXGI_FORMAT_R8G8B8A8_UNORM,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT_UNKNOWN,
+                DXGI_FORMAT_UNKNOWN,
+            ],
+            NumRenderTargets: 3,
+        };
+        let fitted = blend_for_targets(blend, targets, |format| format != DXGI_FORMAT_R8_UINT);
+        assert!(fitted.RenderTarget[0].BlendEnable.as_bool());
+        assert!(fitted.RenderTarget[0].LogicOpEnable.as_bool());
+        assert!(!fitted.RenderTarget[1].BlendEnable.as_bool());
+        assert!(!fitted.RenderTarget[1].LogicOpEnable.as_bool());
+        assert_eq!(
+            fitted.RenderTarget[1].RenderTargetWriteMask, D3D12_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            "an integer target still receives the shader's writes"
+        );
+        assert!(fitted.RenderTarget[2].BlendEnable.as_bool());
+        assert!(fitted.RenderTarget[2].LogicOpEnable.as_bool());
+    }
+
+    const PS_UINT: &str = "uint main() : SV_Target { return 1; }";
+
+    #[test]
+    fn a_mesh_pipeline_can_write_an_integer_target_with_a_shared_blend_state() {
+        let Some(host) = host() else {
+            return; // no host GPU here
+        };
+        if !host.mesh_shaders() {
+            eprintln!("no host mesh shader support; skipped");
+            return;
+        }
+        let Some(dxc) = dxc() else {
+            eprintln!("no PC dxc.exe; skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let ms = compile(&dxc, dir.path(), MS, "ms_6_5");
+        let ps = compile(&dxc, dir.path(), PS_UINT, "ps_6_5");
+        let (root, root_blob) = root_signature(host, &[], &[], false).unwrap();
+        let mut g = GraphicsState::default();
+        g.depth.DepthEnable = false.into();
+        g.targets.NumRenderTargets = 1;
+        g.targets.RTFormats[0] = DXGI_FORMAT_R8_UINT;
+        g.blend.IndependentBlendEnable = true.into();
+        g.blend.RenderTarget[0].BlendEnable = true.into();
+        assert!(!device_blends(&host.device, DXGI_FORMAT_R8_UINT));
+        g.blend = blend_for_targets(g.blend, g.targets, |format| {
+            device_blends(&host.device, format)
+        });
+        let name = super::super::library::name(
+            "mesh integer-target test",
+            &root_blob,
+            &[&ms, &ps],
+            &g.describe(),
+        );
+        mesh_pipeline(&host.device, &root, code(&ms), code(&ps), &g, false, &name)
+            .expect("the integer target's writes are made without its impossible blend");
     }
 
     /// A mesh pipeline made once is loaded from the library the next time,
