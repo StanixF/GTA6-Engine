@@ -7,7 +7,7 @@
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
 - Gates rejouées le 29/11 sur le binaire mesuré : fmt 0 différence, clippy workspace `-D warnings` 0 avertissement, **725 tests verts / 0 échec / 13 ignorés** sur 23 suites (`--test-threads=1 --skip 'queue2::tests::warp'`), dont 127 côté plateforme.
 
-## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie (davantage en scène posée), plateau de mémoire prouvé, objectif non atteint
+## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, le regroupement est **adopté** (paire 360 s), la cible est la carte (208 ms de listes) ; objectif non atteint
 - **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
   sur `…-xmem-split-jeu-r33a` (binaire `d20de0f52f05c44a…`, 327 744 appels) donnait 141,1 s dont **136,6 s (96,8 %)
   d'appels Windows** et **77,5 s (54,9 %) de « rendre la vue d'avant »** (598 µs par vue reprise, 2 µs quand il n'y
@@ -29,7 +29,7 @@
   44 337→30 525 (r31a) — même plancher ~30 500, soit ~12,5 Go tenus. Jauges nouvelles (`…-r35b`) :
   **122 899 vues mappées, 114 096 pages tenues (≈7,1 Go), 0 page rendue**. `XMemFreePhysicalPages` raye
   l'inscription sans défaire les vues : désamorcer là ne reprend rien.
-- **Portes restantes, dans l'ordre (§8 étape 19)** : **#1 notre copie regroupe ses vues — verdict retiré, relancée.**
+- **Portes restantes, dans l'ordre (§8 étape 19)** : **#1 notre copie regroupe ses vues — verdict retiré le 29/11 après-midi, puis **adopté** le soir.**
   `map_alias` posait une vue par page de 64 Kio même quand le titre demandait une plage entière
   (`kind 0`, `queue.rs:1598`) ; le regroupement est fait (test `an_aliased_range_of_consecutive_pages_is_one_view`,
   zéro « a page mapping failed »). La paire du 29/11 après-midi — `…-plage-alias-une-vue-r40a`
@@ -39,14 +39,33 @@
   (draws 3-13 pendant ~110 s sur 170 s). **En scène posée seule, le même ratio est 1,37 contre 0,56**, la bande
   draws 2 000-4 000 donnait déjà **277,4 ms de remappage contre 334,2**, et **55-68 % des appels portent une plage
   > 64 Kio** (jusqu'à 10 752 Kio) contre 6 % au régime de réservation : « les lots du titre sont page par page »
-  n'était vrai que sur le menu. **Relancée en pair apparié 360 s** — `…-plage-alias-une-vue-r41a-settle` contre
-  `…-plage-alias-par-page-r41b-settle`, mêmes binaires conservés, mêmes touches, clones de sauvegarde `saves-r41a` /
-  `saves-r41b` à inventaire identique. **#2** ne pas défaire ce qui montre déjà la
+  n'était vrai que sur le menu. **Relancée en pair apparié 360 s** — `20261129-151821-plage-alias-une-vue-r41a-settle`
+  contre `20261129-152435-plage-alias-par-page-r41b-settle`, mêmes binaires conservés, mêmes touches, clones de
+  sauvegarde `saves-r41a` / `saves-r41b` à inventaire identique (81 fichiers, 66 184 789 octets). **Verdict rendu :
+  le regroupement paie.** Sur 218,9 s de scène posée côté r41a : **frame 328,2 ms contre 409,1**, `remapping:`
+  **156 appels / 59,6 ms contre 304 / 115,8**. Dans la bande dominante 4 000-5 000 draws (27 lectures contre 15) :
+  **320,1 contre 370,7 ms** avec remapping 16,6 contre 36,4, préparations 150,6 contre 173,7, retours 6,6 contre
+  12,0 — **et cartes presque égales (208,5 contre 215,8)** : tout le gain est du côté de notre fil d'envoi, ni
+  pixel ni vue de rendu touché. **−19,8 − 23,1 − 5,4 ≈ −48,3 explique −50,6.** Une bande dit le contraire
+  (3 000-4 000 : 1 lecture contre 4, +420,8 appels) et reste écrite. **Adoptée, et livrée** : la `GTA6.exe` jouée du
+  29/11 12:26 UTC (`b227a029b5d8b370…`, 8 968 704 octets) datait d'avant ; portes rejouées au-dessus de la source
+  (fmt 0 différence, clippy workspace et les deux paquets `--features diagnostics` à `-D warnings` 0 avertissement,
+  396 tests verts / 0 échec sur les deux paquets, sortie 0) puis `build-for-install.ps1 -Configuration release` :
+  la racine porte maintenant **`133b9f506d6a812f…`, 8 977 920 octets**, l'ancienne est conservée dans
+  `sdk/Build/GTA6-livre-20261129-1326-b227a029b5d8b370.exe`. **#2** ne pas défaire ce qui montre déjà la
   bonne page : **fermée sur mesure** — `at_base` 0 et « déjà juste » 0 **restreints aux lectures posées**
-  (19 840 / 45 760 / 50 368 appels), aucune page rendue. **#3**, la seule encore ouverte : **faire ce démontage de
-  vues ailleurs que sur le fil de soumission** (**34-58 % du temps de remappage en scène posée**, 45,2-46,9 % sur
-  l'agrégat), ou l'**arène copiée** au lieu d'aliaser la section du titre — le détiled en place lit
-  justement cette aliasing.
+  (19 840 / 45 760 / 50 368 appels, puis 77 504 et 63 872 sur la paire r41), aucune page rendue. **#3**, la seule
+  encore ouverte et maintenant **bornée** : **faire ce démontage de vues ailleurs que sur le fil de soumission** —
+  il reste **21,4 ms** de remappage sur l'image vraiment tenue (≥ 4 000 draws) de r41a, **86,7 ms** quand les draws
+  montent à 5 000-6 000 (45,2-46,9 % sur l'agrégat de course) — ou l'**arène copiée** au lieu d'aliaser la section
+  du titre — le détiled en place lit justement cette aliasing.
+- **La cible a bougé (r41a : 29 lectures à ≥ 4 000 draws, tenues 207,5 s — régime jamais observé avant).** Sur
+  326,1 ms d'image : **208,4 ms de temps carte dans « all other lists » (207 listes, 3,7 ms pièce)**, 61,5 ms
+  envoyées par nous (573 listes), 45,6 ms de listes carte en tout, 39,6 ms de present, 29,5 ms d'autres listes de
+  rendu, 21,4 ms de remappage. Cross-check sur 27/11 `20261127-114757-rt4-turn-plain-stalerisk3` (4 497 draws,
+  276,5 ms) : **203,4 ms de listes carte**. Autrement dit, même un remappage parfaitement hors-fil ne fait que 6,6 %
+  de l'image : **ce qui tient la 4K, c'est la carte sur les listes du titre** → tâche #29. La dernière ligne hôte de
+  r41a le dit platement : **3,2 fps, 316,4 ms/frame, 4 797 draws/frame**.
 - **Méthode gravée : un A/B se juge sur les lectures posées.** `sdk/Tools/perf/remap-phases.py` croise l'heure UTC
   des rapports du compteur et celle des lignes `usual frame` (draws par image) et rend les taux par phase : avant le
   premier relevé, chargement, montée, scène posée. La copie de pages vaut **55-69 % des appels et 54-66 % du temps
@@ -56,7 +75,7 @@
   posée draws 4 969-4 988) : frame 333,7 ms ON / 350,9 ms OFF mais préparations 156,0 / 146,0 ms et copies
   96,2 / 90,5 ms — le gain de frame n'est pas porté par le levier. **Fermé**, comme le 27/11 ; la note qui
   disait « jamais mesuré » était fausse et est corrigée.
-- Plancher du titre (`GTA6_RENDER_SCALE=0,5`) : **perdant de 91 %**, reste éteint (README §6.2 nonagesimus tertius).
+- Plancher du titre (`GTA6_RENDER_SCALE=0,5`) : **perdant de 91 %**, reste éteint (README §6.2 nonagesimus tertius decimus).
 
 ## ÉTAT MESURÉ DU 28/11 — 4K native demandée, objectif non atteint
 - Paire appariée `20261128-052519-journal-shared-paired-control-4k` / `20261128-053325-journal-shared-paired-candidate-4k`, même binaire `59cb8fd2…eef51`, clones de sauvegarde identiques au départ, fenêtre 280-350, seule `GTA6_JOURNAL_SHARED` change (`0` → `1`).
@@ -96,11 +115,20 @@
    33-40 % des appels et **44-50 % du temps** de remappage sur une course, et **55-69 % des appels / 54-66 % du temps
    en scène posée**. La copie n'est **jamais redondante** (0 « déjà juste » et 0 vue couvrante, même restreint aux
    lectures posées) : **porte #2 fermée sur mesure**. Le regroupement en plages, lui, n'avait été jugé que sur un
-   agrégat à 88-95 % antérieur à la scène : **verdict retiré**, la paire 360 s r41a/r41b le rend. **Si elle confirme
-   un gain, le candidat suivant devient la porte #3** — faire ce démontage hors du fil de soumission (files par plage
-   d'adresses, ou anticipation des plages pendant que la carte travaille), jugé sur `remapping:` et la frame **sur les
-   seules lectures à draws > 2 000**. L'arène copiée reste derrière, avec la preuve préalable de ce que le détiled en
-   place perd en aliasing.
+   agrégat à 88-95 % antérieur à la scène : **verdict retiré**, puis **la paire 360 s r41a/r41b l'a rendu :
+   adoptée** (328,2 ms contre 409,1 de frame posée, cartes égales — gain tout entier du côté de notre fil d'envoi,
+   §6.2 nonagesimus quartus decimus). **Le candidat suivant est donc la porte #3, bornée à 21,4 ms** : faire ce
+   démontage hors du fil de soumission (files par plage d'adresses, ou anticipation des plages pendant que la carte
+   travaille), jugé sur `remapping:` et la frame **sur les seules lectures à draws > 4 000** — la bande 2 000-4 000
+   n'est plus le régime tenu. L'arène copiée reste derrière, avec la preuve préalable de ce que le détiled en place
+   perd en aliasing. **Mais la cible n°1 est devenue la carte : 208,4 ms de « all other lists » (207 listes de
+   3,7 ms) sur une image tenue à 326,1 ms** (tâche #29) — aucun levier CPU ne peut atteindre les 15 fps sans elle.
+3b. **Le jeu livré est un autre binaire que celui mesuré.** Les courses tournaient sur le build diagnostic ; la
+   `GTA6.exe` de la racine est un build release, et sa première minute au menu montre **1 370-1 556 pipelines hôtes
+   « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité moteur : il est froid pour le
+   release). Le menu reste cadencé à 33,3 ms des deux côtés, mais la scène jouée du jeu livré n'avait **jamais été
+   mesurée** : course de confirmation `20261129-153812-livre-r42-confirme` (360 s, mêmes touches que r41a, clone
+   `saves-r42` à inventaire identique, release `133b9f506d6a812f…`) **en cours**.
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
 
@@ -113,8 +141,10 @@
 144234-sonde-corrigée-appelants-r38a (**notre copie = 39,7 % des appels, 50,1 % du temps**) ·
 144715-copie-de-pages-deja-faite-r39a (jamais en course, draws max 749) ·
 **150238-plage-alias-une-vue-r40a / 150543-plage-alias-par-page-r40b (paire appariée 170 s : verdict retiré, la scène
-posée y durait 6-22 s)** · **en cours : 151821-plage-alias-une-vue-r41a-settle puis …-r41b-settle (360 s, mêmes
-binaires, clones de sauvegarde)**.
+posée y durait 6-22 s)** · **151821-plage-alias-une-vue-r41a-settle puis 152435-plage-alias-par-page-r41b-settle
+(360 s, mêmes binaires, clones de sauvegarde) : porte #1 **adoptée** — frame posée 328,2 contre 409,1 ms,
+`remapping:` 156/59,6 contre 304/115,8, cartes égales** · **en cours : 153702-livre-r42pref (préflight 45 s du jeu
+livré release) puis 153812-livre-r42-confirme (360 s sur la `GTA6.exe` de la racine, `133b9f506d6a812f…`)**.
 **28/11 : 052519-journal-shared-paired-control-4k (326,70)** · **053325-journal-shared-paired-candidate-4k (312,05, −4,49 %)** · 044852-copy-plain-paired-control-4k (308,50) · 045920-copy-plain-paired-candidate-4k (316,55, rejeté).
 **27/11 :** 113359-stalerisk (144,6) · 114051-stalerisk2 (169,2 dérive) · **114757-stalerisk3 (148,4)** · 115624-stalerisk-profile (154,6, mur nommé) · 120547-asyncpres1 (146,1) · 121209-asyncpres2 (150,9) · 122607-earlysig1 (145,0 INVALIDE) · 123901-earlysig2 (146,0) · 125120-earlysig3 (148,5) · 130103-texnowait1 (145,5) · 130642-texnowait2 (137,4, non reproduit) · 131303-texnowait3 (148,9) · 132257-cardacc1 (153,5, instrumentation) · 132945-preload1 (181,0 PIRE + sawtooth) · 134815-gputime1 (405,5, table commande absente) · 162557-pipemeter1 (instrumentation) · 170948-dispatchscale1 (instrumentation).
 Matin : 092906-turn (175,9) · 110012-plain2 (172,7) · 110647-plain3 (170,1) · 111515-nofps (180,3).
