@@ -8628,6 +8628,24 @@ fn wide_refresh() -> bool {
     *ON.get_or_init(|| std::env::var_os("GTA6_WIDE_REFRESH").is_some_and(|v| v == "1"))
 }
 
+/// Whether a title copy of ours brings up to date only the pending refreshes
+/// whose range it is about to change, instead of every one of them
+/// (`GTA6_FLUSH_OVERLAP=1`; off by default until it is played and measured).
+///
+/// The anatomy of 29/11 (`anatomie-trafic-diag-r50`, diagnostics build, the
+/// delivered regime, 23 in-game readings): ~19 500 refreshes a frame, of
+/// ~6 980 Mo examined ~6 846 Mo unchanged, ~14 200 title copies of ~0,5 Kio
+/// each, and ~39 ms of the copies' time in the notes that go with the flushes
+/// - which is ~2,7 µs for each of those copies, because every one of them
+/// flushes the whole submission's pending refreshes. A refresh of a range the
+/// copy does not touch cannot read different bytes because of it, so waiting
+/// for a later flush costs nothing and lets several of them share one
+/// write-watch asking.
+fn overlap_flush() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_FLUSH_OVERLAP").is_some_and(|v| v == "1"))
+}
+
 /// Whether a range of a host copy brought up to date in a submission is
 /// left alone for the rest of that submission, until a step of ours writes
 /// title memory there (`GTA6_REFRESH_ONCE=1`; off by default). After
@@ -8883,23 +8901,80 @@ impl Batch {
     /// in this submission that holds some of those bytes, the larger part
     /// beside them stays so. Recorded, not applied: only a copy asked about
     /// later settles, and most of the submission's copies are never asked.
+    ///
+    /// A pending refresh of a range the write does not touch cannot be
+    /// changed by it, so with [`overlap_flush`] only the ones it covers are
+    /// brought up to date here; the rest wait for a flush that asks about
+    /// them together. The order the list gave them is kept either way: a
+    /// refresh is done before the write that could change what it reads, and
+    /// nothing else moves.
     fn title_wrote(&mut self, at: usize, len: usize) {
-        self.flush();
+        if overlap_flush() && len > 0 {
+            self.flush_touched(at, at + len);
+        } else {
+            self.flush();
+        }
         self.textures.clear();
         if len > 0 {
             self.wrote.push((at, at + len));
         }
     }
 
+    /// Brings up to date the pending refreshes of `[at, end)` only, and
+    /// leaves the others pending with their index rebuilt (they stay in the
+    /// same order, so a later [`Batch::flush`] still does them last).
+    ///
+    /// A copy that touches none of them does no work at all, which is what the
+    /// switch is for: the ~14 200 copies of a frame each used to force a flush,
+    /// and the anatomy of 29/11 put ~39 ms of the copies' time in the notes
+    /// those flushes make.
+    fn flush_touched(&mut self, at: usize, end: usize) {
+        let touched = self
+            .refreshes
+            .iter()
+            .filter(|r| refresh_touched(r.1, r.2, at, end))
+            .count();
+        if touched == 0 {
+            return;
+        }
+        if touched == self.refreshes.len() {
+            self.flush();
+            return;
+        }
+        let mut touched_list = Vec::with_capacity(touched);
+        let mut waiting = Vec::with_capacity(self.refreshes.len() - touched);
+        for record in std::mem::take(&mut self.refreshes) {
+            if refresh_touched(record.1, record.2, at, end) {
+                touched_list.push(record);
+            } else {
+                waiting.push(record);
+            }
+        }
+        self.refreshes = waiting;
+        self.index.clear();
+        for (at_record, record) in self.refreshes.iter().enumerate() {
+            self.index
+                .insert(std::sync::Arc::as_ptr(&record.0) as usize, at_record);
+        }
+        self.drain(touched_list);
+    }
+
     fn flush(&mut self) {
         self.index.clear();
+        let list = std::mem::take(&mut self.refreshes);
+        self.drain(list);
+    }
+
+    /// Does the refreshes of `list` - the whole work of [`Batch::flush`] on
+    /// a list chosen by the caller, so only part of a submission's pending
+    /// refreshes can be brought up to date at a time.
+    fn drain(&mut self, list: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)>) {
         // One write-watch asking for the copies that lie close together,
         // not one per copy.
-        let ahead = self.refreshes.len() > 1;
+        let ahead = list.len() > 1;
         if ahead {
             let started = std::time::Instant::now();
-            let ranges: Vec<(usize, usize)> = self
-                .refreshes
+            let ranges: Vec<(usize, usize)> = list
                 .iter()
                 .filter(|r| !r.0.unwatched())
                 .map(|r| (r.1, r.2))
@@ -8907,16 +8982,16 @@ impl Batch {
             crate::shadow::timed(5, || crate::watch::ask_ahead(&ranges));
             preparing(0, started.elapsed().as_micros() as u64);
         }
-        if wide_refresh() && self.refreshes.len() >= 4 {
+        if wide_refresh() && list.len() >= 4 {
             // Each copy on its own, several at a time: a copy's refresh
             // writes that copy and reads title memory, nothing of another's.
             // The time counted is the time it took, not the threads' sum.
             let started = std::time::Instant::now();
             let before = PREPARING[0].load(Ordering::Relaxed);
             // Noted now: nothing reads the notes before the jobs are done.
-            // Taken out of `self.refreshes`: the noting itself writes to
-            // `self`, and an empty vec is what the old `drain` left behind.
-            let notes = std::mem::take(&mut self.refreshes);
+            // Taken out here: the noting itself writes to `self`, and the
+            // caller's list is what the old `drain` left behind.
+            let notes = list;
             for (shadow, from, to) in &notes {
                 self.brought(shadow, *from, *to);
             }
@@ -8934,7 +9009,7 @@ impl Batch {
             PREPARING[0].fetch_sub(over, Ordering::Relaxed);
             crate::framelog::sub(crate::framelog::T::CopyUs, over);
         } else {
-            for (shadow, from, to) in std::mem::take(&mut self.refreshes) {
+            for (shadow, from, to) in list {
                 Self::update(&shadow, from, to);
                 self.brought(&shadow, from, to);
             }
@@ -8943,6 +9018,13 @@ impl Batch {
             crate::watch::ask_ahead_done();
         }
     }
+}
+
+/// Whether a title copy into `[at, end)` can change what a refresh of
+/// `[from, to)` reads: the two ranges have to overlap. Pure, so the split of
+/// a submission's pending refreshes can be tested without a shadow.
+fn refresh_touched(from: usize, to: usize, at: usize, end: usize) -> bool {
+    from < end && to > at
 }
 
 /// A title write of ours of `[wrote_from, wrote_to)` applied to `[from, to)`,
@@ -11072,7 +11154,7 @@ mod spare {
 #[cfg(test)]
 mod batch {
     // Batch::texture_due lives here; `mod tests` is already taken at the top of this file
-    use super::{Batch, merge_brought, shrink_around};
+    use super::{Batch, merge_brought, refresh_touched, shrink_around};
     use std::sync::Arc;
 
     #[test]
@@ -11161,6 +11243,28 @@ mod batch {
         // Apart: the larger holds the one range, the smaller is let go.
         assert_eq!(merge_brought(0, 100, 200, 250), (0, 100));
         assert_eq!(merge_brought(0, 50, 200, 300), (200, 300));
+    }
+
+    /// Which of a submission's pending refreshes a copy of ours brings up to
+    /// date - the split [`Batch::flush_touched`] makes with `GTA6_FLUSH_OVERLAP`
+    /// on, and which the full [`Batch::flush`] does regardless. A refresh reads
+    /// title memory, so only a write into the range it reads can change the
+    /// bytes it copies; the rest wait for a flush that asks about them together.
+    #[test]
+    fn a_copy_only_flushes_the_refreshes_it_writes_into() {
+        // Inside the range, over one end, covering it: the copy changes bytes
+        // the refresh would read, so it goes first.
+        assert!(refresh_touched(100, 200, 120, 130));
+        assert!(refresh_touched(100, 200, 50, 150));
+        assert!(refresh_touched(100, 200, 150, 250));
+        assert!(refresh_touched(100, 200, 90, 210));
+        assert!(refresh_touched(100, 200, 100, 200));
+        // Beside it - including a copy ending or starting exactly where the
+        // refresh begins, which touches no byte of it: nothing to bring up to
+        // date, and the copy costs no note and no asking.
+        assert!(!refresh_touched(100, 200, 200, 300));
+        assert!(!refresh_touched(100, 200, 0, 100));
+        assert!(!refresh_touched(100, 200, 400, 500));
     }
 
     /// The hashing a submission does for textures in physical-page memory,
