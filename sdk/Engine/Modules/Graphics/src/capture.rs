@@ -216,7 +216,7 @@ static LAST_DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::
 static ENTRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
 /// The presentation ordinal where play began, once seen.
-pub(crate) fn play_entry() -> Option<u64> {
+pub fn play_entry() -> Option<u64> {
     let entry = ENTRY.load(std::sync::atomic::Ordering::Relaxed);
     (entry >= 0).then_some(entry as u64)
 }

@@ -23,7 +23,11 @@ param(
     [switch]$RelativeCapture,
     [int]$EntryDraws = 1500,
     [int]$RequireGameplayAfter = 0,
-    [int]$MinimumDraws = 2000
+    [int]$MinimumDraws = 2000,
+    # Variables du moteur en plus des reglages structures, sous la forme
+    # NOM=valeur. Appliquees en dernier : un A/B ne se joue qu'en changeant
+    # LA, et chaque valeur atterrit dans environment/ du summary.json.
+    [string[]]$Variables = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -241,6 +245,12 @@ if ($Profile) {
     Set-Gta6Environment 'GTA6_PROFILE_FOR' "$ProfileFor"
     Set-Gta6Environment 'GTA6_PROFILE_EVERY' "$ProfileEvery"
     Set-Gta6Environment 'GTA6_PROFILE_OUT' (Join-Path $outDir 'cpu-profile.txt')
+}
+foreach ($pair in @($Variables)) {
+    $name, $value = "$pair" -split '=', 2
+    if (-not $name) { throw "Variable mal formee (attendu NOM=valeur): $pair" }
+    if ($name -notlike 'GTA6_*') { throw "Hors namespace du moteur: $name" }
+    Set-Gta6Environment $name $value
 }
 
 $captures = [System.Collections.Generic.List[object]]::new()

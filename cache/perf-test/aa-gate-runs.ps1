@@ -14,7 +14,11 @@ param(
     # Un cache deja chauffe peut etre rejoue au lieu de repartir d'un
     # prechauffage de 200 s. Le dossier doit exister et contenir le resultat
     # d'une course qualifiee en jeu.
-    [string]$BaseCache = ''
+    [string]$BaseCache = '',
+    # Variables du moteur appliquees aux DEUX courses (un A/B change une seule
+    # de ces valeurs). Transmises telles quelles au harness, qui les grave dans
+    # environment/ du summary.json.
+    [string[]]$Variables = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -53,6 +57,7 @@ function Invoke-Run([string]$Label, [string]$DataDir, [string]$CacheDir, [switch
         # d'attente pour toujours. Les memes pressions tombent sur les memes
         # presentations dans les deux courses (script par numero d'image).
         KeysFrames = ($EnterPresses -join ',')
+        Variables = @($Variables)
     }
     if ($Capture) {
         $harnessArgs.ExactCapture = $true
@@ -72,7 +77,7 @@ function Copy-Seed([string]$Name) {
     return $dest
 }
 
-Write-Host "SCENE=$sceneId BASE_CACHE=$cache"
+Write-Host "SCENE=$sceneId BASE_CACHE=$cache VARIABLES=$($Variables -join ',')"
 
 # 1. Prechauffage en boucle : une course sans capture qui remplit le cache
 # partage. Le temps de chargement du titre varie bien plus que le reste

@@ -4,7 +4,10 @@
 # A/A complete (deux courses de 200 s).
 param(
     [string]$BaseCache = 'cache\perf-test\cache-aa-20261130-205947',
-    [int]$Seconds = 150
+    [int]$Seconds = 150,
+    # Variables du moteur a transmettre au harness (GTA6_CLOCK_STEP=33333 pour
+    # la porte A/A horloge pilotee).
+    [string[]]$Variables = @()
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -30,7 +33,8 @@ $presses = @(for ($n = 100; $n -le 7000; $n += 200) { "$n`:Enter" })
     -MinimumDraws 2000 `
     -ExactCapture -RelativeCapture `
     -CaptureFrames @(5, 25) `
-    -KeysFrames ($presses -join ',')
+    -KeysFrames ($presses -join ',') `
+    -Variables @($Variables)
 Write-Host ('PREFLIGHT_EXIT=' + $LASTEXITCODE)
 $dir = Get-ChildItem -LiteralPath (Join-Path $root 'cache\perf-test') -Directory -Filter '*-aa-capture-preflight' |
     Sort-Object Name | Select-Object -Last 1

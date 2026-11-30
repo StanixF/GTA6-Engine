@@ -1362,6 +1362,13 @@ pub fn presented_frames() -> u64 {
     FRAMES.load(Ordering::Relaxed)
 }
 
+/// The presentation the title's play began at, once seen: what
+/// `gta6-platform`'s clock counts from. `None` while the title is still on its
+/// loading screens and menus, where its own timeouts need the machine's clock.
+pub fn play_entry() -> Option<u64> {
+    crate::capture::play_entry()
+}
+
 #[cfg(feature = "diagnostics")]
 pub(crate) fn presented() -> u64 {
     presented_frames()
