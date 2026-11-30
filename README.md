@@ -158,7 +158,7 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_RT_SCALE` | `1` conserve la grille des grandes cibles RT. `2` réduit ces cibles et les viewports/rectangles associés. Ce n'est pas une réduction de la sortie finale. |
 | `GTA6_RENDER_SCALE` | Réécrit le plancher de résolution dynamique du titre. Ce levier est mesuré perdant et reste éteint. |
 
-`GTA6_RT_SCALE=1` est le défaut de qualité retenu. La sortie 4K est prouvée, mais cela ne signifie pas que chaque passe interne a été auditée en 4K ni que chaque pixel est identique au titre Xbox.
+`GTA6_RT_SCALE=1` est le défaut de qualité retenu. Le titre demande et reçoit des cibles 4K, mais une fenêtre demandée en 3840×2160 ne prouve pas une présentation physique 4K : le mode du moniteur et la taille de la swap chain restent à vérifier séparément. Chaque passe interne n'a pas encore été auditée en 4K et aucun pixel n'est déclaré identique au titre Xbox.
 
 ### 5.2 Optimisations et leviers de mesure
 
@@ -202,7 +202,7 @@ Les compteurs encore manquants sont notamment les PSO créées par frame, les I/
 
 ### 6.1 Dernière référence valide
 
-Course tenue du 29 novembre, dite **r59**, sur RTX 2060 en sortie 4K :
+Course tenue du 29 novembre, dite **r59**, sur RTX 2060. C'est une référence de frame en scène soutenue, **pas une preuve de sortie physique 4K** : le titre a demandé 3840×2160, mais la fenêtre a été ajustée à 1920×1080, le mode rapporté au titre était 1920×1080 et les deux captures font 1920×1080.
 
 | Mesure | Valeur médiane |
 | --- | --- |
@@ -216,7 +216,7 @@ Course tenue du 29 novembre, dite **r59**, sur RTX 2060 en sortie 4K :
 | Draws | 4 975 par frame |
 | Périmètre | 30 relevés tenus, 2 captures |
 
-Ces valeurs ne décrivent pas le correctif du 30 novembre, qui n'a pas encore été mesuré en jeu. Elles ne sont pas une promesse de performance sur une autre machine.
+Ces valeurs ne décrivent pas le correctif du 30 novembre, qui n'a pas encore été mesuré en jeu. Elles ne sont pas une promesse de performance sur une autre machine. La prochaine comparaison de shaders impose `GTA6_DISPLAY_MODE=3840x2160` des deux côtés et une porte de scène soutenue ; la taille physique de présentation restera contrôlée séparément.
 
 Le coût restant se partage entre préparation CPU, listes GPU dominantes, mouvements de mémoire et attentes. Le chevauchement CPU/GPU existe déjà ; la frame n'est pas simplement la somme des lignes du tableau. Le travail actuel porte surtout sur la préparation ordonnée et la réduction du trafic mémoire, pas sur le volume brut du bus PCIe.
 

@@ -28,19 +28,22 @@ function Wait-Quiescent {
 try {
     $env:GTA6_SHADER_OPT = '63'
     & $harness -Seconds 180 -Label 'shader-opt-r73-preflight' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170)
+        -DataDir (Join-Path $root "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170) `
+        -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     Add-Content -Path $marker -Value "preflight-done $(Get-Date -Format o)"
     Wait-Quiescent
 
     $env:GTA6_SHADER_OPT = '0'
     & $harness -Seconds 300 -Label 'shader-opt-r73a-off' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-a") -CaptureAt @(160, 250)
+        -DataDir (Join-Path $root "saves-shader-opt-$stamp-a") -CaptureAt @(160, 250) `
+        -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     Add-Content -Path $marker -Value "off-done $(Get-Date -Format o)"
     Wait-Quiescent
 
     $env:GTA6_SHADER_OPT = '63'
     & $harness -Seconds 300 -Label 'shader-opt-r73b-on' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250)
+        -DataDir (Join-Path $root "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250) `
+        -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     Add-Content -Path $marker -Value "on-done $(Get-Date -Format o)"
     Add-Content -Path $marker -Value 'pair-done'
 }

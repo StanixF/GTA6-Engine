@@ -84,7 +84,7 @@
 - `GTA6_JOURNAL_SHARED=1` est **gravé depuis le 29/11** dans `apply_play_defaults`
   (`Main/src/main.rs`) et livré dans `GTA6.exe` ; `=0` reste disponible dans le même binaire
   pour un A/B isolé. (Ligne du 28/11 : la décision était encore pendante — elle est prise.)
-- **Périmètre 4K :** source présentée 3840×2160, sortie physique 3440×1440, zone 16:9 visible 2560×1440. À `GTA6_RT_SCALE=1`, le moteur ne réduit volontairement aucune cible. Des cibles internes 2560×1440, 1920×1088 et 2048×2048 sont observées : la sortie est 4K, mais le rendu intégral de toutes les passes internes en 4K n'est pas encore prouvé.
+- **Périmètre 4K :** source présentée 3840×2160, sortie physique 3440×1440, zone 16:9 visible 2560×1440. À `GTA6_RT_SCALE=1`, le moteur ne réduit volontairement aucune cible. Des cibles internes 2560×1440, 1920×1088 et 2048×2048 sont observées : la source 4K est attestée, mais ni la présentation physique 4K ni le rendu intégral de toutes les passes internes en 4K ne sont encore prouvés.
 - L'ancien meilleur état `RT_SCALE=0.25` à ~145 ms ci-dessous est une configuration différente, avec réduction interne. Il n'est pas la nouvelle baseline 4K et n'atteint pas non plus 67 ms.
 
 ## ÉTAT MESURÉ DU 27/11 — référence historique à RT_SCALE=0,25 (fenêtre honnête 280-350)
@@ -152,7 +152,11 @@
    passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes
    aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont
    **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu
-   reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue.
+   reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé**
+   dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts,
+   préflight solo du candidat, puis paires de 300 s `0`/`63`, `GTA6_DISPLAY_MODE=3840x2160` des deux
+   côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. La validation des 1 133
+   conteneurs du corpus est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
@@ -246,7 +250,9 @@
    préflight r58 : paire créée, aucun refus, > 2 000 dessins, captures réussies. Portes complètes vertes ;
    release r59 mesuré 300 s sans variable : **283,9 ms**, préparation **125,8 ms** (copies **112,3 ms /
    122,1 MB**, textures **19,3 ms / 27,3 MB**), GPU **118,4 ms**, retour **73,6 ms / 76,8 MB**, **4 975
-   dessins**, 30 lectures en jeu, 2 captures. Contre r55 **282,2 ms**, aucun gain de fps mesurable ; la
+   dessins**, 30 lectures en jeu, 2 captures. **Correction de périmètre du 30/11 :** fenêtre demandée
+   3840×2160 mais ajustée à 1920×1080, mode physique rapporté 1920×1080, captures 1920×1080 ; r59 reste
+   une référence de frame tenue, pas une preuve de sortie physique 4K. Contre r55 **282,2 ms**, aucun gain de fps mesurable ; la
    géométrie est restaurée, pas la vitesse. Binaire livré `b47664b9b92fce55…`, 8 997 376 octets ;
    prédécesseur conservé. **#32 clos. Prochaine cible : copies 112,3 ms + retour 73,6 ms par image.**
    **Image posée du même binaire**
