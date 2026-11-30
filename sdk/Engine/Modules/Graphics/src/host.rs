@@ -817,6 +817,73 @@ mod tests {
     use super::*;
 
     #[test]
+    fn submission_moves_steps_and_keeps_captured_resources_until_reset() {
+        use std::sync::Arc;
+
+        let held = Arc::new(std::sync::atomic::AtomicUsize::new(7));
+        let deferred = Mutex::new(Deferred::default());
+        deferred.lock().unwrap().copies = vec![
+            Step::Run(Arc::new({
+                let held = held.clone();
+                move || {
+                    held.store(9, Ordering::Relaxed);
+                }
+            })),
+            Step::Copy(20, 10, 4),
+        ];
+        let allocation = deferred.lock().unwrap().copies.as_ptr();
+        assert_eq!(Arc::strong_count(&held), 2);
+        {
+            let copies = DeferredCopies::take(&deferred);
+            assert_eq!(copies.len(), 2);
+            assert_eq!(Arc::strong_count(&held), 2);
+            assert!(deferred.lock().unwrap().copies.is_empty());
+        }
+        let restored = deferred.lock().unwrap();
+        assert_eq!(restored.copies.as_ptr(), allocation);
+        assert_eq!(Arc::strong_count(&held), 2);
+        assert!(matches!(restored.copies[1], Step::Copy(20, 10, 4)));
+        drop(restored);
+        drop(deferred);
+        assert_eq!(Arc::strong_count(&held), 1);
+    }
+
+    #[test]
+    fn submission_restores_originals_before_reentrant_steps_and_on_unwind() {
+        let deferred = Mutex::new(Deferred::default());
+        deferred.lock().unwrap().copies = vec![Step::Copy(1, 10, 1), Step::Copy(2, 20, 1)];
+        {
+            let _copies = DeferredCopies::take(&deferred);
+            deferred.lock().unwrap().copies.push(Step::Copy(3, 30, 1));
+        }
+        let restored = deferred.lock().unwrap();
+        assert!(matches!(
+            restored.copies.as_slice(),
+            [
+                Step::Copy(1, 10, 1),
+                Step::Copy(2, 20, 1),
+                Step::Copy(3, 30, 1),
+            ]
+        ));
+        drop(restored);
+
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _copies = DeferredCopies::take(&deferred);
+            panic!("submission interrupted");
+        }));
+        assert!(unwound.is_err());
+        let restored = deferred.lock().unwrap();
+        assert!(matches!(
+            restored.copies.as_slice(),
+            [
+                Step::Copy(1, 10, 1),
+                Step::Copy(2, 20, 1),
+                Step::Copy(3, 30, 1),
+            ]
+        ));
+    }
+
+    #[test]
     fn parallel_fills_allow_shared_sources_but_not_destination_aliases() {
         // Sources may overlap: every job only reads them.
         assert!(HostList::independent_fills(&[
@@ -2565,7 +2632,6 @@ struct CardPlan {
 }
 
 /// One piece of submission-time work, in recorded order.
-#[derive(Clone)]
 enum Step {
     /// A copy into title memory (destination, source, bytes): the title's
     /// buffer copies, which later refreshes must see.
@@ -2635,6 +2701,39 @@ impl Deferred {
         ALIVE[7].fetch_add(size, Ordering::Relaxed);
         self.upload_bytes += size;
         self.uploads.push(buffer);
+    }
+}
+
+/// The recorded steps moved out for one submission. The list is not open
+/// while these run, but texture preparation can add other deferred work;
+/// keeping the mutex free also leaves room for a future reentrant step.
+/// The original allocation and every captured GPU resource return to the
+/// list before any later steps, including while unwinding.
+struct DeferredCopies<'a> {
+    deferred: &'a Mutex<Deferred>,
+    copies: Vec<Step>,
+}
+
+impl<'a> DeferredCopies<'a> {
+    fn take(deferred: &'a Mutex<Deferred>) -> Self {
+        let copies = std::mem::take(&mut deferred.lock().unwrap_or_else(|e| e.into_inner()).copies);
+        Self { deferred, copies }
+    }
+}
+
+impl Drop for DeferredCopies<'_> {
+    fn drop(&mut self) {
+        let mut deferred = self.deferred.lock().unwrap_or_else(|e| e.into_inner());
+        self.copies.append(&mut deferred.copies);
+        std::mem::swap(&mut self.copies, &mut deferred.copies);
+    }
+}
+
+impl std::ops::Deref for DeferredCopies<'_> {
+    type Target = [Step];
+
+    fn deref(&self) -> &Self::Target {
+        &self.copies
     }
 }
 
@@ -8679,11 +8778,11 @@ impl HostList {
     fn run_deferred(&self, batch: &mut Batch) {
         #[cfg(feature = "diagnostics")]
         use crate::copystat::{C, add};
-        // Texture preparation can defer compute on this same list. Clone the
-        // step references so the list mutex can be released while they run;
-        // the originals stay here until reset to keep captured GPU resources
-        // alive for the submitted command list.
-        let copies = self.deferred().copies.clone();
+        // Move the recorded allocation out instead of cloning every step and
+        // its Arc. Texture preparation may add deferred work on this list;
+        // the guard restores the originals before that work and also runs on
+        // unwinding, keeping GPU resources alive until the list is reset.
+        let copies = DeferredCopies::take(&self.deferred);
         let mut at = 0;
         while at < copies.len() {
             if Self::fill_parallel()

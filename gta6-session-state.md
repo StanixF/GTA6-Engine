@@ -2,10 +2,10 @@
 
 ## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, vraie 4K, sans baisse de qualité). Autonomie totale.
 
-## main @ 0054b21 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures), `d151171` (pipeline mesh vers cible entière) et `0054b21` (préparation parallèle sûre + README public)
+## main @ ddbc337 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures), `d151171` (pipeline mesh vers cible entière), `0054b21` (préparation parallèle sûre + README public) et `ddbc337` (préflight r65 et paire r66 rejetée)
 - a220afb feat: shared journal read + the title's real 2560x1440 grid · a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
-- Portes fraîches du 30/11 sur le travail non commité : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **284 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs a d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
+- Portes fraîches du 30/11 sur le lot en cours : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **286 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs avait d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
 
 ## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, le regroupement est **adopté** (paire 360 s), la cible est la carte (208 ms de listes) ; objectif non atteint
 - **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
@@ -257,7 +257,20 @@
    contiguës ou chevauchantes et rend les tables dynamiques sous un verrou par groupe de heap ; compteurs
    appels/plages/verrous/temps ajoutés et enregistrés par `run-direct-diag.ps1`. Tests de fusion et
    d'idempotence verts. **Désactivé par défaut, aucun A/B en jeu rendu.** Le pool d'upload et la déstructuration
-   d'objets hors du chemin chaud restent à faire, pas à prétendre acquis.
+   d'objets hors du chemin chaud restent à faire, pas à prétendre acquis. **Clone des étapes supprimé le
+   30/11 :** `run_deferred` déplace l'allocation de `Deferred::copies` au lieu de cloner chaque `Step` et
+   chaque `Arc`. Une liste n'est pas soumise pendant qu'elle enregistre ; la préparation d'une texture ajoute
+   du détile, pas une étape de copie. Un garde RAII remet les étapes originales avant les éventuelles étapes
+   réentrantes et le fait aussi pendant un unwinding, conservant les ressources GPU jusqu'au reset. Deux
+   tests couvrent le déplacement sans perte de ressource et la restauration ordonnée/réentrée/unwind.
+   **Portes du correctif : 286 tests graphiques (0 échec, 6 ignorés), 129 plateforme et 1 intégration ;
+   clippy diagnostics, check release et build diagnostic verts. Aucun gain de frame mesuré.**
+   **Préflight r67 rendu le 30/11** (`20261130-020506-preflight-deferred-move-r67`, diagnostic
+   `1c4aac67…`, réglages `558c63ca…`, 150 s, environnement réduit au plein écran) : 28 lectures FPS,
+   0 lecture tenue à 2 000 draws, deux captures réussies mais sur les réglages de sous-titres puis de
+   luminosité. Aucune nouvelle panne observée et aucun processus restant ; le JSON ne fournit pas de
+   code de sortie exploitable. **Pas de gameplay validé, pas de gain validé, et aucune attribution de
+   l'échec d'entrée au correctif sans preuve.**
 8. **Entrée scriptée : préflights r62 et r64 invalides, tous deux restés à 10-12 draws/frame sur l'écran-titre.**
    Un pad hôte apparu en course supprimait le pad clavier de secours. Le parcours scripté le conserve maintenant
    même avec un pad hôte, et chaque slot XInput journalise une fois son acceptation ou son refus avec type, flags
