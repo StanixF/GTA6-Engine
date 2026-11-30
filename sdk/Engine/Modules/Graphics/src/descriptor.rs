@@ -327,29 +327,40 @@ pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {
     }
 }
 
+/// The heaps named by a list, once each, in first-use order. A list can bind
+/// several heaps and then return to one of them; grouping only consecutive
+/// ranges would take that heap's allocator lock repeatedly.
+#[cfg(windows)]
+fn dynamic_heap_order(ranges: &[(usize, u32, u32)]) -> Vec<usize> {
+    let mut heaps = Vec::new();
+    for &(heap, _, _) in ranges {
+        if !heaps.contains(&heap) {
+            heaps.push(heap);
+        }
+    }
+    heaps
+}
+
 /// Gives a list's dynamic tables back with one heap-registry read and one
-/// allocator lock per consecutive heap group, rather than both per table.
-/// Ranges stay in their recorded order inside a group; the host heap merges
+/// allocator lock per heap, even when the list's ranges interleave heaps.
+/// Ranges stay in their recorded order inside a heap; the host heap merges
 /// the ones that touch before it marks any slot free.
 #[cfg(windows)]
 pub(crate) fn release_dynamic_many(ranges: &[(usize, u32, u32)]) {
     let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
-    let mut from = 0;
-    while from < ranges.len() {
-        let heap = ranges[from].0;
-        let mut to = from + 1;
-        while to < ranges.len() && ranges[to].0 == heap {
-            to += 1;
-        }
+    for heap in dynamic_heap_order(ranges) {
         if heaps.iter().any(|&(_, _, h)| h == heap)
             // SAFETY: registered heaps are live (removed when dropped).
             && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
         {
-            host.release_many(ranges[from..to].iter().map(|&(_, first, n)| (first, n)));
+            host.release_many(
+                ranges
+                    .iter()
+                    .filter_map(|&(h, first, n)| (h == heap).then_some((first, n))),
+            );
             #[cfg(feature = "diagnostics")]
             crate::copystat::add(crate::copystat::C::DescriptorBatchLocks, 1);
         }
-        from = to;
     }
 }
 
@@ -1223,6 +1234,15 @@ mod tests {
     fn create(desc: HeapDesc, placement: Placement, out: &mut This) -> HRESULT {
         let extended = Extended(desc, placement);
         create_heap(std::ptr::null(), &extended.0, &HEAP_IIDS[0], out)
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn dynamic_heap_order_groups_interleaved_heaps_once() {
+        let ranges = [(20, 4, 1), (10, 8, 1), (20, 5, 1), (30, 12, 1), (10, 9, 1)];
+        assert_eq!(dynamic_heap_order(&ranges), [20, 10, 30]);
+        assert_eq!(dynamic_heap_order(&[]), Vec::<usize>::new());
+        assert_eq!(dynamic_heap_order(&[(7, 1, 1), (7, 2, 1)]), [7]);
     }
 
     #[cfg(windows)]

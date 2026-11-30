@@ -170,7 +170,7 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_ASK_ONCE` | **Activé par défaut.** Une demande write-watch couvre les plages de la soumission ; `0` rétablit les demandes par plage. |
 | `GTA6_FILL_PARALLEL` | **Codé et testé, désactivé.** Parallélise seulement des fills locaux consécutifs, après refus des alias de destination et destination/source. r66 confirme l'exécution (environ 18 groupes, 171 fills, 0,8 Mo et 0,74-0,89 ms par image), mais pas un gain : scènes différentes et panne du titre des deux côtés. |
 | `GTA6_JOURNAL_WROTE_FAST` | **Codé et testé, désactivé.** Évite le verrou du journal pour une copie vers la mémoire du titre quand aucune demande ne se tient. Nécessite `GTA6_ASK_ONCE=1`. Aucun gain gameplay mesuré. |
-| `GTA6_DESCRIPTOR_BATCH` | **Codé et testé, désactivé.** Fusionne les plages de descripteurs et regroupe les retraits par heap, sans avancer l'instant de réutilisation. Aucun A/B gameplay valide. |
+| `GTA6_DESCRIPTOR_BATCH` | **Codé et testé, désactivé.** Fusionne les plages d'un même heap et rend tous ses retours sous un seul verrou d'allocateur, même si les heaps s'entrelacent dans une liste. L'instant de réutilisation des slots ne change pas. Aucun A/B gameplay valide. |
 | `GTA6_UPLOAD_POOL` | **Activé par défaut après tests de durée de vie.** Reprend les upload buffers one-shot à taille exacte après la fin GPU de leur liste ; 128 Mio maximum restent inactifs. `0` rétablit create/map/drop pour l'A/B. Aucun gain gameplay mesuré. |
 | `GTA6_COPY_PLAIN`, `GTA6_SPREAD`, `GTA6_BIND_JUMP` | Leviers de préparation encore à juger séparément. Leur gain n'est pas établi. |
 | `GTA6_COPY_PLAIN=1` | **Mesuré perdant et laissé éteint** dans la dernière paire : 308,50 → 316,55 ms. |
@@ -261,8 +261,8 @@ Contrôles rejoués le 30 novembre après la suppression du clone des étapes di
 
 | Contrôle | Résultat |
 | --- | --- |
-| `gta6-graphics` avec diagnostics | 287 réussis, 0 échec, 6 ignorés |
-| `gta6-graphics` sans diagnostics | 268 réussis, 0 échec, 5 ignorés |
+| `gta6-graphics` avec diagnostics | 288 réussis, 0 échec, 6 ignorés |
+| `gta6-graphics` sans diagnostics | 269 réussis, 0 échec, 5 ignorés |
 | `gta6-platform` | 129 réussis, 0 échec |
 | Test d'intégration de non-plantation de DLL | 1 réussi |
 | Clippy avec diagnostics et avertements refusés | Réussi |
@@ -280,12 +280,14 @@ La paire **r70** est rejetée : le garde-fou a tué les deux côtés après envi
 
 La paire **r71** a, elle, duré **372,3 s et 370,6 s**, avec les trois captures réussies, la porte gameplay PASS et aucun nouveau motif fatal. Le pool a repris **1 689 uploads** côté activé contre **0** côté désactivé. Elle ne démontre toujours aucun gain : la capture à 250 s montre le même cadrage, mais celle à 330 s oppose une scène extérieure à une scène intérieure, et le côté activé monte à 8 045 draws contre 5 325. Les médianes brutes, **288,5 ms contre 348,7 ms**, ne sont donc pas attribuables au pool. Autour du seul cadrage commun, les copies et le retour mémoire diffèrent aussi, sans que le mécanisme de pool les explique ; il ne conserve que quelques buffers arrondis à **0 Mio**. **Le pool est exécuté sans nouvelle panne sur ces courses, mais son intérêt de performance n'est pas démontré ; les mesures du pool s'arrêtent là.** Le harnais enregistre désormais aussi les commutateurs de soumission asynchrone et d'attente des files, absents du JSON de r71.
 
+Le regroupement des descripteurs a ensuite été étendu aux heaps qui s'entrelacent : chaque heap ne prend plus qu'un verrou d'allocateur par liste, sans avancer la réutilisation des slots. Le diagnostic a été reconstruit avec ce code et les portes de test passent ; il n'a pas encore été jugé en jeu et le levier reste désactivé par défaut. Le binaire racine du jeu n'a pas été reconstruit.
+
 Les tests couvrent notamment :
 
 - le refus des fills parallèles dont les destinations se recouvrent ou croisent une source ;
 - l'attente de tous les fills avant la reprise des étapes ordonnées ;
 - la synchronisation du journal write-watch avec le chemin rapide ;
-- la fusion et l'idempotence des retraits de descripteurs ;
+- la fusion et l'idempotence des retraits de descripteurs, y compris un seul verrou pour les heaps entrelacés ;
 - le maintien du clavier de secours pendant une course scriptée, même si une manette hôte apparaît ;
 - le déplacement des étapes sans clone, la conservation de leurs ressources jusqu'au reset et leur restauration dans l'ordre, y compris pendant un unwinding ;
 - la reprise des uploads uniquement à taille exacte, le plafond de 128 Mio du pool et la libération des entrées qui le dépassent.

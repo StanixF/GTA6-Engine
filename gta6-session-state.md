@@ -254,9 +254,10 @@
    d'upload, envoi AVX2 non temporaire et lots CPU ; au moment de la lecture, elle n'était pas fusionnée. Ses
    chiffres sur d'autres machines ne sont pas les nôtres, et DLSS/Frame Generation/natif 1440p ne satisfont pas la
    vraie 4K sans perte. **Appliqué ici sans changer l'ordre :** `GTA6_DESCRIPTOR_BATCH=1` fusionne les plages
-   contiguës ou chevauchantes et rend les tables dynamiques sous un verrou par groupe de heap ; compteurs
-   appels/plages/verrous/temps ajoutés et enregistrés par `run-direct-diag.ps1`. Tests de fusion et
-   d'idempotence verts. **Désactivé par défaut, aucun A/B en jeu rendu.** Le pool d'upload et la déstructuration
+   contiguës ou chevauchantes d'un même heap et rend tous ses retours sous un seul verrou d'allocateur,
+   même si les heaps s'entrelacent dans une liste ; l'instant de réutilisation des slots ne change pas.
+   Compteurs appels/plages/verrous/temps ajoutés et enregistrés par `run-direct-diag.ps1`. Tests de fusion,
+   d'idempotence et d'ordre des heaps entrelacés verts. **Désactivé par défaut, aucun A/B en jeu rendu.** Le pool d'upload et la déstructuration
    d'objets hors du chemin chaud restent à faire, pas à prétendre acquis. **Clone des étapes supprimé le
    30/11 :** `run_deferred` déplace l'allocation de `Deferred::copies` au lieu de cloner chaque `Step` et
    chaque `Arc`. Une liste n'est pas soumise pendant qu'elle enregistre ; la préparation d'une texture ajoute
@@ -272,6 +273,16 @@
    `summary.json`. Portes du lot : **287 tests graphiques avec diagnostics (0 échec, 6 ignorés),
    268 sans diagnostics (0 échec, 5 ignorés), 129 plateforme + 1 intégration, clippy diagnostics,
    check release et build diagnostic verts**. Aucun gain gameplay mesuré.
+   **Regroupement des descripteurs étendu le 30/11 :** une liste peut lier A, B, puis A à nouveau ;
+   l'ancien code prenait deux fois le verrou de A. Le code nouveau relève les heaps distincts dans leur
+   ordre de premier usage et ne prend qu'un verrou par heap, sans changer la durée de vie des slots.
+   Test pur ajouté. Portes fraîches : **288 tests graphiques avec diagnostics (0 échec, 6 ignorés),
+   269 sans diagnostics (0 échec, 5 ignorés), clippy diagnostics, check release et build diagnostic verts**.
+   Diagnostic reconstruit : **10 333 184 octets, SHA-256
+   `56cdc5cbf5727348f18365510af93e23b1bf00064bc4a46228ffc7bf45ac4f01`**. Le binaire r71 mesuré
+   (`7abc4cbe…`, 10 342 912 octets) a été écrasé par cette reconstruction et aucune copie n'a été retrouvée ;
+   les journaux et `summary.json` r70/r71 restent les preuves de course. Le nouveau diagnostic n'a pas encore
+   été jugé en jeu ; le levier reste désactivé par défaut.
    **r68 rejetée comme test du pool :** le binaire lancé ne contenait ni `GTA6_UPLOAD_POOL` ni le
    nouveau compteur. La course a quand même révélé un faux échec du garde-fou : le journal complet
    contenait 2 956 draws à 138,856 s, mais la lecture en direct des 80 dernières lignes l'avait manquée.
