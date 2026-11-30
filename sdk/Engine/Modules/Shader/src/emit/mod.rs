@@ -328,6 +328,11 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
 /// Its global thread id is `groupId.x * 32 + threadIdInGroup`; it has no
 /// group-shared memory or barrier. Adjacent 32-thread groups can therefore
 /// be emitted as one 64-thread group without changing a thread's id.
+///
+/// The 2026-11-28 paired gameplay run verified 57,600 -> 28,800 dispatched
+/// groups, but the reported frame median only moved from 363.25 to 362.40 ms
+/// (-0.23%) on unmatched scenes, with GPU time 3.4 ms higher. Keep this opt-in:
+/// fewer groups were dispatched, but no useful latency gain was demonstrated.
 const GROUP64_DIGEST: [u8; 16] = [
     0x97, 0xa2, 0xf1, 0x2b, 0x45, 0x83, 0x05, 0x78, 0xfe, 0x99, 0x02, 0x88, 0x69, 0xee, 0x60, 0xde,
 ];

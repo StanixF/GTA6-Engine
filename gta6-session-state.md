@@ -131,8 +131,15 @@
    **120,34 des 121,5 ms** et est massivement compute ; r71 retrouve les mêmes pipelines dominants. Les passes hôte
    ne sont donc pas les lignes compute coûteuses, même si des copies, barrières ou un prélude hôte peuvent rester
    dans leur durée. **« N pipelines » compte les pipelines distincts liés, pas les dispatchs** : le coût par dispatch
-   est inconnu. Prochaine étape : inspecter le DXIL et les métadonnées des pipelines dominants, sans réduire les
-   grilles par heuristique.
+   est inconnu. **Inspection DXIL et verdict du 30/11 :** le premier compute `cb6adcc6da2613ff` coûte
+   **9,65 ms/image** ; sa fusion 32→64 existe et la paire du 28/11 prouve la grille **57 600→28 800**, mais la
+   médiane ne gagne que **363,25→362,40 ms (−0,23 %)** avec une scène différente et +3,4 ms de GPU : gain non
+   démontré, option laissée désactivée. Le deuxième compute `14264103296aa43a` coûte **4,14 ms/image** et utilise
+   64 threads, 3 entrées de mémoire partagée, des barrières et des échanges entre vagues : aucune fusion sans
+   réécriture équivalente. `00e6aef268b1ef81` et `03e3e26783a5799b` sont absents des 120 lignes coûteuses et ne
+   sont plus des cibles immédiates. **Ne pas répéter la paire groupe-64 telle quelle** : elle a utilisé
+   `GTA6_REFRESH_ONCE=1` et un ancien diagnostic ; chercher un gain dans la masse compute restante ou dans
+   l'ordonnancement des listes, sans réduire une grille par heuristique.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
