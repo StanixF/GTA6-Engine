@@ -41,12 +41,16 @@ Le backend effectivement utilisé pour jouer est **D3D12 Windows**. Les outils V
 - Le paquet de jeu utilisé charge ses imports sans import manquant.
 - Le titre démarre et des scènes de gameplay sont rendues.
 - Une sortie **3840×2160** a été observée avec `GTA6_RT_SCALE=1`.
+- La capture exacte relit ce que le titre présente : les quatre images produites le 30 novembre par le harnais de porte mesurent **3840×2160 RGBA** — la taille du tampon rendu — quand les captures d'écran des mêmes courses sont en **1920×1080**, taille de la swap chain. Elles sont prises à **offset relatif d'entrée en jeu** (10, 40, 80 et 120 présentations après l'entrée), donc comparables même quand deux courses n'entrent pas en jeu à la même présentation.
 - Le lancement direct de `GTA6.exe`, le plein écran, l'icône et l'absence de console visible ont été contrôlés sur l'installation préparée.
 - Plusieurs optimisations ont été retenues après une comparaison appariée, sans baisse de qualité observée sur les captures.
 
 ### 2.2 Ce qui reste incomplet
 
 - Les performances en jeu restent très loin de 15 FPS.
+- **La porte A/A échoue encore.** Sur la paire du 30 novembre — deux courses de 320 s du même binaire, mêmes réglages, même graine de sauvegarde, cache chaud — le titre est entré en jeu à la présentation **2 116** d'un côté et **1 536** de l'autre, soit **580 présentations d'écart**, et les quatre captures prises au même offset relatif donnent des images différentes. Le script d'entrées reste calé sur des numéros de présentation absolus : tant que cette porte ne rend pas un différentiel nul, aucun A/B n'est interprétable.
+- **Aucun chiffre de FPS ne vient de l'horloge pilotée.** Les deux courses de la porte, calées sur un pas virtuel de 33 333 µs par présentation, mesurent une médiane autour de **920 ms**, très au-dessus des **283,9 ms** de la référence non pilotée. L'écart n'est pas attribué à une cause unique : le pilotage portait aussi les captures exactes et le recensement des lectures d'horloge.
+- Le recensement des lectures d'horloge était allumé partout, y compris dans le release livré, et écrivait **430 377 lignes de journal** pour **4 303 767 714 lectures** comptées sur une course (181,5 Mo de sortie standard d'erreur). Il est devenu optionnel et son prix est chiffré au §6.3.
 - Tous les shaders et pipelines du titre ne sont pas encore validés ; certains chemins restent refusés ou non implémentés.
 - La fidélité visuelle n'a pas fait l'objet d'une comparaison exhaustive de chaque passe et de chaque scène.
 - Des saccades de démarrage et de compilation subsistent. L'enregistrement fourni le 30 novembre confirme aussi un défaut visible en cinématique : **68,43 % des paires d'images consécutives sont identiques**, avec un gel maximal de **3,033 s** ; l'indicateur du jeu descend de 30 à 11 puis 4 FPS. Le début chevauche un préchauffage de shaders qui abandonnait plus d'un millier de dessins par image faute de pipelines, mais l'enregistrement continue après cette course : cela n'explique pas nécessairement toute la vidéo. Une désynchronisation de la logique du scénario n'est pas encore prouvée.
@@ -54,7 +58,7 @@ Le backend effectivement utilisé pour jouer est **D3D12 Windows**. Les outils V
 - Les nouveaux leviers de préparation parallèle et de retrait groupé des descripteurs sont codés et testés, mais **n'ont aucun A/B gameplay valide**. La paire r66 a été rejetée : scènes différentes dans les captures et nouvelle panne identique du titre des deux côtés.
 - La soumission ne clone plus toutes les étapes différées : leur allocation est déplacée puis restaurée, avec les ressources capturées conservées jusqu'au reset et l'ordre original préservé même en cas d'unwinding. Les tests passent ; aucun gain de frame n'a encore été mesuré.
 - Les upload buffers one-shot sont réutilisés après la fin des soumissions de leur liste, uniquement à taille exacte et avec 128 Mio maximum gardés inactifs. Le compteur de reprises est visible dans la ligne mémoire ; aucun A/B gameplay valide ne montre encore de gain.
-- Le correctif du 30 novembre n'est pas dans le `GTA6.exe` actuellement joué à la racine de l'installation de développement.
+- Le correctif du 30 novembre n'est pas dans le `GTA6.exe` actuellement joué à la racine de l'installation de développement. Il en va de même pour les deux changements du module d'horloge (recensement optionnel et horloge pilotée) : ils sont dans le dépôt et dans le binaire de diagnostic mesuré, **pas encore dans le jeu livré**.
 
 ## 3. Construire
 
@@ -181,6 +185,10 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_XMEM_METER=1` | Instrumentation du remappage de mémoire, sans modifier le rendu. |
 | `GTA6_HOST_REAL` | `Auto` par défaut ; `1` force GameInput/Repli XInput réel, `0` refuse ce chemin. La détection automatique reste préférable. |
 | `GTA6_KEYS` | Touches scriptées des builds de diagnostic : `<secondes>:<touche>[:<maintien>],...`. Exemple : `150:Enter,180:W:2`. Ce n'est pas une garantie d'atteindre une scène donnée. |
+| `GTA6_CLOCK_CENSUS` | **`0` par défaut depuis le 30 novembre.** `1` compte les lectures des dix portes d'horloge du titre et écrit une ligne de journal toutes les 10 000 lectures. Le comptage coûtait à la course entre 0,4 % et 42 % de son temps de processeur selon la contention (§6.3) ; le release le payait sans jamais lire le journal. |
+| `GTA6_CLOCK_STEP` | Pas virtuel en microsecondes par présentation (la porte A/A utilise `33333`). La grille est ancrée sur l'entrée en jeu détectée. Sert à rendre deux courses comparables, **pas** à gagner des FPS : aucune image gagnée n'a été mesurée avec. |
+| `GTA6_CLOCK_WALL` | `0` rend les portes calendaires (`GetSystemTime`, `GetLocalTime`, heures système) à l'heure réelle de la machine, l'horloge de performance restant pilotée. |
+| `GTA6_CAPTURE_RELATIVE`, `GTA6_CAPTURE_ENTRY_DRAWS` | Capture exacte calée sur l'entrée en jeu détectée (seuil de dessins, `1500` pour la porte) plutôt que sur un compteur absolu de présentations. C'est ce qui a permis de comparer les offsets 10/40/80/120 entre deux courses entrées à 580 présentations d'écart. |
 
 Les gains de ces lignes viennent de courses différentes. **Ils ne doivent pas être additionnés** pour estimer la frame actuelle.
 
@@ -228,6 +236,29 @@ Le coût restant se partage entre préparation CPU, listes GPU dominantes, mouve
 - `GTA6_WIDE_REFRESH`, `GTA6_FLUSH_OVERLAP` et `GTA6_REFRESH_ONCE` n'ont pas apporté de gain de frame reproductible et ne sont plus à rouvrir tels quels.
 - Une réduction du nombre de rafraîchissements redemandés a été observée dans l'anatomie, mais les leviers testés n'ont pas donné de gain total utile.
 - Les optimisations de copies et de présentation ne peuvent pas, seules, combler l'écart entre 283,9 ms et 67 ms.
+
+### 6.3 Le prix d'une lecture d'horloge (mesuré le 30 novembre)
+
+Jusqu'au 30 novembre, chacune des dix portes d'horloge comptait ses lectures et écrivait une ligne de journal toutes les 10 000. Aucun build n'y échappait, **pas même le release livré**, qui payait ce prix sans jamais lire le journal. Avant de couper, le prix a été mesuré avec le banc ignoré `the_price_of_one_clock_read` (profil `diag`, même machine, rejoué trois fois).
+
+L'unité est la course réelle, pas la nanoseconde isolée. Les deux courses de la porte A/A du 30 novembre ont compté **3 684 296 787** et **4 303 767 714** lectures, dont **99,9999 %** par une seule porte (`QueryPerformanceCounter` ; les neuf autres cumulent de 0 à 1 572 lectures), et ont consommé **1 897,8** puis **2 027,0 secondes de processeur** relevées par le harnais.
+
+| Forme mesurée | nanosecondes par lecture | secondes de processeur par course | part du budget mesuré |
+| --- | --- | --- | --- |
+| Porte de Windows seule, un fil | 21,1 – 24,8 | 91 – 105 | 4,5 – 5,2 % |
+| Notre porte, recensement **éteint**, un fil | 24,4 – 27,0 | 105 – 116 | 5,2 – 5,7 % |
+| Notre porte, recensement **allumé**, un fil | 28,9 – 36,6 | 125 – 158 | 6,2 – 7,8 % |
+| **Supplément du comptage, un fil seul** | **+1,9 – +10,2** | **+8 – +44** | **0,4 – 2,2 %** |
+| **Supplément au rythme de la course, douze fils (890 ns entre deux lectures)** | **+160 – +198** | **+688 – +850** | **34 – 42 %** |
+| Supplément douze fils collés sans pause (pire cas) | +230 – +266 | +990 – +1 145 | 49 – 56 % |
+
+**Le prix du recensement s'étend donc de +8 secondes (0,4 %) à +850 secondes (42 %) par course.** Le plancher est le prix d'un fil seul, sans contention. L'estimation haute est celle du banc calibré sur le rythme réel de la course — 13,4 millions de lectures par seconde de temps mural, ce que reproduisent ses douze fils. **Ce qui départage les deux n'est pas mesuré : combien de fils du titre lisent l'horloge au même instant.** Aucune borne arithmétique ne les départage non plus : le budget de 2 027 secondes ne plafonne que 471 ns par lecture pour *tout* le travail du procédé, la contention forte tient donc dans le budget.
+
+Une correction est appliquée ici même : une première analyse avait conclu que « 4,3 milliards de lectures tenues dans 320 secondes de temps mural » plafonnait le comptage à 74 ns, soit 14 % de la course. **Ce raisonnement était faux** : la course tournait sur ~7 cœurs à la fois, donc un temps mural ne borne pas des secondes de processeur. Le chiffre n'est pas retenu.
+
+Les lignes de journal sont secondaires : les 430 376 lignes d'une course entière demandent **0,9 seconde** pour être bâties et **3,6 secondes** pour être bâties et écrites (105 442 120 octets). Le fichier de journal en pesait 181 454 835 parce que chaque ligne porte aussi l'horodatage, le niveau et la cible.
+
+Conséquence livrée au dépôt : le recensement se demande avec `GTA6_CLOCK_CENSUS=1` et, sans lui, aucun compteur n'est touché sur le chemin chaud. La paire qui tranche entre 0,4 % et 42 % est item 3 du §9 : deux courses appariées avec et sans le commutateur sur le binaire joué. Elle est sans risque sur l'image — compter n'écrit aucun pixel — mais reste soumise à la porte de déterminisme.
 
 Le détail chronologique, les anciennes courses et les mesures invalidées sont conservés dans [gta6-session-state.md](gta6-session-state.md). Le README ne sert pas de registre de toutes les courses.
 
@@ -305,17 +336,35 @@ Les tests couvrent notamment :
 
 Le test de retrait groupé avait d'abord supposé que l'allocateur rembobine son curseur. Il a été corrigé pour vérifier les slots libérés et l'absence de double crédit : l'allocateur ne rembobine pas et ne joint pas une plage libre de part et d'autre de la fin de l'anneau.
 
+### 8.1 Module d'horloge, contrôles du 30 novembre
+
+Après avoir rendu le recensement optionnel et écrit son banc de prix :
+
+| Contrôle | Résultat |
+| --- | --- |
+| `cargo test --locked -p gta6-platform --features diagnostics` | 141 réussis, 0 échec, 1 ignoré (le banc de prix, volontairement hors des portes courantes). La suite du crate passe de 129 à 142 tests avec l'horloge pilotée et le recensement optionnel ; le tableau ci-dessus reste le relevé de la veille au soir. |
+| `cargo clippy --locked -p gta6-platform --all-targets --features diagnostics -- -D warnings` | Réussi |
+| `cargo fmt --check -p gta6-platform` | Réussi |
+| Banc ignoré `the_price_of_one_clock_read`, profil `diag` | Rejoué deux fois ; chiffres au §6.3 |
+
+La **porte A/A du 30 novembre** a joué deux courses de 320 s du même binaire de diagnostic, avec un cache chaud distinct par côté, la même graine de sauvegarde, les mêmes réglages et le même script. Chaque côté a rendu quatre captures exactes **3840×2160** aux offsets **10, 40, 80 et 120** présentations après l'entrée en jeu. **Les images ne correspondent pas d'un côté à l'autre : la porte est en échec.** Les médianes de la paire (924,9 ms contre 919,6 ms, 3 301 contre 3 675 dessins) ne sont donc pas interprétées.
+
+Les journaux de ces deux courses donnent aussi la charge réelle du recensement : **3 684 296 787 lectures** comptées et **368 430 lignes** d'un côté, **4 303 767 714 lectures** et **430 377 lignes** de l'autre, pour **156 790 354** et **181 454 835 octets** de sortie standard d'erreur. Le cumul de temps de processeur relevé par le harnais sur ces courses va de **1 897,8** à **2 027,0 secondes**.
+
+
 ## 9. Suite du travail
 
 L'ordre actuel est :
 
 1. ~~Valider en jeu le correctif d'entrée scriptée avec un préflight à plus de 2 000 draws.~~ **Fait le 30/11 (r65)** : pad hôte accepté, touches efficaces, scène capturée à 2 820 draws.
-2. Sécuriser une scène identique d'un côté à l'autre, puis rejuger séparément `GTA6_FILL_PARALLEL`, `GTA6_JOURNAL_WROTE_FAST` et `GTA6_DESCRIPTOR_BATCH` sur le binaire effectivement joué ; r66 ne remplit pas cette porte.
-3. La soumission ordonnée est déjà séparée du thread du titre : `GTA6_ASYNC_SUBMIT=1` est posé par défaut dans le code de lancement, et les deux journaux r71 confirment que le diagnostic mesuré l'a effectivement activé. Le worker conserve l'ordre des files et les vols peuvent être réglés par le thread de retour. Ce mécanisme est stable, mais son gain mesuré reste nul : réduire le coût de préparation lui-même et faire chevaucher utilement la soumission suivante, sans changer l'ordre des écritures.
-4. Généraliser la préparation parallèle seulement aux opérations locales dont l'analyse d'alias prouve l'indépendance ; ne jamais paralléliser tout `run_deferred` avec un `Batch` privé par fils.
-5. Réutiliser les upload buffers : **codé, exécuté et testé**, mais gain gameplay non démontré ; r70 invalide, r71 complète mais non appariée. Arrêter les mesures du pool et sortir la destruction des objets retirés des chemins chauds.
-6. Réduire les listes GPU dominantes et le mouvement mémoire restant, avec qualité constante.
-7. Précompiler les pipelines dans des processus enfants pour attaquer les saccades de démarrage, sans confondre ce gain avec la frame soutenue. Les cinq préchauffages du candidat `47` ont tous échoué leur porte gameplay ; le candidat reste éteint jusqu'à obtenir un cache stable et une paire appariée.
-8. Poursuivre la validation visuelle et combler les shaders/pipelines manquants.
+2. **Décision du fondateur le 30 novembre : le déterminisme d'abord, la livraison ensuite.** Ancrer le script d'entrées sur l'entrée en jeu détectée, comme la capture exacte l'est déjà (§8.1), puis rejouer la porte A/A jusqu'à un **différentiel nul**. Tant ce nul manque, aucun A/B n'est interprété et aucun gain n'est déclaré.
+3. Livrer après cela le release qui ne compte plus les lectures d'horloge (§6.3) : portes complètes, copie à la racine avec sauvegarde de l'exécutable joué, puis paire appariée sur le binaire joué pour trancher le prix réel du recensement entre ses deux bornes mesurées.
+4. Rejuger séparément `GTA6_FILL_PARALLEL`, `GTA6_JOURNAL_WROTE_FAST` et `GTA6_DESCRIPTOR_BATCH` sur le binaire effectivement joué ; r66 ne remplit pas cette porte.
+5. La soumission ordonnée est déjà séparée du thread du titre : `GTA6_ASYNC_SUBMIT=1` est posé par défaut dans le code de lancement, et les deux journaux r71 confirment que le diagnostic mesuré l'a effectivement activé. Le worker conserve l'ordre des files et les vols peuvent être réglés par le thread de retour. Ce mécanisme est stable, mais son gain mesuré reste nul : réduire le coût de préparation lui-même et faire chevaucher utilement la soumission suivante, sans changer l'ordre des écritures.
+6. Généraliser la préparation parallèle seulement aux opérations locales dont l'analyse d'alias prouve l'indépendance ; ne jamais paralléliser tout `run_deferred` avec un `Batch` privé par fils.
+7. Réutiliser les upload buffers : **codé, exécuté et testé**, mais gain gameplay non démontré ; r70 invalide, r71 complète mais non appariée. Arrêter les mesures du pool et sortir la destruction des objets retirés des chemins chauds.
+8. Réduire les listes GPU dominantes et le mouvement mémoire restant, avec qualité constante.
+9. Précompiler les pipelines dans des processus enfants pour attaquer les saccades de démarrage, sans confondre ce gain avec la frame soutenue. Les cinq préchauffages du candidat `47` ont tous échoué leur porte gameplay ; le candidat reste éteint jusqu'à obtenir un cache stable et une paire appariée.
+10. Poursuivre la validation visuelle et combler les shaders/pipelines manquants.
 
 Le journal technique et le plan vivant sont dans [gta6-session-state.md](gta6-session-state.md). L'architecture est décrite dans [sdk/Docs/Engine/architecture.md](sdk/Docs/Engine/architecture.md), les limites de résolution dans [sdk/Docs/Engine/render-scale.md](sdk/Docs/Engine/render-scale.md) et l'historique du fork avec les mesures AMD du 25 novembre dans [sdk/Docs/Engine-Status.md](sdk/Docs/Engine-Status.md). Ce dernier document ne décrit pas la référence RTX 2060 actuelle.
