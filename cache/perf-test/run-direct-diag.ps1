@@ -47,6 +47,22 @@ function Get-LogElapsedSeconds([string]$line, [datetime]$startedUtc) {
         return $null
     }
 }
+
+# A redirected tracing stream can stay buffered until the process closes. A
+# window title already reporting enough draws proves that the run is in play;
+# it only prevents a premature timeout. The full journal read below still has
+# to find a timestamped qualified line or the saved verdict fails.
+function Test-GameplayTimeout {
+    param(
+        [double]$Elapsed,
+        [int]$RequireAfter,
+        [bool]$QualifiedLine,
+        [int]$WindowDraws,
+        [int]$MinimumDraws
+    )
+    return ($RequireAfter -gt 0 -and $Elapsed -ge $RequireAfter -and
+        -not $QualifiedLine -and $WindowDraws -lt $MinimumDraws)
+}
 $engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
 $gameDir = if ($GameDir) { $GameDir } else { Join-Path $root 'content\Game' }
 $cacheDir = Join-Path $root 'cache'
@@ -190,7 +206,9 @@ $window = $null
 $stopReason = ''
 $firstGameplaySecond = $null
 $liveMaxDraws = 0
+$windowMaxDraws = 0
 $fpsDrawPattern = '([\d.]+) fps, [\d.]+ ms/frame .*?(\d+) draws/frame, dropped (\d+)'
+$windowDrawPattern = '(\d+) draws/frame'
 
 try {
     while (((Get-Date) - $started).TotalSeconds -lt $Seconds) {
@@ -207,6 +225,11 @@ try {
                 clientW = $gp.MainWindowHandle
             }
             $window = $gp.MainWindowTitle
+            $windowMatch = [regex]::Match($window, $windowDrawPattern)
+            if ($windowMatch.Success) {
+                $windowDraws = [int]$windowMatch.Groups[1].Value
+                if ($windowDraws -gt $windowMaxDraws) { $windowMaxDraws = $windowDraws }
+            }
         }
         $samples.Add([pscustomobject]@{
             seconds = [Math]::Round(((Get-Date) - $started).TotalSeconds, 1)
@@ -240,7 +263,9 @@ try {
                 }
             }
         }
-        if ($RequireGameplayAfter -gt 0 -and $elapsed -ge $RequireGameplayAfter -and $null -eq $firstGameplaySecond) {
+        if (Test-GameplayTimeout -Elapsed $elapsed -RequireAfter $RequireGameplayAfter `
+            -QualifiedLine ($null -ne $firstGameplaySecond) -WindowDraws $windowMaxDraws `
+            -MinimumDraws $MinimumDraws) {
             $stopReason = 'gameplay-timeout'
         }
         while ($captureIndex -lt $CaptureAt.Count -and $elapsed -ge $CaptureAt[$captureIndex]) {
@@ -349,7 +374,7 @@ if ($RequireGameplayAfter -gt 0 -and $null -eq $firstGameplaySecond) {
     }
 }
 $environment = [ordered]@{}
-foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_SCRATCH_POOL', 'GTA6_UPLOAD_POOL', 'GTA6_LIST_POOL', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
+foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_ASYNC_SUBMIT', 'GTA6_QUEUE_WAIT', 'GTA6_SPLIT_WAITS', 'GTA6_CUT_WAITS', 'GTA6_JOIN_PARTS', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_SCRATCH_POOL', 'GTA6_UPLOAD_POOL', 'GTA6_LIST_POOL', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
     $environment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $summary = [ordered]@{
@@ -361,6 +386,7 @@ $summary = [ordered]@{
         minimumDraws = $MinimumDraws
         firstQualifiedSecond = $firstGameplaySecond
         observedMaxDraws = $maxDraws
+        observedMaxWindowDraws = $windowMaxDraws
         passed = $(($RequireGameplayAfter -eq 0) -or ($null -ne $firstGameplaySecond))
         stopReason = $stopReason
     }

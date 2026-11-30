@@ -288,6 +288,43 @@
    `-CaptureAt 120,145` sans guillemets devient une seule valeur numérique ; le harnais rejette maintenant
    les heures hors durée et demande de les écrire `-CaptureAt '120,145'`. Syntaxe PowerShell validée et
    découpage de cette liste quotée vérifié sur l'expression du script : deux heures distinctes, 120 et 145.
+   **Paire r70 exécutée puis rejetée le 30/11** (`20261130-033150-upload-pool-off-r70a` et
+   `20261130-033527-upload-pool-on-r70b`) : mêmes binaire `7abc4cbe…` et réglages `558c63ca…`,
+   seule variable `GTA6_UPLOAD_POOL`, mais les courses n'ont duré que 171 s et 166 s. Le flux de
+   tracing redirigé n'avait pas encore exposé la ligne qualifiée à l'échéance de 150 s ; le harnais a
+   arrêté le processus, puis la relue complète a retrouvé la ligne à 147 s côté OFF et 138 s côté ON.
+   Le verdict est devenu `gameplay-confirmed-after-log-flush`, mais cela ne rétablit ni les 360 s ni les
+   captures manquées à 250 s et 330 s. Les images disponibles sont un intérieur sombre côté OFF et une
+   rue extérieure bleue côté ON : seulement deux lectures tenues par côté, donc aucun A/B exploitable.
+   Le chemin ON a bien repris 180 uploads contre 0 côté OFF, sans nouveau motif fatal dans les deux
+   journaux ; cela prouve l'exécution, pas un gain. **Correctif du garde-fou :** `Test-GameplayTimeout`
+   lit le nombre de draws du titre de fenêtre et empêche l'arrêt si ce titre atteint déjà le seuil, même
+   pendant que le journal reste tamponné. Après fermeture, la relue horodatée complète reste obligatoire
+   et doit trouver la ligne avant l'échéance, sinon le verdict échoue. `observedMaxWindowDraws` est gravé
+   dans `summary.json`. Syntaxe PowerShell valide et 7 cas de décision hors jeu passent, notamment
+   1 999 draws rejetés et 2 000 acceptés. **Paire r71 rendue le 30/11**
+   (`20261130-034517-upload-pool-off-r71a` et `20261130-035214-upload-pool-on-r71b`) :
+   mêmes binaire `7abc4cbe…` et réglages `558c63ca…`, seule variable
+   `GTA6_UPLOAD_POOL`, durées réelles 372,3 s et 370,6 s, trois captures réussies par côté,
+   porte gameplay PASS à 107 s et 129 s, arrêts `duration-complete`, aucun nouveau motif fatal.
+   Le titre de fenêtre a bien évité l'arrêt prématuré ; les maxima en titre sont 10 519 et 11 394 draws.
+   Le pool a repris 1 689 uploads côté ON contre 0 côté OFF. **Résultat sans gain démontré :** à 250 s,
+   les deux images ont le même cadrage de fenêtre, mais à 330 s OFF montre l'extérieur et ON montre
+   l'intérieur ; les maxima journaliers sont 5 325 et 8 045 draws. Les médianes à 2 000 draws sont
+   288,5 ms (42 lectures) et 348,7 ms (36 lectures), à 4 000 draws 281,5 ms (37) et 343,5 ms (30) :
+   elles ne sont pas appariées et ne prouvent ni gain ni régression. Dans la fenêtre commune 230-270 s
+   à plus de 4 000 draws, les sept lectures par côté donnent 260,6 ms contre 329,1 ms, avec des copies
+   et un retour mémoire différents ; le pool ne les explique pas et les buffers conservés arrondissent
+   à 0 Mio. **Le mécanisme s'exécute sans nouvelle panne, mais son intérêt de performance reste non
+   démontré ; arrêter les mesures du pool.** Le harnais enregistre maintenant aussi
+   `GTA6_ASYNC_SUBMIT`, `GTA6_QUEUE_WAIT`, `GTA6_SPLIT_WAITS`, `GTA6_CUT_WAITS` et
+   `GTA6_JOIN_PARTS` ; r71 ne les avait pas encore dans son JSON.
+   **Découverte confirmée par les deux journaux r71 :** la ligne explicite
+   `submissions are prepared and sent by a thread of ours ... (GTA6_ASYNC_SUBMIT=1)`
+   prouve que le worker asynchrone ordonné était actif dans le diagnostic mesuré, en accord avec
+   `apply_play_defaults()`. La séparation préparation/envoi ne reste donc pas à créer ; le travail utile
+   est de réduire cette préparation et de faire chevaucher la soumission suivante sans changer l'ordre
+   des écritures. Le gain mesuré de ce mécanisme reste nul, et le binaire racine n'a pas été reconstruit.
    **Préflight r67 rendu le 30/11** (`20261130-020506-preflight-deferred-move-r67`, diagnostic
    `1c4aac67…`, réglages `558c63ca…`, 150 s, environnement réduit au plein écran) : 28 lectures FPS,
    0 lecture tenue à 2 000 draws, deux captures réussies mais sur les réglages de sous-titres puis de

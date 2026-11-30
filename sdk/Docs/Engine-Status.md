@@ -65,9 +65,10 @@ Speed:
   several threads (pull request #18, PikPakPik): copying back went from
   about 43 to about 33 ms a frame here. The frame rate did not move.
 - The title's submissions can return before the host GPU is done, with what
-  they owe finished at the next wait (`GTA6_ASYNC_SUBMIT=1`, off by
-  default): stable here, and no faster, because the frame is bound by the
-  processor's work, not by the wait.
+  they owe finished at the next wait (`GTA6_ASYNC_SUBMIT=1`, on by default in
+  the launch code and confirmed active in both r71 diagnostic logs): stable
+  here, and no faster, because the frame is bound by the processor's work,
+  not by the wait.
 - Shader cache entries of another build can be reused
   (`GTA6_SHADER_BUILD_OF=<executable>`, diagnostics).
 
