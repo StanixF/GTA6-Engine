@@ -561,10 +561,15 @@ pub(crate) static MADE: [std::sync::atomic::AtomicU64; 6] =
 /// chunks and their bytes; of those, the chunks no list holds (kept for the
 /// next list, [`Spare`]) and their bytes; chunks taken from those kept
 /// instead of made, since the start; and the lists' other upload buffers
-/// (texture data copied from buffers, scratch too big for a chunk) and
-/// their bytes.
+/// (texture data copied from buffers, scratch too big for a chunk), idle
+/// pooled ones included, and their bytes.
 pub(crate) static ALIVE: [std::sync::atomic::AtomicU64; 8] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+
+/// List upload buffers taken again from the idle pool instead of created
+/// and mapped. The memory line prints it beside what was made and is alive.
+pub(crate) static UPLOAD_REUSED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
 /// About host lists, for the memory line: lists made by the host since the
 /// start; preludes made (a list's second allocator and list, made when it
@@ -815,6 +820,22 @@ pub(crate) fn warp_adapter() -> windows::core::Result<IDXGIAdapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spare_reuses_exact_size_and_obeys_byte_bound() {
+        let mut spare = Spare::new();
+        assert!(spare.give((1, 64), 64, 128).is_none());
+        assert!(spare.give((2, 64), 64, 128).is_none());
+        assert_eq!(spare.give((3, 128), 128, 128), Some((3, 128)));
+        assert_eq!(spare.bytes, 128);
+        assert_eq!(spare.take(32), None);
+        assert_eq!(spare.take(64), Some((2, 64)));
+        assert_eq!(spare.bytes, 64);
+        assert_eq!(spare.take(64), Some((1, 64)));
+        assert_eq!(spare.bytes, 0);
+        assert_eq!(spare.give((4, 256), 256, 128), Some((4, 256)));
+        assert_eq!(spare.bytes, 0);
+    }
 
     #[test]
     fn submission_moves_steps_and_keeps_captured_resources_until_reset() {
@@ -2024,7 +2045,16 @@ struct Chunk {
 // written only by the list that holds the chunk.
 unsafe impl Send for Chunk {}
 
-/// Upload chunks handed out front to back: the chunks (each with its
+/// One mapped upload buffer a list keeps until its submissions have run.
+/// The mapping is stored as an address so the pool stays `Send` without an
+/// unsafe marker; only the list holding the upload writes through it.
+struct Upload {
+    buffer: ID3D12Resource,
+    data: usize,
+    size: u64,
+}
+
+/// Upload chunks handed out front to back: the chunks (each with their
 /// bytes), the one in use and the bytes used in it.
 #[derive(Default)]
 struct Scratch {
@@ -2061,6 +2091,16 @@ const SPARE_MOST: u64 = 128 << 20;
 fn scratch_pool() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("GTA6_SCRATCH_POOL").is_none_or(|v| v != "0"))
+}
+
+/// Whether a list's one-shot upload buffers are kept after its submissions
+/// run and taken again at the same size. A list is reset only after every
+/// submission it names has finished, so neither the card nor a read-back can
+/// still read an upload when it reaches the pool. `GTA6_UPLOAD_POOL=0` keeps
+/// the old create/map/drop path for a controlled A/B.
+fn upload_pool() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_UPLOAD_POOL").is_none_or(|v| v != "0"))
 }
 
 /// Things of some sizes that nothing holds now, kept for whoever next asks
@@ -2153,6 +2193,61 @@ fn give_chunks(chunks: Vec<(Chunk, u64)>) {
         }
     }
     // Freed outside the lock.
+    drop(freed);
+}
+
+/// One-shot upload buffers no list holds. Exact sizes only: a larger buffer
+/// would be safe, but would silently retain memory for a size never asked
+/// for again. The same bound as scratch keeps the idle pool at 128 MiB.
+static SPARE_UPLOADS: Mutex<Spare<Upload>> = Mutex::new(Spare::new());
+
+/// A mapped upload buffer of `size` bytes: one idle at that exact size, or
+/// a new committed and mapped one. [`ALIVE`] counts it in both cases.
+fn take_upload(host: &Host, size: u64) -> Option<Upload> {
+    if upload_pool()
+        && let Some(upload) = SPARE_UPLOADS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take(size)
+    {
+        UPLOAD_REUSED.fetch_add(1, Ordering::Relaxed);
+        return Some(upload);
+    }
+    let (buffer, data) = host.upload_buffer(size)?;
+    name(&buffer, || format!("list upload {size:#x}"));
+    ALIVE[6].fetch_add(1, Ordering::Relaxed);
+    ALIVE[7].fetch_add(size, Ordering::Relaxed);
+    Some(Upload {
+        buffer,
+        data: data as usize,
+        size,
+    })
+}
+
+/// Lists are done with these uploads: their last submissions have run.
+/// Kept ones stay in [`ALIVE`]; overflow and the disabled pool free theirs
+/// outside the spare lock, as scratch chunks do.
+fn give_uploads(uploads: Vec<Upload>, upload_bytes: u64) {
+    if uploads.is_empty() {
+        return;
+    }
+    if !upload_pool() {
+        ALIVE[6].fetch_sub(uploads.len() as u64, Ordering::Relaxed);
+        ALIVE[7].fetch_sub(upload_bytes, Ordering::Relaxed);
+        return;
+    }
+    let mut freed = Vec::new();
+    {
+        let mut spare = SPARE_UPLOADS.lock().unwrap_or_else(|e| e.into_inner());
+        for upload in uploads {
+            let size = upload.size;
+            if let Some(back) = spare.give(upload, size, SPARE_MOST) {
+                ALIVE[6].fetch_sub(1, Ordering::Relaxed);
+                ALIVE[7].fetch_sub(size, Ordering::Relaxed);
+                freed.push(back);
+            }
+        }
+    }
     drop(freed);
 }
 
@@ -2660,8 +2755,8 @@ enum Step {
 struct Deferred {
     /// Destination, source, bytes.
     copies: Vec<Step>,
-    uploads: Vec<ID3D12Resource>,
-    /// The bytes of `uploads` (counted in [`ALIVE`] while they are held).
+    uploads: Vec<Upload>,
+    /// The bytes of `uploads` (counted in [`ALIVE`] while held or idle).
     upload_bytes: u64,
     /// Host objects the list's commands name (pipelines, root signatures,
     /// descriptor heaps): the title may release its objects before it
@@ -2694,13 +2789,11 @@ struct Deferred {
 }
 
 impl Deferred {
-    /// Holds `buffer` (`size` bytes of upload memory) until the list is
-    /// reset.
-    fn hold_upload(&mut self, buffer: ID3D12Resource, size: u64) {
-        ALIVE[6].fetch_add(1, Ordering::Relaxed);
-        ALIVE[7].fetch_add(size, Ordering::Relaxed);
-        self.upload_bytes += size;
-        self.uploads.push(buffer);
+    /// Holds an already counted upload until the list is reset, which is
+    /// after every submission naming it has finished.
+    fn hold_upload(&mut self, upload: Upload) {
+        self.upload_bytes += upload.size;
+        self.uploads.push(upload);
     }
 }
 
@@ -2739,8 +2832,7 @@ impl std::ops::Deref for DeferredCopies<'_> {
 
 impl Drop for Deferred {
     fn drop(&mut self) {
-        ALIVE[6].fetch_sub(self.uploads.len() as u64, Ordering::Relaxed);
-        ALIVE[7].fetch_sub(self.upload_bytes, Ordering::Relaxed);
+        give_uploads(std::mem::take(&mut self.uploads), self.upload_bytes);
     }
 }
 
@@ -8348,13 +8440,13 @@ impl HostList {
     }
 
     /// A mapped upload buffer of `size` bytes, alive until the list is
-    /// reset.
-    ///
-    /// shortcut: one buffer per copy; pool them once uploads are frequent.
+    /// reset. Idle buffers are taken again at the same size; the list keeps
+    /// its own until every submission that reads it has finished.
     pub(crate) fn upload(&self, host: &Host, size: u64) -> Option<(ID3D12Resource, *mut u8)> {
-        let (buffer, data) = host.upload_buffer(size)?;
-        name(&buffer, || format!("list upload {size:#x}"));
-        self.deferred().hold_upload(buffer.clone(), size);
+        let upload = take_upload(host, size)?;
+        let buffer = upload.buffer.clone();
+        let data = upload.data as *mut u8;
+        self.deferred().hold_upload(upload);
         Some((buffer, data))
     }
 
@@ -8365,11 +8457,12 @@ impl HostList {
         let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let len = len.max(1).next_multiple_of(256);
         if len > SCRATCH_CHUNK {
-            let (buffer, data) = host.upload_buffer(len)?;
-            name(&buffer, || format!("list scratch {len:#x}"));
+            let upload = take_upload(host, len)?;
+            name(&upload.buffer, || format!("list scratch {len:#x}"));
             // SAFETY: a live buffer.
-            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-            self.deferred().hold_upload(buffer, len);
+            let gpu = unsafe { upload.buffer.GetGPUVirtualAddress() };
+            let data = upload.data as *mut u8;
+            self.deferred().hold_upload(upload);
             return Some((gpu, data));
         }
         // The chunk in use while `len` fits in what is left of it, else the

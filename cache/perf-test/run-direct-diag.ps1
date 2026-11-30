@@ -25,10 +25,28 @@ if ($RequireGameplayAfter -lt 0 -or $RequireGameplayAfter -gt $Seconds) {
 if ($MinimumDraws -le 0) {
     throw 'MinimumDraws must be positive.'
 }
+foreach ($second in $CaptureAt) {
+    if ($second -lt 0 -or $second -gt $Seconds) {
+        throw "CaptureAt $second must be between zero and Seconds ($Seconds). Quote comma-separated values on a French locale."
+    }
+}
 if ($RequireGameplayAfter -gt 0) {
     $CaptureAt = @($CaptureAt + $RequireGameplayAfter | Sort-Object -Unique)
 }
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+function Get-LogElapsedSeconds([string]$line, [datetime]$startedUtc) {
+    $stamp = [regex]::Match($line, '(?<utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
+    if (-not $stamp.Success) { return $null }
+    try {
+        $at = [datetimeoffset]::Parse(
+            $stamp.Groups['utc'].Value,
+            [cultureinfo]::InvariantCulture,
+            [System.Globalization.DateTimeStyles]::AssumeUniversal)
+        return ($at.UtcDateTime - $startedUtc).TotalSeconds
+    } catch {
+        return $null
+    }
+}
 $engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
 $gameDir = if ($GameDir) { $GameDir } else { Join-Path $root 'content\Game' }
 $cacheDir = Join-Path $root 'cache'
@@ -164,6 +182,7 @@ $settingsHash = if ($settingsFile) {
     (Get-FileHash -LiteralPath $settingsFile.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 } else { '' }
 $started = Get-Date
+$startedUtc = $started.ToUniversalTime()
 $p = Start-Process -FilePath $engine -WorkingDirectory $root `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr -RedirectStandardInput $stdin -PassThru
 $samples = [System.Collections.Generic.List[object]]::new()
@@ -203,14 +222,21 @@ try {
             break
         }
         $elapsed = ((Get-Date) - $started).TotalSeconds
-        if (Test-Path -LiteralPath $stderr) {
-            foreach ($line in (Get-Content -LiteralPath $stderr -Tail 80)) {
+        foreach ($log in @($stdout, $stderr)) {
+            if (-not (Test-Path -LiteralPath $log)) { continue }
+            foreach ($line in (Get-Content -LiteralPath $log -Tail 80)) {
                 $match = [regex]::Match($line, $fpsDrawPattern)
                 if (-not $match.Success) { continue }
                 $draws = [int]$match.Groups[2].Value
                 if ($draws -gt $liveMaxDraws) { $liveMaxDraws = $draws }
-                if ($draws -ge $MinimumDraws -and $null -eq $firstGameplaySecond) {
-                    $firstGameplaySecond = [Math]::Floor($elapsed)
+                if ($RequireGameplayAfter -eq 0 -or $draws -lt $MinimumDraws) { continue }
+                $lineElapsed = Get-LogElapsedSeconds $line $startedUtc
+                if ($null -eq $lineElapsed) { $lineElapsed = $elapsed }
+                if ($lineElapsed -ge 0 -and $lineElapsed -le $RequireGameplayAfter) {
+                    $candidate = [Math]::Floor($lineElapsed)
+                    if ($null -eq $firstGameplaySecond -or $candidate -lt $firstGameplaySecond) {
+                        $firstGameplaySecond = $candidate
+                    }
                 }
             }
         }
@@ -304,8 +330,26 @@ foreach ($line in $fpsLines) {
         $maxDraws = [int]$match.Groups[2].Value
     }
 }
+if ($RequireGameplayAfter -gt 0 -and $null -eq $firstGameplaySecond) {
+    $firstQualifiedElapsed = $null
+    foreach ($line in $fpsLines) {
+        $match = [regex]::Match($line, $fpsDrawPattern)
+        if (-not $match.Success -or [int]$match.Groups[2].Value -lt $MinimumDraws) { continue }
+        $lineElapsed = Get-LogElapsedSeconds $line $startedUtc
+        if ($null -eq $lineElapsed -or $lineElapsed -lt 0 -or $lineElapsed -gt $RequireGameplayAfter) { continue }
+        if ($null -eq $firstQualifiedElapsed -or $lineElapsed -lt $firstQualifiedElapsed) {
+            $firstQualifiedElapsed = $lineElapsed
+        }
+    }
+    if ($null -ne $firstQualifiedElapsed) {
+        $firstGameplaySecond = [Math]::Floor($firstQualifiedElapsed)
+        if ($stopReason -eq 'gameplay-timeout') {
+            $stopReason = 'gameplay-confirmed-after-log-flush'
+        }
+    }
+}
 $environment = [ordered]@{}
-foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
+foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_SCRATCH_POOL', 'GTA6_UPLOAD_POOL', 'GTA6_LIST_POOL', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
     $environment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $summary = [ordered]@{

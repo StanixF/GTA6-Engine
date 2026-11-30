@@ -53,6 +53,7 @@ Le backend effectivement utilisé pour jouer est **D3D12 Windows**. Les outils V
 - La classification des manettes hôte et le maintien du clavier pendant une course scriptée sont validés par le préflight r65 : un pad hôte a été accepté et les touches ont quand même fait entrer dans une scène à 2 820 draws, avec deux captures réussies. Ce contrôle ne mesure pas un gain de performance.
 - Les nouveaux leviers de préparation parallèle et de retrait groupé des descripteurs sont codés et testés, mais **n'ont aucun A/B gameplay valide**. La paire r66 a été rejetée : scènes différentes dans les captures et nouvelle panne identique du titre des deux côtés.
 - La soumission ne clone plus toutes les étapes différées : leur allocation est déplacée puis restaurée, avec les ressources capturées conservées jusqu'au reset et l'ordre original préservé même en cas d'unwinding. Les tests passent ; aucun gain de frame n'a encore été mesuré.
+- Les upload buffers one-shot sont réutilisés après la fin des soumissions de leur liste, uniquement à taille exacte et avec 128 Mio maximum gardés inactifs. Le compteur de reprises est visible dans la ligne mémoire ; aucun A/B gameplay valide ne montre encore de gain.
 - Le correctif du 30 novembre n'est pas dans le `GTA6.exe` actuellement joué à la racine de l'installation de développement.
 
 ## 3. Construire
@@ -170,6 +171,7 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_FILL_PARALLEL` | **Codé et testé, désactivé.** Parallélise seulement des fills locaux consécutifs, après refus des alias de destination et destination/source. r66 confirme l'exécution (environ 18 groupes, 171 fills, 0,8 Mo et 0,74-0,89 ms par image), mais pas un gain : scènes différentes et panne du titre des deux côtés. |
 | `GTA6_JOURNAL_WROTE_FAST` | **Codé et testé, désactivé.** Évite le verrou du journal pour une copie vers la mémoire du titre quand aucune demande ne se tient. Nécessite `GTA6_ASK_ONCE=1`. Aucun gain gameplay mesuré. |
 | `GTA6_DESCRIPTOR_BATCH` | **Codé et testé, désactivé.** Fusionne les plages de descripteurs et regroupe les retraits par heap, sans avancer l'instant de réutilisation. Aucun A/B gameplay valide. |
+| `GTA6_UPLOAD_POOL` | **Activé par défaut après tests de durée de vie.** Reprend les upload buffers one-shot à taille exacte après la fin GPU de leur liste ; 128 Mio maximum restent inactifs. `0` rétablit create/map/drop pour l'A/B. Aucun gain gameplay mesuré. |
 | `GTA6_COPY_PLAIN`, `GTA6_SPREAD`, `GTA6_BIND_JUMP` | Leviers de préparation encore à juger séparément. Leur gain n'est pas établi. |
 | `GTA6_COPY_PLAIN=1` | **Mesuré perdant et laissé éteint** dans la dernière paire : 308,50 → 316,55 ms. |
 | `GTA6_RT_SCALE=2` | **Non retenu.** 310,8 → 239,4 ms, mais perte du grillage fin et des mèches. Le défaut reste `1`. |
@@ -189,7 +191,7 @@ Avec un build `diagnostics`, les principaux réglages sont :
 - `GTA6_FRAME_LOG=1` pour les relevés de frame ;
 - `GTA6_NO_FPS_LIMIT=1` pour mesurer le plafond sans réécrire les réglages du titre.
 
-Les compteurs de copies, textures, readbacks, remplissage parallèle et retrait des descripteurs sont émis par le build de diagnostic. `RecordNs` est cumulé entre fils : ce n'est pas un temps mural unique.
+Les compteurs de copies, textures, readbacks, remplissage parallèle, retrait des descripteurs et reprises d'uploads sont émis par le build de diagnostic. `RecordNs` est cumulé entre fils : ce n'est pas un temps mural unique.
 
 Les compteurs encore manquants sont notamment les PSO créées par frame, les I/O disque et les défauts de page durs par frame.
 
@@ -249,6 +251,7 @@ Règles d'un A/B :
 4. Lire les médianes avec [cache/perf-test/pair-summary.py](cache/perf-test/pair-summary.py).
 5. Ne pas compiler ni lancer de test pendant la mesure ; une seule mesure active à la fois.
 6. Comparer aussi la qualité. Un gain de frame avec une perte visuelle n'est pas adopté automatiquement.
+7. Pour un levier nouveau, vérifier avant la course que le binaire choisi contient bien son commutateur et son compteur ; r68 a été rejetée comme test du pool parce que le diagnostic lancé était l'ancien.
 
 Les JSON doivent conserver l'empreinte des réglages, le hash du binaire mesuré, la scène et la caméra, la date, le commit source, le dictionnaire `environment` et l'issue des captures. Un compteur qui bouge sans scène et environnement identiques n'est pas un résultat d'optimisation.
 
@@ -258,17 +261,20 @@ Contrôles rejoués le 30 novembre après la suppression du clone des étapes di
 
 | Contrôle | Résultat |
 | --- | --- |
-| `gta6-graphics` | 286 réussis, 0 échec, 6 ignorés |
+| `gta6-graphics` avec diagnostics | 287 réussis, 0 échec, 6 ignorés |
+| `gta6-graphics` sans diagnostics | 268 réussis, 0 échec, 5 ignorés |
 | `gta6-platform` | 129 réussis, 0 échec |
 | Test d'intégration de non-plantation de DLL | 1 réussi |
 | Clippy avec diagnostics et avertements refusés | Réussi |
 | `cargo check --release` sans diagnostics | Réussi |
 | Build du profil diagnostic avec diagnostics | Réussi |
-| Garde-fou gameplay du harnais | Syntaxe PowerShell valide ; détecteur vérifié sur r67 (34 draws, rejet) et r65 (6 277 draws, acceptation) ; avec un faux moteur, arrêt automatique/capture/FAIL à 2,2 s et PASS sans arrêt prématuré à 2 500 draws |
+| Garde-fou gameplay du harnais | Syntaxe PowerShell valide ; liste `-CaptureAt '120,145'` vérifiée en deux heures distinctes ; détecteur vérifié sur r67 (34 draws, rejet) et r65 (6 277 draws, acceptation) ; avec un faux moteur, arrêt automatique/capture/FAIL à 2,2 s et PASS sans arrêt prématuré à 2 500 draws. Le 30/11, r68 a prouvé un faux échec de lecture en direct : le journal complet contenait 2 956 draws à 138,856 s. Le verdict relit maintenant l'horodatage des lignes et refuse une lecture postérieure à l'échéance. |
 
 Le workspace complet n'a pas été rejoué. Le préflight r65 a confirmé l'entrée en jeu malgré un pad hôte, avec une capture à 2 820 draws ; il ne constitue pas un A/B de performance. La paire r66 a bien activé le parallélisme, mais ses captures montrent des scènes différentes et les deux côtés ont produit une nouvelle panne identique du titre ; ses médianes ne sont donc pas comparables.
 
 Le préflight r67 du 30 novembre a bien exécuté le nouveau binaire pendant 150 secondes avec deux captures réussies, sans nouvelle panne observée. Il est resté sur les écrans de sous-titres puis de luminosité : 28 lectures FPS, mais aucune lecture tenue à 2 000 draws. Il ne valide donc ni l'entrée en gameplay, ni un gain, et son échec d'entrée ne peut pas être attribué au correctif sans preuve. Aucun A/B long de ce lot n'est validé. Le binaire à la racine du jeu n'a pas été reconstruit ni remplacé.
+
+Le préflight **r69** a, lui, exécuté le diagnostic contenant réellement le pool : porte gameplay à **122 s**, maximum **11 200 draws**, une capture de gameplay réussie à 150 s, **435 uploads repris** et aucune nouvelle panne ou erreur D3D12 détectée. Il valide le chemin runtime et le compteur, mais ne mesure pas de gain : ce n'est pas un A/B apparié et la fréquence reste très loin de 15 FPS.
 
 Les tests couvrent notamment :
 
@@ -277,7 +283,8 @@ Les tests couvrent notamment :
 - la synchronisation du journal write-watch avec le chemin rapide ;
 - la fusion et l'idempotence des retraits de descripteurs ;
 - le maintien du clavier de secours pendant une course scriptée, même si une manette hôte apparaît ;
-- le déplacement des étapes sans clone, la conservation de leurs ressources jusqu'au reset et leur restauration dans l'ordre, y compris pendant un unwinding.
+- le déplacement des étapes sans clone, la conservation de leurs ressources jusqu'au reset et leur restauration dans l'ordre, y compris pendant un unwinding ;
+- la reprise des uploads uniquement à taille exacte, le plafond de 128 Mio du pool et la libération des entrées qui le dépassent.
 
 Le test de retrait groupé avait d'abord supposé que l'allocateur rembobine son curseur. Il a été corrigé pour vérifier les slots libérés et l'absence de double crédit : l'allocateur ne rembobine pas et ne joint pas une plage libre de part et d'autre de la fin de l'anneau.
 
@@ -289,7 +296,7 @@ L'ordre actuel est :
 2. Sécuriser une scène identique d'un côté à l'autre, puis rejuger séparément `GTA6_FILL_PARALLEL`, `GTA6_JOURNAL_WROTE_FAST` et `GTA6_DESCRIPTOR_BATCH` sur le binaire effectivement joué ; r66 ne remplit pas cette porte.
 3. Séparer la préparation et l'envoi en deux étapes ordonnées, puis demander la soumission suivante pendant l'envoi de la courante. La copie intégrale des étapes à la soumission est supprimée et testée ; la séparation préparation/envoi reste à faire.
 4. Généraliser la préparation parallèle seulement aux opérations locales dont l'analyse d'alias prouve l'indépendance ; ne jamais paralléliser tout `run_deferred` avec un `Batch` privé par fils.
-5. Réutiliser les upload buffers et sortir la destruction des objets retirés des chemins chauds.
+5. Réutiliser les upload buffers : **codé et testé**, sans gain gameplay encore démontré ; sortir la destruction des objets retirés des chemins chauds.
 6. Réduire les listes GPU dominantes et le mouvement mémoire restant, avec qualité constante.
 7. Précompiler les pipelines dans des processus enfants pour attaquer les saccades de démarrage, sans confondre ce gain avec la frame soutenue.
 8. Poursuivre la validation visuelle et combler les shaders/pipelines manquants.

@@ -265,6 +265,29 @@
    tests couvrent le déplacement sans perte de ressource et la restauration ordonnée/réentrée/unwind.
    **Portes du correctif : 286 tests graphiques (0 échec, 6 ignorés), 129 plateforme et 1 intégration ;
    clippy diagnostics, check release et build diagnostic verts. Aucun gain de frame mesuré.**
+   **Pool d'uploads one-shot ajouté le 30/11 :** chaque liste garde son buffer mappé jusqu'au reset,
+   donc après toutes ses soumissions ; le pool global ne reprend qu'une taille exacte et conserve au
+   plus 128 Mio. `GTA6_UPLOAD_POOL=0` rétablit create/map/drop pour l'A/B. Le compteur
+   `UPLOAD_REUSED` apparaît dans la ligne mémoire et les variables de pool sont enregistrées dans
+   `summary.json`. Portes du lot : **287 tests graphiques avec diagnostics (0 échec, 6 ignorés),
+   268 sans diagnostics (0 échec, 5 ignorés), 129 plateforme + 1 intégration, clippy diagnostics,
+   check release et build diagnostic verts**. Aucun gain gameplay mesuré.
+   **r68 rejetée comme test du pool :** le binaire lancé ne contenait ni `GTA6_UPLOAD_POOL` ni le
+   nouveau compteur. La course a quand même révélé un faux échec du garde-fou : le journal complet
+   contenait 2 956 draws à 138,856 s, mais la lecture en direct des 80 dernières lignes l'avait manquée.
+   Le harnais relit maintenant les horodatages du journal complet, refuse les lectures après
+   `-RequireGameplayAfter` et distingue une confirmation après vidage du journal. Rejeu hors jeu sur
+   r68 : première lecture qualifiée retrouvée à 138,856 s, maximum 3 886 draws.
+   **Préflight r69 rendu le 30/11** (`20261130-031135-upload-pool-preflight-r69`, diagnostic officiel
+   reconstruit `7abc4cbe…`, réglages `558c63ca…`, `GTA6_UPLOAD_POOL=1`, 180 s) : porte gameplay PASS,
+   première lecture qualifiée à 122 s, maximum 11 200 draws, une capture de gameplay réussie à 150 s et
+   435 uploads repris par le pool. Aucun motif `panic`, `device removed`, `D3D12 error`, `fatal` ou
+   `crash` dans le journal d'erreurs, aucun processus restant. La capture est 1920×1080 et le journal
+   indique 3840×2160 : ce n'est pas une preuve de capture 4K native. **Le pool est exécuté et réutilisé,
+   mais aucun gain de FPS n'est mesuré : r69 n'est pas un A/B apparié.** Sur locale française,
+   `-CaptureAt 120,145` sans guillemets devient une seule valeur numérique ; le harnais rejette maintenant
+   les heures hors durée et demande de les écrire `-CaptureAt '120,145'`. Syntaxe PowerShell validée et
+   découpage de cette liste quotée vérifié sur l'expression du script : deux heures distinctes, 120 et 145.
    **Préflight r67 rendu le 30/11** (`20261130-020506-preflight-deferred-move-r67`, diagnostic
    `1c4aac67…`, réglages `558c63ca…`, 150 s, environnement réduit au plein écran) : 28 lectures FPS,
    0 lecture tenue à 2 000 draws, deux captures réussies mais sur les réglages de sous-titres puis de
