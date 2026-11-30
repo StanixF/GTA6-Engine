@@ -202,7 +202,7 @@ Les compteurs encore manquants sont notamment les PSO créées par frame, les I/
 
 ### 6.1 Dernière référence valide
 
-Course tenue du 29 novembre, dite **r59**, sur RTX 2060. C'est une référence de frame en scène soutenue, **pas une preuve de sortie physique 4K** : le titre a demandé 3840×2160, mais la fenêtre a été ajustée à 1920×1080, le mode rapporté au titre était 1920×1080 et les deux captures font 1920×1080.
+Course tenue du 29 novembre, dite **r59**, sur RTX 2060. C'est une référence de frame en scène soutenue, **pas une preuve de sortie physique 4K** : la source présentée au presenteur était 3840×2160, mais la fenêtre et la swap chain ont été ajustées à 1920×1080, le mode rapporté au titre était 1920×1080 et les deux captures font 1920×1080.
 
 | Mesure | Valeur médiane |
 | --- | --- |

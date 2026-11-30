@@ -345,7 +345,7 @@ foreach ($file in @($stdout, $stderr)) {
         $pipelineLines += @($text | Where-Object { $_ -match 'pipeline library|host pipelines all made|roots_made' } | ForEach-Object { [string]$_ })
         $shaderLines += @($text | Where-Object { $_ -match 'shader containers|shader cache|shader from the cache|translated and cached' } | ForEach-Object { [string]$_ })
         $detileLines += @($text | Where-Object { $_ -match 'GPU detile stage|GPU texture detile setup|texture detile compute' } | ForEach-Object { [string]$_ })
-        $displayLines += @($text | Where-Object { $_ -match 'display mode reported|title window fitted|viewport|fullscreen' } | ForEach-Object { [string]$_ })
+        $displayLines += @($text | Where-Object { $_ -match 'display mode reported|presenting to a window|title window fitted|viewport|fullscreen' } | ForEach-Object { [string]$_ })
     }
 }
 $maxDraws = $liveMaxDraws

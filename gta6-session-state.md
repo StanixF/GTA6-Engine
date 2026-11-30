@@ -155,8 +155,10 @@
    reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé**
    dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts,
    préflight solo du candidat, puis paires de 300 s `0`/`63`, `GTA6_DISPLAY_MODE=3840x2160` des deux
-   côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. La validation des 1 133
-   conteneurs du corpus est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
+   côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais
+   aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues
+   automatiquement au lieu d'être déduites de la capture. La validation des 1 133 conteneurs du corpus
+   est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
@@ -251,8 +253,9 @@
    release r59 mesuré 300 s sans variable : **283,9 ms**, préparation **125,8 ms** (copies **112,3 ms /
    122,1 MB**, textures **19,3 ms / 27,3 MB**), GPU **118,4 ms**, retour **73,6 ms / 76,8 MB**, **4 975
    dessins**, 30 lectures en jeu, 2 captures. **Correction de périmètre du 30/11 :** fenêtre demandée
-   3840×2160 mais ajustée à 1920×1080, mode physique rapporté 1920×1080, captures 1920×1080 ; r59 reste
-   une référence de frame tenue, pas une preuve de sortie physique 4K. Contre r55 **282,2 ms**, aucun gain de fps mesurable ; la
+   3840×2160, source du presenteur 3840×2160, mais fenêtre et swap chain ajustées à 1920×1080, mode
+   physique rapporté 1920×1080, captures 1920×1080 ; r59 reste une référence de frame tenue, pas une
+   preuve de sortie physique 4K. Contre r55 **282,2 ms**, aucun gain de fps mesurable ; la
    géométrie est restaurée, pas la vitesse. Binaire livré `b47664b9b92fce55…`, 8 997 376 octets ;
    prédécesseur conservé. **#32 clos. Prochaine cible : copies 112,3 ms + retour 73,6 ms par image.**
    **Image posée du même binaire**
