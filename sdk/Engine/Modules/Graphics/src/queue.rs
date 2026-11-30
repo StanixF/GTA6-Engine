@@ -1363,10 +1363,20 @@ pub fn presented_frames() -> u64 {
 }
 
 /// The presentation the title's play began at, once seen: what
-/// `gta6-platform`'s clock counts from. `None` while the title is still on its
-/// loading screens and menus, where its own timeouts need the machine's clock.
+/// `gta6-platform`'s input script anchors on and what `GTA6_CAPTURE_RELATIVE`
+/// counts from. `None` while the title is still on its loading screens and
+/// menus, where its own timeouts need the machine's clock.
+#[cfg(all(windows, feature = "diagnostics"))]
 pub fn play_entry() -> Option<u64> {
     crate::capture::play_entry()
+}
+
+/// The entry is seen by the capture engine, which only exists with the
+/// diagnostics module. A build without it keeps the door inert rather than
+/// failing to compile: nothing is anchored, so the absolute script runs on.
+#[cfg(not(all(windows, feature = "diagnostics")))]
+pub fn play_entry() -> Option<u64> {
+    None
 }
 
 #[cfg(feature = "diagnostics")]
