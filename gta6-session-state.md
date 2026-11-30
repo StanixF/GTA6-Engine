@@ -2,10 +2,10 @@
 
 ## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, vraie 4K, sans baisse de qualité). Autonomie totale.
 
-## main @ ddbc337 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures), `d151171` (pipeline mesh vers cible entière), `0054b21` (préparation parallèle sûre + README public) et `ddbc337` (préflight r65 et paire r66 rejetée)
+## main @ 4af0115 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures), `d151171` (pipeline mesh vers cible entière), `0054b21` (préparation parallèle sûre + README public), `ddbc337` (préflight r65 et paire r66 rejetée) et `4af0115` (déplacement sans clone des étapes différées)
 - a220afb feat: shared journal read + the title's real 2560x1440 grid · a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
-- Portes fraîches du 30/11 sur le lot en cours : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **286 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs avait d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
+- Portes fraîches du 30/11 sur le lot `4af0115` : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **286 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs avait d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
 
 ## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, le regroupement est **adopté** (paire 360 s), la cible est la carte (208 ms de listes) ; objectif non atteint
 - **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
