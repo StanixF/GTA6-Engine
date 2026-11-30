@@ -25,12 +25,16 @@
 //! monotonic ones stay steered, and without `GTA6_CLOCK_STEP` every function
 //! calls the host's, which is what happened before this module existed.
 //!
-//! Each name also counts its own calls and logs them, so a run says which doors
-//! it actually reads every frame instead of leaving that to the import table.
+//! Each name can also count its own calls and log them, so a run says which
+//! doors the title reads every frame instead of leaving that to the import
+//! table. That census is asked for with `GTA6_CLOCK_CENSUS=1` and is off
+//! otherwise, because of what it was measured doing on 30/11: one 320 s course
+//! read the clock 4 303 767 714 times and wrote 430 377 lines of log, and a
+//! counted read pays two atomic updates on cache lines every thread writes.
 #![allow(non_snake_case)]
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicI8, AtomicU64, Ordering};
 use std::sync::{LazyLock, OnceLock};
 
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
@@ -76,9 +80,49 @@ const XTIME: usize = 9;
 static CALLS: [AtomicU64; DOORS.len()] = [const { AtomicU64::new(0) }; DOORS.len()];
 static TOTAL: AtomicU64 = AtomicU64::new(0);
 
+/// Whether a read feeds the census. `-1` asks the environment at the first read
+/// and remembers; `1` counts; `0` returns before touching a counter. A cell
+/// rather than a constant because `the_price_of_one_clock_read` measures both
+/// states in one process.
+static CENSUS: AtomicI8 = AtomicI8::new(-1);
+
+/// The census is asked for with `GTA6_CLOCK_CENSUS=1` and paid for by nothing
+/// else: an ordinary run counts no read and writes no line.
+fn counting() -> bool {
+    match CENSUS.load(Ordering::Relaxed) {
+        1 => true,
+        0 => false,
+        _ => {
+            let asked = census_of(&std::env::var("GTA6_CLOCK_CENSUS").unwrap_or_default());
+            CENSUS.store(i8::from(asked), Ordering::Relaxed);
+            asked
+        }
+    }
+}
+
+/// Reading of the variable: only `1` counts. Pure, so the switch can be tested
+/// without racing the process-wide cell.
+fn census_of(raw: &str) -> bool {
+    raw.trim() == "1"
+}
+
+/// The doors' counts as one line, the shape `note` writes every ten thousand
+/// reads. Kept apart from `note` so the price bench measures it directly.
+fn census_line() -> String {
+    DOORS
+        .iter()
+        .zip(CALLS.iter())
+        .map(|(name, c)| format!("{name}={}", c.load(Ordering::Relaxed)))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Records one read of one clock: the first of each name is logged, then a
 /// snapshot every ten thousand reads, so a log says how hot each door is.
 fn note(door: usize) {
+    if !counting() {
+        return;
+    }
     if CALLS[door].fetch_add(1, Ordering::Relaxed) == 0 {
         tracing::info!(
             door = DOORS[door],
@@ -87,15 +131,9 @@ fn note(door: usize) {
         );
     }
     if (TOTAL.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(10_000) {
-        let counts = DOORS
-            .iter()
-            .zip(CALLS.iter())
-            .map(|(name, c)| format!("{name}={}", c.load(Ordering::Relaxed)))
-            .collect::<Vec<_>>()
-            .join(" ");
         tracing::info!(
             frame = gta6_graphics::queue::presented_frames(),
-            doors = %counts,
+            doors = %census_line(),
             "clock reads so far"
         );
     }
@@ -233,7 +271,7 @@ fn grid_us(anchor: u64, frames: u64, step: u64) -> u64 {
 /// and msvcp140's `_Xtime_get_ticks` — follow the grid. `GTA6_CLOCK_WALL=0`
 /// leaves them on the machine while the monotonic doors stay steered, which is
 /// how a run that dies on a date is told apart from one that dies on a delta.
-/// Every door counts its reads either way.
+/// The census above is a separate question: it counts reads only when asked for.
 static WALL: LazyLock<bool> = LazyLock::new(|| wall_of(std::env::var("GTA6_CLOCK_WALL").ok()));
 
 /// Reading of the variable's value, kept out of the lazy so it can be tested:
@@ -583,9 +621,12 @@ mod tests {
         );
     }
 
-    /// A read is counted on the way in, whatever the switch is set to.
+    /// A read is counted while the census is on. Off — the shipped default —
+    /// `note` returns before a counter, which is what the price bench below
+    /// measures.
     #[test]
     fn each_clock_read_is_counted() {
+        CENSUS.store(1, Ordering::Relaxed);
         let before = count(TICK64);
         let ms = GetTickCount64();
         assert!(
@@ -669,6 +710,271 @@ mod tests {
             (back - ahead).abs() <= 10_000,
             "the round trip keeps the date to the millisecond, got {} vs {ahead}",
             back
+        );
+    }
+
+    /// Only `1` asks for the census; a value that merely looks like a position
+    /// does not, because a misspelled switch that silently counted reads would
+    /// price a course nobody meant to instrument.
+    #[test]
+    fn only_a_one_asked_for_the_census() {
+        assert!(census_of("1"));
+        assert!(census_of(" 1 "), "spaces are ours");
+        assert!(!census_of(""), "unset reads as off");
+        assert!(!census_of("0"));
+        assert!(
+            !census_of("true"),
+            "the census is not switched on by a word"
+        );
+        assert!(!census_of("2"));
+    }
+
+    /// Prices one clock read the way the title pays it, in seconds of processor.
+    ///
+    /// The scale comes from a measured course: run 20261130-225120 ended with
+    /// `clock reads so far` at 4 303 767 714 reads over 320 s, and 430 377 census
+    /// lines in a 181 454 835-byte stderr.log. `COURSE` reads is what the phases
+    /// below are multiplied up to.
+    ///
+    /// Run it alone and out loud:
+    /// `cargo test -p gta6-platform --features diagnostics -- --ignored --test-threads=1 --nocapture`
+    ///
+    /// What this is not: a loop of reads is not the title's access pattern. It
+    /// prices the shape of the cost — the host call, two atomic updates per read
+    /// on lines every thread writes, and one line of text per ten thousand
+    /// reads — not the rest of a frame.
+    #[test]
+    #[ignore = "bench: le prix d'une lecture d'horloge, ~30 s"]
+    fn the_price_of_one_clock_read() {
+        use std::io::Write;
+        use std::time::Instant;
+
+        /// Reads one 320 s course of the title was counted making.
+        const COURSE: u64 = 4_303_767_714;
+        /// Reads per thread, one right after the other: worst contention.
+        const BURST: u64 = 20_000_000;
+        /// Reads per thread at the title's own spacing.
+        const SPACED: u64 = 3_000_000;
+        /// Nanoseconds to leave between two reads on one thread: `COURSE` reads
+        /// over 320 s across twelve threads is one read every ~890 ns. The chain
+        /// below is calibrated to land there rather than assumed.
+        const TARGET_GAP: f64 = 890.0;
+        /// Threads, the count the game's own CPU time was measured at.
+        const THREADS: usize = 12;
+        /// Census lines `note` builds for `COURSE` reads: one per ten thousand.
+        const LINES: u64 = COURSE / 10_000;
+
+        assert!(
+            STEP_US.is_none(),
+            "GTA6_CLOCK_STEP must be unset: a steered door reads a grid, not the machine"
+        );
+
+        /// Seconds of processor the threads spend on `threads * per_thread`
+        /// reads. Each thread sums its own elapsed span, so a thread waiting on
+        /// a cache line is charged for waiting, which is what the title pays.
+        fn price(threads: usize, per_thread: u64, work: &(impl Fn(u64) -> u64 + Sync)) -> f64 {
+            let seconds = AtomicU64::new(0);
+            let sink = AtomicU64::new(0);
+            std::thread::scope(|space| {
+                for _ in 0..threads {
+                    space.spawn(|| {
+                        let at = Instant::now();
+                        let mut acc = 0u64;
+                        for i in 0..per_thread {
+                            acc = acc.wrapping_add(work(i));
+                        }
+                        sink.store(acc, Ordering::Relaxed);
+                        seconds.fetch_add(at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                    });
+                }
+            });
+            std::hint::black_box(sink.load(Ordering::Relaxed));
+            seconds.load(Ordering::Relaxed) as f64 / 1e9
+        }
+
+        /// One reading of the host's own counter: what this module replaced, and
+        /// the floor a door of ours cannot beat.
+        fn host_door(_i: u64) -> u64 {
+            let mut at = 0i64;
+            // SAFETY: an out parameter of eight bytes the host fills.
+            unsafe { host_query_performance_counter(&mut at) };
+            at as u64
+        }
+
+        /// One reading of our door. Whether it also counts the read is the
+        /// `CENSUS` cell set around each phase, so both prices come from one body.
+        fn our_door(_i: u64) -> u64 {
+            let mut at = 0i64;
+            QueryPerformanceCounter(&mut at);
+            at as u64
+        }
+
+        /// `work` followed by `steps` dependent multiplies: the read the title
+        /// makes, then the frame work that keeps its threads apart.
+        fn chain_after<W: Fn(u64) -> u64 + Sync>(
+            work: W,
+            steps: u64,
+        ) -> impl Fn(u64) -> u64 + Sync {
+            move |i| {
+                let mut x = work(i);
+                for _ in 0..steps {
+                    x = x
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                }
+                x
+            }
+        }
+
+        // The gap, measured rather than assumed: how many dependent multiplies
+        // put `TARGET_GAP` nanoseconds between two reads on this machine.
+        let probe_reads = 200_000;
+        let probe_steps = 1_000;
+        let probe = price(1, probe_reads, &chain_after(|i| i, probe_steps));
+        let ns_per_step = probe * 1e9 / (probe_reads * probe_steps) as f64;
+        let steps = (TARGET_GAP / ns_per_step) as u64;
+        println!(
+            "Un pas de chaine vaut {ns_per_step:.2} ns, donc {steps} visent ~{TARGET_GAP:.0} ns entre \
+             deux lectures — le rythme mesure d'une course."
+        );
+
+        // The switch, checked before it is priced: an uncounted read must not
+        // touch a counter, or the phases below would not be the two states.
+        CENSUS.store(0, Ordering::Relaxed);
+        let before = count(QPC);
+        let mut at = 0i64;
+        QueryPerformanceCounter(&mut at);
+        assert_eq!(count(QPC), before, "census off: the door counts nothing");
+        CENSUS.store(1, Ordering::Relaxed);
+        QueryPerformanceCounter(&mut at);
+        assert_eq!(count(QPC), before + 1, "census on: the door counts itself");
+
+        // Back to back: twelve threads on the same two cache lines without pause.
+        let host_burst = price(THREADS, BURST, &host_door);
+        CENSUS.store(0, Ordering::Relaxed);
+        let off_burst = price(THREADS, BURST, &our_door);
+        CENSUS.store(1, Ordering::Relaxed);
+        let on_burst = price(THREADS, BURST, &our_door);
+        // At the course's own rhythm: the shape the measurement says the title
+        // has, and the one the census's price is read from.
+        let host_gap = chain_after(host_door, steps);
+        let our_gap = chain_after(our_door, steps);
+        let host_spaced = price(THREADS, SPACED, &host_gap);
+        CENSUS.store(0, Ordering::Relaxed);
+        let off_spaced = price(THREADS, SPACED, &our_gap);
+        CENSUS.store(1, Ordering::Relaxed);
+        let on_spaced = price(THREADS, SPACED, &our_gap);
+        // One thread, back to back: the same read with no other thread wanting
+        // the two lines — the floor the census cannot go below.
+        CENSUS.store(0, Ordering::Relaxed);
+        let host_one = price(1, BURST, &host_door);
+        let off_one = price(1, BURST, &our_door);
+        CENSUS.store(1, Ordering::Relaxed);
+        let on_one = price(1, BURST, &our_door);
+
+        // The line itself, priced on its own. Seeded with the counts a real
+        // course reached, so the digits cost what they cost in the log, then
+        // built and written one line at a time the way `note` does: unbuffered,
+        // because the fmt layer of this project writes each event as it comes.
+        for (door, seen) in
+            CALLS
+                .iter()
+                .zip([4_303_700_000u64, 40, 900, 60, 20, 5, 5, 300, 30, 120])
+        {
+            door.store(seen, Ordering::Relaxed);
+        }
+        let build = |_: u64| -> u64 { census_line().len() as u64 };
+        let path = std::env::temp_dir().join("gta6-clock-census-price.log");
+        let mut file = std::fs::File::create(&path).expect("a temp log to price");
+        let at = Instant::now();
+        for _ in 0..LINES {
+            let line = census_line();
+            file.write_all(line.as_bytes())
+                .expect("write the census line");
+            file.write_all(b"\n").expect("end the census line");
+        }
+        file.flush().expect("flush the census log");
+        let bytes = file.metadata().expect("the census log has a size").len();
+        drop(file);
+        std::fs::remove_file(&path).expect("the priced census log goes away");
+        let written = at.elapsed().as_secs_f64();
+        let built = price(1, LINES, &build);
+
+        // Prices per read, and the same prices carried up to one course.
+        let ns = |seconds: f64, reads: u64| seconds * 1e9 / reads as f64;
+        let per_course = |per_read: f64| per_read * COURSE as f64 / 1e9;
+        let say = |name: &str, per_read: f64| {
+            println!(
+                "{name:32} {:>7.1} ns la lecture  {:>7.0} s par course",
+                per_read,
+                per_course(per_read)
+            );
+        };
+        let burst = (THREADS as u64) * BURST;
+        let rhythm = (THREADS as u64) * SPACED;
+        let host_burst_ns = ns(host_burst, burst);
+        let off_burst_ns = ns(off_burst, burst);
+        let on_burst_ns = ns(on_burst, burst);
+        let host_ns = ns(host_spaced, rhythm);
+        let off_ns = ns(off_spaced, rhythm);
+        let on_ns = ns(on_spaced, rhythm);
+        let host_one_ns = ns(host_one, BURST);
+        let off_one_ns = ns(off_one, BURST);
+        let on_one_ns = ns(on_one, BURST);
+        println!();
+        println!(
+            "Une course = {COURSE} lectures, 320 s mesurees a 7,2 coeurs : ~2 300 s de processeur."
+        );
+        println!("Une thread seule (le plancher sans contention) :");
+        say("- la porte de Windows", host_one_ns);
+        say("- notre porte, eteint", off_one_ns);
+        say("- notre porte, allume", on_one_ns);
+        println!("Douze threads, lectures collees (pire contention possible) :");
+        say("- la porte de Windows", host_burst_ns);
+        say("- notre porte, eteint", off_burst_ns);
+        say("- notre porte, allume", on_burst_ns);
+        println!();
+        println!(
+            "Douze threads au rythme de la course ({TARGET_GAP:.0} ns entre deux lectures, chaine de \
+             travail comprise dans les trois) : Windows {host_ns:.0} ns, eteint {off_ns:.0} ns, allume \
+             {on_ns:.0} ns."
+        );
+        println!(
+            "Le recensement coute {:+.1} ns la lecture seul sur une thread = {:+.0} s par course \
+             ({:.1} % des ~2 300 s) ; {:+.0} ns colle sur douze threads = {:+.0} s par course \
+             ({:.0} %).",
+            on_one_ns - off_one_ns,
+            per_course(on_one_ns - off_one_ns),
+            per_course(on_one_ns - off_one_ns) / 23.0,
+            on_burst_ns - off_burst_ns,
+            per_course(on_burst_ns - off_burst_ns),
+            per_course(on_burst_ns - off_burst_ns) / 23.0
+        );
+        println!(
+            "Plafond pose par la course reelle, pas par ce banc : {COURSE} lectures comptees ont tenu \
+             dans 320 s de mur, donc la serialisation des deux lignes partagees n'a pas depasse \
+             {:.0} ns la lecture, soit au plus 320 s de processeur = {:.0} % de la course.",
+            320.0 * 1e9 / COURSE as f64,
+            320.0 / 23.0
+        );
+        println!(
+            "Les {LINES} lignes d'une course entiere, sur une thread : {built:.1} s pour les batir, \
+             {written:.1} s pour les batire et les ecrire ({bytes} octets). Le stderr.log du 30/11 \
+             pesait 181 454 835 octets pour 430 377 lignes, parce que chaque ligne porte aussi \
+             l'horodatage, le niveau et la cible."
+        );
+
+        // The claim the change rests on, kept as a gate: counting must cost more
+        // than not counting on both shapes, or the toggle does nothing.
+        assert!(
+            on_burst > off_burst,
+            "a counted read must cost more than an uncounted one, back to back"
+        );
+        assert!(on_ns > off_ns, "same at the course's own rhythm");
+        assert!(on_one_ns > off_one_ns, "same on one thread alone");
+        assert!(
+            off_ns <= host_ns * 1.5,
+            "uncounted, our door stays near the host's own price: {off_ns} vs {host_ns} ns"
         );
     }
 }
