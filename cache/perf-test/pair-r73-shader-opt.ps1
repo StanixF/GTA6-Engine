@@ -13,8 +13,10 @@ if (@(Get-Process GTA6 -ErrorAction SilentlyContinue).Count -ne 0) {
 Set-Content -Path $marker -Value "start $(Get-Date -Format o)"
 
 # One variable only: the exact DXIL clean-up passes. The shipped default is 0;
-# 63 enables every pass. No resolution, texture, synchronization or title input
-# setting changes. The candidate gets a solo preflight first so its cold shader
+# 47 = DEAD | FOLD | REUSE | FACTS | FIRST. LOADS (16) stays off because
+# reusing a UAV read across another thread's possible write is not exact.
+# No resolution, texture, synchronization or title input setting changes.
+# The candidate gets a solo preflight first so its cold shader
 # and pipeline cache cannot be mistaken for steady-state performance.
 foreach ($side in @('preflight', 'a', 'b')) {
     $clone = Join-Path $root "saves-shader-opt-$stamp-$side"
@@ -57,7 +59,7 @@ function Read-CheckedRun([string]$Label) {
 }
 
 try {
-    $env:GTA6_SHADER_OPT = '63'
+    $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 180 -Label 'shader-opt-r73-preflight' -Keys $keys -Engine $engine `
         -DataDir (Join-Path $root "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
@@ -76,7 +78,7 @@ try {
     Add-Content -Path $marker -Value "off-done $(Get-Date -Format o) source=$($off.Source) output=$($off.Output)"
     Wait-Quiescent
 
-    $env:GTA6_SHADER_OPT = '63'
+    $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 300 -Label 'shader-opt-r73b-on' -Keys $keys -Engine $engine `
         -DataDir (Join-Path $root "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000

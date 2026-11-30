@@ -146,21 +146,7 @@
    jamais un correctif de production. **Constructeur BVH :** désactivé par défaut ; r24 refuse 220 à plus de
    1 300 dispatchs/frame de ses étapes, alors que les programmes RT parcourent encore des structures non
    construites. C'est un risque de correction/stabilité (blocage GPU déjà observé en amont), pas un levier
-   de performance. **Candidat suivant, tâche #41 :** `GTA6_SHADER_OPT=63` active les passes exactes. Sur
-   `cb6adcc6da2613ff`, DXIL **20 096→13 976 octets (−30,5 %)**, appels **309→234**, désassemblage
-   **2 997→1 876 lignes** ; les 2 atomics, 3 stores UAV et 1 opération de vague restent. Les deux versions
-   passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes
-   aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont
-   **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu
-   reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé**
-   dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts,
-   préflight solo du candidat, puis paires de 300 s `0`/`63`, `GTA6_DISPLAY_MODE=3840x2160` des deux
-   côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais
-   aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues
-   automatiquement au lieu d'être déduites de la capture. Après chaque course, r73 refuse de poursuivre
-   si la source n'est pas 3840×2160, si la scène tenue ou les deux captures échouent, ou si binaire,
-   réglages et taille de sortie changent entre préflight, contrôle et candidat. La validation des 1 133
-   conteneurs du corpus est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
+   de performance. **Candidat suivant, tâche #41 :** la revue de qualité exclut `LOADS` du candidat gameplay : réutiliser deux lectures UAV d'un même endroit peut changer le résultat si un autre thread écrit entre elles. Le code est conservé, mais `GTA6_SHADER_OPT=47` n'active que `DEAD`, `FOLD`, `REUSE`, `FACTS` et `FIRST`. À titre d'analyse hors jeu seulement, le jeu complet `63` réduit sur `cb6adcc6da2613ff` le DXIL **20 096→13 976 octets (−30,5 %)**, les appels **309→234** et le désassemblage **2 997→1 876 lignes** ; les 2 atomics, 3 stores UAV et 1 opération de vague restent. Les deux versions `0`/`63` passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé** dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts, préflight solo du candidat, puis paires de 300 s `0`/`47`, `GTA6_DISPLAY_MODE=3840x2160` des deux côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues automatiquement au lieu d'être déduites de la capture. Après chaque course, r73 refuse de poursuivre si la source n'est pas 3840×2160, si la scène tenue ou les deux captures échouent, ou si binaire, réglages et taille de sortie changent entre préflight, contrôle et candidat. La validation des 1 133 conteneurs du corpus est terminée : `0`, `47` et `63` donnent tous **1 130 valides sur 1 133**, avec exactement les trois mêmes erreurs de signature (`6695d7f5e3f6d351`, `f841ad74ec6e7367`, `63083c777948927a`). Le shader dominant en `47` passe aussi la création de son pipeline D3D12. Aucun gain gameplay n'est encore affirmé.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
