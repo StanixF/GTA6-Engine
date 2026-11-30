@@ -157,8 +157,10 @@
    préflight solo du candidat, puis paires de 300 s `0`/`63`, `GTA6_DISPLAY_MODE=3840x2160` des deux
    côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais
    aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues
-   automatiquement au lieu d'être déduites de la capture. La validation des 1 133 conteneurs du corpus
-   est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
+   automatiquement au lieu d'être déduites de la capture. Après chaque course, r73 refuse de poursuivre
+   si la source n'est pas 3840×2160, si la scène tenue ou les deux captures échouent, ou si binaire,
+   réglages et taille de sortie changent entre préflight, contrôle et candidat. La validation des 1 133
+   conteneurs du corpus est encore en cours ; aucun résultat du corpus ni gain gameplay n'est affirmé.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
