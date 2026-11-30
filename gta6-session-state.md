@@ -124,8 +124,15 @@
    perd en aliasing. **Mais la cible n°1 est devenue la carte : 210,3 ms dans 210 listes sur une image tenue à
    326,1 ms** (tâche #29) — aucun levier CPU ne peut atteindre les 15 fps sans elle. **Et cette masse n'est pas plate :
    12 listes portent 128,1 des 210,3 ms, dont 10 listes de compute** (22,28 ms / 65 pipelines, 16,95 / 30, 11,31 / 269,
-   9,23 ms pour 6 pipelines = 1,5 ms par dispatch). La table est tronquée : l'autre moitié du temps carte n'a pas de nom
-   (`GTA6_CARD_METER_ROWS`). Avant d'y toucher, dire si ces dispatches sont celles du titre ou les nôtres.
+   9,23 ms pour 6 pipelines). La table est tronquée : l'autre moitié du temps carte n'a pas de nom
+   (`GTA6_CARD_METER_ROWS`). **Attribution vérifiée dans le code le 30/11 : ces dispatchs appartiennent au titre.**
+   `draw.rs` lie les pipelines traduits que le titre demande et `host.rs` nomme chaque liste créée par l'hôte d'après
+   ces pipelines ; `framelog.rs` mesure à part nos listes send-and-hash et compare. La table r24 à 120 lignes couvre
+   **120,34 des 121,5 ms** et est massivement compute ; r71 retrouve les mêmes pipelines dominants. Les passes hôte
+   ne sont donc pas les lignes compute coûteuses, même si des copies, barrières ou un prélude hôte peuvent rester
+   dans leur durée. **« N pipelines » compte les pipelines distincts liés, pas les dispatchs** : le coût par dispatch
+   est inconnu. Prochaine étape : inspecter le DXIL et les métadonnées des pipelines dominants, sans réduire les
+   grilles par heuristique.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité

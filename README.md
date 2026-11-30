@@ -282,6 +282,8 @@ La paire **r71** a, elle, duré **372,3 s et 370,6 s**, avec les trois captures 
 
 Le regroupement des descripteurs a ensuite été étendu aux heaps qui s'entrelacent : chaque heap ne prend plus qu'un verrou d'allocateur par liste, sans avancer la réutilisation des slots. Le diagnostic a été reconstruit avec ce code et les portes de test passent. Le préflight **r72** a exécuté le chemin groupé (**1 appel et 1 verrou par image**, 4 à 22 plages selon les relevés), sans nouveau motif fatal, mais il est resté sur l'écran titre à **13 draws maximum** : la porte gameplay a échoué et aucune capture de gameplay n'existe. Le levier reste désactivé par défaut et aucun gain n'est mesuré. Le binaire racine du jeu n'a pas été reconstruit.
 
+L'attribution du temps carte a été vérifiée dans le code : les dispatchs compute coûteux sont des algorithmes du titre, traduits dans des listes D3D12 créées par l'hôte. `draw.rs` y lie les pipelines demandés par le titre et `host.rs` nomme la liste d'après ces pipelines ; `framelog.rs` mesure séparément nos propres listes d'envoi/hachage et de comparaison. La table r24 à 120 lignes couvre **120,34 ms sur 121,5 ms** et est massivement compute ; r71 retrouve les mêmes pipelines dominants. Cela n'exclut pas un prélude, des copies ou des barrières hôtes dans la durée d'une liste. Surtout, « N pipelines » compte les pipelines distincts liés, pas les dispatchs : le nombre de pipelines ne permet pas de déduire un coût par dispatch. La suite doit inspecter le DXIL et les métadonnées exactes des pipelines dominants, sans réduire leurs grilles par heuristique.
+
 Les tests couvrent notamment :
 
 - le refus des fills parallèles dont les destinations se recouvrent ou croisent une source ;
