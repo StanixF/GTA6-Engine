@@ -281,8 +281,12 @@
    Diagnostic reconstruit : **10 333 184 octets, SHA-256
    `56cdc5cbf5727348f18365510af93e23b1bf00064bc4a46228ffc7bf45ac4f01`**. Le binaire r71 mesuré
    (`7abc4cbe…`, 10 342 912 octets) a été écrasé par cette reconstruction et aucune copie n'a été retrouvée ;
-   les journaux et `summary.json` r70/r71 restent les preuves de course. Le nouveau diagnostic n'a pas encore
-   été jugé en jeu ; le levier reste désactivé par défaut.
+   les journaux et `summary.json` r70/r71 restent les preuves de course. **Préflight r72 exécuté le
+   30/11** (`20261130-044305-descriptor-batch-preflight-r72`, 180 s demandées, arrêt à 121 s) : le nouveau
+   diagnostic a bien pris le chemin groupé, avec **1 appel et 1 verrou par image**, 4 à 22 plages selon les
+   relevés, et la soumission asynchrone active. Aucun nouveau motif fatal, une capture réussie à 120 s, mais
+   l'image est restée sur l'écran titre et le maximum n'a été que de **13 draws** ; porte gameplay FAIL.
+   Cela prouve l'exécution du compteur, pas l'entrée en jeu ni un gain. Le levier reste désactivé par défaut.
    **r68 rejetée comme test du pool :** le binaire lancé ne contenait ni `GTA6_UPLOAD_POOL` ni le
    nouveau compteur. La course a quand même révélé un faux échec du garde-fou : le journal complet
    contenait 2 956 draws à 138,856 s, mais la lecture en direct des 80 dernières lignes l'avait manquée.

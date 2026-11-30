@@ -280,7 +280,7 @@ La paire **r70** est rejetée : le garde-fou a tué les deux côtés après envi
 
 La paire **r71** a, elle, duré **372,3 s et 370,6 s**, avec les trois captures réussies, la porte gameplay PASS et aucun nouveau motif fatal. Le pool a repris **1 689 uploads** côté activé contre **0** côté désactivé. Elle ne démontre toujours aucun gain : la capture à 250 s montre le même cadrage, mais celle à 330 s oppose une scène extérieure à une scène intérieure, et le côté activé monte à 8 045 draws contre 5 325. Les médianes brutes, **288,5 ms contre 348,7 ms**, ne sont donc pas attribuables au pool. Autour du seul cadrage commun, les copies et le retour mémoire diffèrent aussi, sans que le mécanisme de pool les explique ; il ne conserve que quelques buffers arrondis à **0 Mio**. **Le pool est exécuté sans nouvelle panne sur ces courses, mais son intérêt de performance n'est pas démontré ; les mesures du pool s'arrêtent là.** Le harnais enregistre désormais aussi les commutateurs de soumission asynchrone et d'attente des files, absents du JSON de r71.
 
-Le regroupement des descripteurs a ensuite été étendu aux heaps qui s'entrelacent : chaque heap ne prend plus qu'un verrou d'allocateur par liste, sans avancer la réutilisation des slots. Le diagnostic a été reconstruit avec ce code et les portes de test passent ; il n'a pas encore été jugé en jeu et le levier reste désactivé par défaut. Le binaire racine du jeu n'a pas été reconstruit.
+Le regroupement des descripteurs a ensuite été étendu aux heaps qui s'entrelacent : chaque heap ne prend plus qu'un verrou d'allocateur par liste, sans avancer la réutilisation des slots. Le diagnostic a été reconstruit avec ce code et les portes de test passent. Le préflight **r72** a exécuté le chemin groupé (**1 appel et 1 verrou par image**, 4 à 22 plages selon les relevés), sans nouveau motif fatal, mais il est resté sur l'écran titre à **13 draws maximum** : la porte gameplay a échoué et aucune capture de gameplay n'existe. Le levier reste désactivé par défaut et aucun gain n'est mesuré. Le binaire racine du jeu n'a pas été reconstruit.
 
 Les tests couvrent notamment :
 
@@ -308,11 +308,3 @@ L'ordre actuel est :
 8. Poursuivre la validation visuelle et combler les shaders/pipelines manquants.
 
 Le journal technique et le plan vivant sont dans [gta6-session-state.md](gta6-session-state.md). L'architecture est décrite dans [sdk/Docs/Engine/architecture.md](sdk/Docs/Engine/architecture.md), les limites de résolution dans [sdk/Docs/Engine/render-scale.md](sdk/Docs/Engine/render-scale.md) et l'historique du fork avec les mesures AMD du 25 novembre dans [sdk/Docs/Engine-Status.md](sdk/Docs/Engine-Status.md). Ce dernier document ne décrit pas la référence RTX 2060 actuelle.
-
-## 10. Licence et responsabilité
-
-Le code du workspace est déclaré `GPL-3.0-or-later`. Le texte de la GPL version 3 est fourni dans [LICENSE and COPYRIGHT.md](LICENSE%20and%20COPYRIGHT.md). Les composants tiers conservent leurs propres licences, notamment la licence MIT de TaskQueue dans [sdk/ThirdParty/TaskQueue/LICENSE](sdk/ThirdParty/TaskQueue/LICENSE).
-
-La licence du code ne donne aucun droit sur GTA VI, ses exécutables, ses archives, ses textures, ses captures ou sa marque. L'illustration et les captures présentes dans le dépôt ne constituent pas une autorisation de redistribution du jeu.
-
-Ce projet est fourni en l'état, sans garantie de stabilité, de compatibilité, de fidélité visuelle ou de performance. Ne publiez ni secret, ni compte, ni donnée de jeu dans une issue ou une contribution.
