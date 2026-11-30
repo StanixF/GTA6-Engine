@@ -22,6 +22,19 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# Un ecart de presentation se lit en secondes d'image, pas en nombre geant :
+# le 1er decembre, la liste « 10,40,80,120 » est passee par le shell d'abord
+# converti en 104080120 (PowerShell lit la virgule comme separateur de
+# milliers), et la course a Echoue sur une capture impossible au lieu de dire
+# que son reglage etait faux.
+foreach ($offset in @($CaptureOffsets)) {
+    if ($offset -lt 0 -or $offset -gt 600) {
+        throw "CaptureOffsets irrealistes : $offset (attendu 0 a 600, liste recue = [$(($CaptureOffsets | ForEach-Object { "$_" }) -join ' ')])"
+    }
+}
+if (@($CaptureOffsets).Count -lt 2) {
+    throw "CaptureOffsets doit recevoir au moins deux ecarts, regu [$(($CaptureOffsets | ForEach-Object { "$_" }) -join ' ')]"
+}
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $seed = Join-Path $root 'cache\perf-test\saves-optiscaler-gameplay-preflight'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -67,6 +80,12 @@ function Invoke-Run([string]$Label, [string]$DataDir, [string]$CacheDir, [switch
         $harnessArgs.ExactCapture = $true
         $harnessArgs.RelativeCapture = $true
         $harnessArgs.CaptureFrames = @($CaptureOffsets)
+    }
+    # Sans ceci, $Engine etait accepte par le script puis jete : le harness
+    # jouait son chemin par defaut, qui peut etre un binaire de la veille.
+    if ($Engine) {
+        $harnessArgs.Engine = if ([System.IO.Path]::IsPathRooted($Engine)) { $Engine }
+                              else { Join-Path $root $Engine }
     }
     & $harness @harnessArgs
     if ($LASTEXITCODE -ne 0) { throw "$Label exited with code $LASTEXITCODE" }

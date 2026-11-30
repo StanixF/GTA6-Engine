@@ -85,6 +85,24 @@ function Test-GameplayTimeout {
         -not $QualifiedLine -and $WindowDraws -lt $MinimumDraws)
 }
 $engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
+# Un binaire plus ancien que la source ne mesure pas le depot. Le 1er decembre,
+# une porte A/A a joue le GTA6.exe de la veille au soir : il ne contenait ni la
+# porte du recensement d'horloge ni la coupe d'entree, et ses chiffres ne
+# decrivaient aucune version du depot. La course est refusee avant la depense.
+if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) {
+    throw "Diagnostics engine missing: $engine"
+}
+$engineItem = Get-Item -LiteralPath $engine
+$newestSource = @(Get-ChildItem -LiteralPath (Join-Path $root 'sdk\Engine') -Recurse -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.rs', '.toml', '.cpp', '.h', '.hlsl' -and $_.FullName -notmatch '\\Build\\' } |
+    Sort-Object LastWriteTime -Descending)[0]
+if ($newestSource -and $newestSource.LastWriteTime -gt $engineItem.LastWriteTime) {
+    throw ("Binaire plus vieux que la source : {0} ({1:yyyy-MM-dd HH:mm:ss}) contre {2} ({3:yyyy-MM-dd HH:mm:ss}). Reconstruire le diagnostic ou passer -Engine." -f
+        $engine, $engineItem.LastWriteTime, $newestSource.FullName, $newestSource.LastWriteTime)
+}
+Write-Host ("ENGINE=$engine SIZE={0} MODIFIE={1:yyyy-MM-dd HH:mm:ss} SHA256={2}" -f
+    $engineItem.Length, $engineItem.LastWriteTime,
+    (Get-FileHash -LiteralPath $engine -Algorithm SHA256).Hash)
 $gameDir = if ($GameDir) { $GameDir } else { Join-Path $root 'content\Game' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $outDir = Join-Path $root ("cache\perf-test\$stamp-$Label")
