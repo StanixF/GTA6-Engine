@@ -763,6 +763,11 @@ mod tests {
         const THREADS: usize = 12;
         /// Census lines `note` builds for `COURSE` reads: one per ten thousand.
         const LINES: u64 = COURSE / 10_000;
+        // Processor-seconds the 30/11 courses actually burned, read from their own
+        // `samples.csv` (1 897,8 and 2 027,0). This, not the wall clock, is what the
+        // census has to fit inside: ~7 cores ran at once, so fitting every read into
+        // 320 s of wall time proves nothing about the price of one read.
+        const BUDGET_S: f64 = 2_027.0;
 
         assert!(
             STEP_US.is_none(),
@@ -923,7 +928,8 @@ mod tests {
         let on_one_ns = ns(on_one, BURST);
         println!();
         println!(
-            "Une course = {COURSE} lectures, 320 s mesurees a 7,2 coeurs : ~2 300 s de processeur."
+            "Une course = {COURSE} lectures comptees, {BUDGET_S:.0} s de processeur mesurees le \
+             30/11 (1 897,8 et 2 027,0 dans ses samples.csv)."
         );
         println!("Une thread seule (le plancher sans contention) :");
         say("- la porte de Windows", host_one_ns);
@@ -941,21 +947,37 @@ mod tests {
         );
         println!(
             "Le recensement coute {:+.1} ns la lecture seul sur une thread = {:+.0} s par course \
-             ({:.1} % des ~2 300 s) ; {:+.0} ns colle sur douze threads = {:+.0} s par course \
-             ({:.0} %).",
+             ({:.1} % du budget) ; {:+.0} ns colle sur douze threads = {:+.0} s par course \
+             ({:.0} %) ; {:+.0} ns au rythme de la course = {:+.0} s ({:.0} %).",
             on_one_ns - off_one_ns,
             per_course(on_one_ns - off_one_ns),
-            per_course(on_one_ns - off_one_ns) / 23.0,
+            per_course(on_one_ns - off_one_ns) / BUDGET_S * 100.0,
             on_burst_ns - off_burst_ns,
             per_course(on_burst_ns - off_burst_ns),
-            per_course(on_burst_ns - off_burst_ns) / 23.0
+            per_course(on_burst_ns - off_burst_ns) / BUDGET_S * 100.0,
+            on_ns - off_ns,
+            per_course(on_ns - off_ns),
+            per_course(on_ns - off_ns) / BUDGET_S * 100.0
         );
+        // No arithmetic ceiling is claimed here. 4.3 billion reads fitting into 320 s
+        // of wall time says nothing about processor-seconds per read, because ~7 cores
+        // ran at once. The course's own rate is the paced shape above, so the paced
+        // price is the honest upper estimate and the single-thread price is the floor.
+        // Which one the title pays depends on how many of its threads read the clock at
+        // the same instant — not measured here. A paired course with GTA6_CLOCK_CENSUS=1
+        // against GTA6_CLOCK_CENSUS=0 settles it, and cannot move a pixel because
+        // counting writes nothing to the image.
         println!(
-            "Plafond pose par la course reelle, pas par ce banc : {COURSE} lectures comptees ont tenu \
-             dans 320 s de mur, donc la serialisation des deux lignes partagees n'a pas depasse \
-             {:.0} ns la lecture, soit au plus 320 s de processeur = {:.0} % de la course.",
-            320.0 * 1e9 / COURSE as f64,
-            320.0 / 23.0
+            "Aucun plafond arithmetique n'est pose : le budget mesure de {:.0} s pour {COURSE} \
+             lectures ne plafonne que {:.0} ns la lecture pour TOUT le travail du procede. La course \
+             lit {:.1} millions de fois par seconde de mur sur ~7 coeurs, ce qui est le rythme du \
+             banc calibre : son prix est l'estimation haute, le prix d'un fil seul est le plancher. \
+             Ce qui departage n'est pas mesure ici : combien de fils du titre lisent l'horloge au \
+             meme instant. Une paire appariee avec et sans recensement tranche, et ne peut changer \
+             un pixel parce que compter n'ecrit rien dans l'image.",
+            BUDGET_S,
+            BUDGET_S * 1e9 / COURSE as f64,
+            COURSE as f64 / 320.0 / 1e6
         );
         println!(
             "Les {LINES} lignes d'une course entiere, sur une thread : {built:.1} s pour les batir, \
