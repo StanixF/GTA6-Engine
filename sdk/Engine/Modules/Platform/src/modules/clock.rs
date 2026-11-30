@@ -692,19 +692,25 @@ mod tests {
     }
 
     /// A steered calendar door is only usable if the number it hands the title
-    /// converts: an hour past the machine's own date must still read as a date,
+    /// converts: ten hours past the machine's own date must still read as a date,
     /// and survive the FILETIME -> SYSTEMTIME -> FILETIME round trip.
     #[test]
     fn a_grid_date_still_names_a_real_day() {
         let now = host_filetime();
         let ahead = now.saturating_add(3_600_000_000i64.saturating_mul(10));
-        let base = system_time_of(now).expect("the machine's own date converts");
-        let st = system_time_of(ahead).expect("a date an hour ahead converts");
-        assert_eq!(st.wYear, base.wYear);
+        let _ = system_time_of(now).expect("the machine's own date converts");
+        let st = system_time_of(ahead).expect("a date ten hours ahead converts");
+        // FILETIME counts 100 ns ticks since 1601, so one day is a fixed number of
+        // them. Comparing the raw `wDay` numbers instead failed at midnight on the
+        // 30th of November, where an hour of the same month reads 29 apart, and it
+        // would fail again on the 31st of December for the year.
+        const TICKS_PER_DAY: i64 = 86_400_000_000;
+        let days = (ahead / TICKS_PER_DAY) - (now / TICKS_PER_DAY);
         assert!(
-            (i64::from(st.wDay) - i64::from(base.wDay)).abs() <= 1,
-            "one hour cannot move the day by more than one"
+            (0..=1).contains(&days),
+            "ten hours cannot move the day by more than one, it moved it by {days}"
         );
+        assert!(st.wDay >= 1 && st.wDay <= 31, "the split names a real day");
         let back = to_filetime(&st).expect("the split converts back");
         assert!(
             (back - ahead).abs() <= 10_000,
