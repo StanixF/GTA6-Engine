@@ -7,6 +7,9 @@ $marker = Join-Path $root 'cache\perf-test\pair-r73.progress.txt'
 $startedAtUtc = (Get-Date).ToUniversalTime()
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $prior = $env:GTA6_SHADER_OPT
+if (@(Get-Process GTA6 -ErrorAction SilentlyContinue).Count -ne 0) {
+    throw 'Another GTA6 process is active; no concurrent measurement is allowed.'
+}
 Set-Content -Path $marker -Value "start $(Get-Date -Format o)"
 
 # One variable only: the exact DXIL clean-up passes. The shipped default is 0;
