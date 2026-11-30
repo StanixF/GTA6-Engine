@@ -50,8 +50,8 @@ Le backend effectivement utilisé pour jouer est **D3D12 Windows**. Les outils V
 - Tous les shaders et pipelines du titre ne sont pas encore validés ; certains chemins restent refusés ou non implémentés.
 - La fidélité visuelle n'a pas fait l'objet d'une comparaison exhaustive de chaque passe et de chaque scène.
 - Des saccades de démarrage et de compilation subsistent.
-- La nouvelle classification des manettes hôte et son journalisation doivent encore être validés par un préflight en jeu.
-- Les nouveaux leviers de préparation parallèle et de retrait groupé des descripteurs sont codés et testés, mais **n'ont aucun A/B gameplay valide**.
+- La classification des manettes hôte et le maintien du clavier pendant une course scriptée sont validés par le préflight r65 : un pad hôte a été accepté et les touches ont quand même fait entrer dans une scène à 2 820 draws, avec deux captures réussies. Ce contrôle ne mesure pas un gain de performance.
+- Les nouveaux leviers de préparation parallèle et de retrait groupé des descripteurs sont codés et testés, mais **n'ont aucun A/B gameplay valide**. La paire r66 a été rejetée : scènes différentes dans les captures et nouvelle panne identique du titre des deux côtés.
 - Le correctif du 30 novembre n'est pas dans le `GTA6.exe` actuellement joué à la racine de l'installation de développement.
 
 ## 3. Construire
@@ -166,7 +166,7 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_TEX_TURN` | **Activé par défaut après mesure.** Préparation 169,2 → 111,4 ms dans la comparaison appariée ; frame 286,7 → 279,3 ms. Une course de défaut ultérieure a mesuré 282,2 ms. |
 | `GTA6_JOURNAL_SHARED` | **Activé par défaut après mesure.** Frame appariée 326,70 → 312,05 ms, soit −4,49 %. `0` rétablit le verrou exclusif. |
 | `GTA6_ASK_ONCE` | **Activé par défaut.** Une demande write-watch couvre les plages de la soumission ; `0` rétablit les demandes par plage. |
-| `GTA6_FILL_PARALLEL` | **Codé et testé, désactivé.** Parallélise seulement des fills locaux consécutifs, après refus des alias de destination et destination/source. Aucun A/B gameplay valide. |
+| `GTA6_FILL_PARALLEL` | **Codé et testé, désactivé.** Parallélise seulement des fills locaux consécutifs, après refus des alias de destination et destination/source. r66 confirme l'exécution (environ 18 groupes, 171 fills, 0,8 Mo et 0,74-0,89 ms par image), mais pas un gain : scènes différentes et panne du titre des deux côtés. |
 | `GTA6_JOURNAL_WROTE_FAST` | **Codé et testé, désactivé.** Évite le verrou du journal pour une copie vers la mémoire du titre quand aucune demande ne se tient. Nécessite `GTA6_ASK_ONCE=1`. Aucun gain gameplay mesuré. |
 | `GTA6_DESCRIPTOR_BATCH` | **Codé et testé, désactivé.** Fusionne les plages de descripteurs et regroupe les retraits par heap, sans avancer l'instant de réutilisation. Aucun A/B gameplay valide. |
 | `GTA6_COPY_PLAIN`, `GTA6_SPREAD`, `GTA6_BIND_JUMP` | Leviers de préparation encore à juger séparément. Leur gain n'est pas établi. |
@@ -264,7 +264,7 @@ Contrôles obtenus après les changements de code, avant la réécriture de ce d
 | `cargo check --release` sans diagnostics | Réussi |
 | Build release avec diagnostics | Réussi |
 
-Ce ne sont pas des résultats d'un workspace complet fraîchement rejoué. Aucun nouveau gameplay ni A/B long n'a été exécuté pour ce lot. Le binaire à la racine du jeu n'a pas été reconstruit ni remplacé.
+Ce ne sont pas des résultats d'un workspace complet fraîchement rejoué. Le préflight r65 a ensuite confirmé l'entrée en jeu malgré un pad hôte, avec une capture à 2 820 draws ; il ne constitue pas un A/B de performance. La paire r66 a bien activé le parallélisme, mais ses captures montrent des scènes différentes et les deux côtés ont produit une nouvelle panne identique du titre ; ses médianes ne sont donc pas comparables. Aucun A/B long de ce lot n'est validé. Le binaire à la racine du jeu n'a pas été reconstruit ni remplacé.
 
 Les tests couvrent notamment :
 
@@ -280,8 +280,8 @@ Le test de retrait groupé avait d'abord supposé que l'allocateur rembobine son
 
 L'ordre actuel est :
 
-1. Valider en jeu le correctif d'entrée scriptée avec un préflight à plus de 2 000 draws.
-2. Juger séparément `GTA6_FILL_PARALLEL`, `GTA6_JOURNAL_WROTE_FAST` et `GTA6_DESCRIPTOR_BATCH` sur le binaire effectivement joué.
+1. ~~Valider en jeu le correctif d'entrée scriptée avec un préflight à plus de 2 000 draws.~~ **Fait le 30/11 (r65)** : pad hôte accepté, touches efficaces, scène capturée à 2 820 draws.
+2. Sécuriser une scène identique d'un côté à l'autre, puis rejuger séparément `GTA6_FILL_PARALLEL`, `GTA6_JOURNAL_WROTE_FAST` et `GTA6_DESCRIPTOR_BATCH` sur le binaire effectivement joué ; r66 ne remplit pas cette porte.
 3. Séparer la préparation et l'envoi en deux étapes ordonnées, puis demander la soumission suivante pendant l'envoi de la courante.
 4. Généraliser la préparation parallèle seulement aux opérations locales dont l'analyse d'alias prouve l'indépendance ; ne jamais paralléliser tout `run_deferred` avec un `Batch` privé par fils.
 5. Réutiliser les upload buffers et sortir la destruction des objets retirés des chemins chauds.

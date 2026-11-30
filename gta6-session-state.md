@@ -2,7 +2,7 @@
 
 ## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, vraie 4K, sans baisse de qualité). Autonomie totale.
 
-## main @ d151171 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures) et `d151171` (pipeline mesh vers cible entière)
+## main @ 0054b21 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures), `d151171` (pipeline mesh vers cible entière) et `0054b21` (préparation parallèle sûre + README public)
 - a220afb feat: shared journal read + the title's real 2560x1440 grid · a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
 - Portes fraîches du 30/11 sur le travail non commité : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **284 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs a d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
@@ -242,7 +242,11 @@
    clippy diagnostics `-D warnings` et `cargo check --release` sans diagnostics sont verts**. Le même lot corrige la course de
    `GTA6_JOURNAL_WROTE_FAST` : une nouvelle demande write-watch publie son drapeau puis attend les copies
    entrées pendant l'inactivité ; une copie arrivée après publication passe par le verrou du journal. Deux
-   tests de synchronisation couvrent les deux sens. **Mesure en jeu pas encore rendue ; aucun défaut activé.**
+   tests de synchronisation couvrent les deux sens. **Paire r66 exécutée puis rejetée** : mêmes binaire et réglages,
+   mais 22 et 27 lectures tenues seulement, capture de gameplay d'un côté et crédits de l'autre, et nouvelle panne
+   identique du titre à 4 min 24 s et 4 min 51 s. Les médianes brutes 474,6 et 500,5 ms ne sont pas comparables.
+   Le chemin ON a bien traité environ 18 groupes, 171 fills, 0,8 Mo en 0,74-0,89 ms par image : cela prouve
+   l'exécution, pas un gain. **Le levier reste désactivé ; une scène appariée est requise avant de le rejuger.**
 7. **Foxhound : comparaison faite, pas une preuve locale.** Le dépôt `readmet3xt-lab/foxhound` dit que les huit fils
    de traduction sont largement inactifs et que son fil de soumission prend 32-37 ms sur son RTX 4070 SUPER ; sa
    prochaine piste est une soumission en deux étapes ordonnées, la suivante étant demandée pendant l'envoi de la
@@ -257,8 +261,14 @@
 8. **Entrée scriptée : préflights r62 et r64 invalides, tous deux restés à 10-12 draws/frame sur l'écran-titre.**
    Un pad hôte apparu en course supprimait le pad clavier de secours. Le parcours scripté le conserve maintenant
    même avec un pad hôte, et chaque slot XInput journalise une fois son acceptation ou son refus avec type, flags
-   et boutons. Test pur vert. **Nouveau préflight requis avant toute paire fills/descripteurs ; exiger
-   `draws/frame > 2 000`, sinon aucun chiffre de performance.**
+   et boutons. Test pur vert. **Préflight r65 rendu le 30/11** (`20261130-012552-preflight-input-fill-r65`,
+   diagnostic `bafef2da…`, réglages `558c63ca…`, 150 s) : slot 0 accepté à 15 s alors que le titre n'avait
+   initialement aucun pad ; les touches ont quand même fait charger puis entrer dans la scène. Capture à 120 s =
+   chargement, 5 draws ; capture à 145 s = **jeu tenu, 2 820 draws**, fenêtre réellement au premier plan, image
+   rendue. Aucun nouveau crash ajouté au journal copié. **La porte d'entrée est donc levée**, mais ce préflight
+   ne mesure pas un gain et ne prouve pas 15 fps. La paire fills/descripteurs reste à juger séparément : r65 lève
+   la porte d'entrée, mais r66 échoue ensuite sur l'appariement de scène et sur une panne du titre présente des
+   deux côtés.
 9. **README public refondu le 30/11 comme document d'état, pas comme archive de courses.** Il annonce
    clairement l'objectif manqué, la référence r59, la différence entre 4K de sortie et passes internes non
    auditées, les options adoptées/refusées/non mesurées, la construction d'un clone neuf et l'absence du jeu
