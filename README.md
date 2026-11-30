@@ -1,4 +1,4 @@
-# GTA VI — portage expérimental Xbox Series X vers Windows, raconté par moi
+# GTA VI — portage expérimental Xbox Series X vers Windows
 
 **État documenté au 30 novembre 2026.** Je dépose ici mon moteur, mes outils de construction et de mesure, et mes documents de travail. Je ne distribue pas le jeu Xbox.
 
@@ -6,7 +6,7 @@ Je fais démarrer le titre, il affiche ses menus et il rend en jeu. **Je n'ai pa
 
 Mon projet est expérimental, sans lien avec Rockstar Games, Take-Two ou Microsoft. Ce n'est ni un produit officiel ni un jeu fini.
 
-## 1. Ce que je dépose et d'où viennent les fichiers
+## 1. Contenu et provenance
 
 Dans ce dépôt public, je mets :
 
@@ -22,7 +22,7 @@ La copie dont je me sers pour les mesures du 29 novembre contient **119 fichiers
 
 Je ne travaille que depuis `content\Game`. Je n'intègre aucun autre repack et aucune donnée de GTA V.
 
-## 2. Où en est mon moteur
+## 2. État du moteur
 
 Je charge le titre Xbox sous Windows et je traduis son chemin d'exécution vers Direct3D 12 :
 
@@ -36,7 +36,7 @@ Je charge le titre Xbox sous Windows et je traduis son chemin d'exécution vers 
 
 Pour jouer, je sors en **Direct3D 12 de Windows**. Les outils Vulkan de mon runtime natif me servent à chercher et à valider : ce n'est pas eux que je joue. Je ne propose aucune sortie OpenGL ni DX11.
 
-### 2.1 Ce que j'ai prouvé
+### 2.1 Ce qui est prouvé
 
 - Le paquet de jeu que j'utilise charge tous ses imports, sans aucun manquant.
 - Le titre démarre et je rends des scènes de gameplay.
@@ -45,7 +45,7 @@ Pour jouer, je sors en **Direct3D 12 de Windows**. Les outils Vulkan de mon runt
 - J'ai contrôlé sur mon installation préparée le lancement direct de `GTA6.exe`, le plein écran, l'icône et l'absence de console visible.
 - J'ai retenu plusieurs optimisations après comparaison appariée, sans baisse de qualité visible sur mes captures.
 
-### 2.2 Ce qui me manque encore
+### 2.2 Ce qui reste incomplet
 
 - Mes performances en jeu restent très loin de 15 FPS.
 - **Ma porte A/A échoue encore.** Sur la paire du 30 novembre — deux courses de 320 s du même binaire, mêmes réglages, même graine de sauvegarde, cache chaud — je suis entré en jeu à la présentation **2 116** d'un côté et **1 536** de l'autre, soit **580 présentations d'écart**, et mes quatre captures prises au même décalage donnent des images différentes. Mon script d'entrées se règle encore sur des numéros de présentation absolus. Tant que ma porte ne rend pas un différentiel nul, je n'interprète aucun A/B.
@@ -62,7 +62,7 @@ Pour jouer, je sors en **Direct3D 12 de Windows**. Les outils Vulkan de mon runt
 
 ## 3. Construire
 
-### 3.1 Ce dont j'ai besoin
+### 3.1 Prérequis
 
 - Windows 11 x64, que j'ai testé ; Windows 10 demande un runtime Direct3D 12 à jour et me reste à valider ;
 - un CPU compatible AVX2 et une carte Direct3D 12 qui sait faire le modèle de shaders 6.6 et les shaders de maillage, dont le monde a besoin ;
@@ -73,7 +73,7 @@ Pour jouer, je sors en **Direct3D 12 de Windows**. Les outils Vulkan de mon runt
 
 Ma machine de référence est un Ryzen 5 3600, 64 Go de RAM et une RTX 2060 12 Go. Je ne te garantis pas que ce soit un minimum : le titre consomme beaucoup de mémoire et je n'ai pas encore extrapolé mes mesures à d'autres cartes.
 
-### 3.2 Mon moteur Rust seul
+### 3.2 Moteur Rust seul
 
 Un clone du dépôt me suffit pour compiler et tester le moteur, sans aucun fichier de jeu :
 
@@ -100,7 +100,7 @@ cargo check --locked -p gta6 --release
 
 Mes tests graphiques peuvent passer par WARP de Windows. Je les joue un par un, parce que leur parallélisation m'a déjà fait planter WARP de façon intermittente.
 
-### 3.3 Mon runtime natif et mon launcher
+### 3.3 Runtime natif et launcher
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File sdk/Tools/Build/build_runtime.ps1
@@ -146,7 +146,7 @@ Mon cache ne contient que des données dérivées : je peux le supprimer pour fo
 
 `Launcher.exe` me sert à compiler, choisir mon paquet source, préparer une installation, écrire sa configuration, créer son raccourci et faire la maintenance. **Mon launcher ne lance pas le jeu.** Mon raccourci de jeu vise directement `GTA6.exe`.
 
-## 5. Régler et diagnostiquer
+## 5. Configuration et diagnostic
 
 Je pars en plein écran. `GTA6_FULLSCREEN=0` m'ouvre une fenêtre de diagnostic. Les valeurs que je pose dans `apply_play_defaults` ne remplacent jamais une variable que j'ai déjà définie moi-même.
 
@@ -164,7 +164,7 @@ Je pars en plein écran. `GTA6_FULLSCREEN=0` m'ouvre une fenêtre de diagnostic.
 
 `GTA6_RT_SCALE=1` reste mon défaut de qualité. Le titre demande et reçoit des cibles 4K, mais une fenêtre demandée en 3840×2160 ne prouve pas une présentation physique 4K : je dois encore vérifier séparément le mode de mon moniteur et la taille réelle de ma chaîne d'échange. Je n'ai pas encore audité chaque passe interne en 4K et je ne déclare aucun pixel identique à celui du titre Xbox.
 
-### 5.2 Mes optimisations et mes leviers de mesure
+### 5.2 Optimisations et leviers de mesure
 
 | Variable | État au 30 novembre |
 | --- | --- |
@@ -194,7 +194,7 @@ Je tire les gains de ce tableau de courses différentes. **Je ne les additionne 
 
 Je traduis les barrières améliorées du titre en barrières UAV globales, mais je ne leur ai mesuré que **0,73 ms par image** dans la fin de ma course r24, pour les listes sans pipeline : les supprimer pour gagner du temps ne serait pas un correctif que je m'autorise. Je laisse le constructeur BVH du titre éteint : r24 refuse des centaines de ses envois par image, pendant que mes programmes de ray tracing parcourent des structures non construites. C'est une limite de correction et de stabilité, pas un interrupteur de performance.
 
-### 5.3 Profiler
+### 5.3 Profilage
 
 Avec ma compilation `diagnostics`, je règle surtout :
 
@@ -207,9 +207,9 @@ Ma compilation de diagnostic émet mes compteurs de copies, de textures, de lect
 
 Mes compteurs encore manquants sont notamment les pipelines créés par image, les entrées-sorties disque et les défauts de page durs par image.
 
-## 6. Mes performances
+## 6. Performances
 
-### 6.1 Ma dernière référence valide
+### 6.1 Dernière référence valide
 
 Course tenue du 29 novembre, que j'appelle **r59**, sur ma RTX 2060. C'est une référence d'image en scène soutenue, **pas une preuve de sortie physique 4K** : ma source présentée était 3840×2160, mais j'ai ajusté ma fenêtre et ma chaîne d'échange à 1920×1080, le mode rapporté au titre était 1920×1080, et mes deux captures font 1920×1080.
 
@@ -229,7 +229,7 @@ Ces valeurs ne décrivent pas mon correctif du 30 novembre, que je n'ai pas enco
 
 Mon coût restant se partage entre ma préparation CPU, mes listes dominantes sur la carte, mes mouvements de mémoire et mes attentes. Je fais déjà se chevaucher le CPU et la carte : mon image n'est pas la simple somme des lignes de ce tableau. Je travaille surtout la préparation ordonnée et la réduction du trafic mémoire, pas le volume brut du bus PCIe.
 
-### 6.2 Ce que j'ai déjà clos
+### 6.2 Résultats déjà clos
 
 - Mon plancher de résolution dynamique (`GTA6_RENDER_SCALE`) ne me rapporte rien sur cette machine.
 - `GTA6_RT_SCALE=2` améliore mon image mais dégrade visiblement la géométrie fine et les cheveux : je ne le retiens pas.
@@ -237,7 +237,7 @@ Mon coût restant se partage entre ma préparation CPU, mes listes dominantes su
 - J'ai bien vu, dans mon anatomie de course, qu'on peut réduire le nombre de rafraîchissements redemandés ; les leviers que j'ai testés ne m'ont donné aucun gain total utile.
 - Je ne comblerai pas l'écart entre 283,9 ms et 67 ms par mes seules copies et ma seule présentation.
 
-### 6.3 Ce que me coûte une lecture d'horloge (mesuré le 30 novembre)
+### 6.3 Le prix d'une lecture d'horloge (mesuré le 30 novembre)
 
 Jusqu'au 30 novembre, chacune de mes dix portes d'horloge comptait ses lectures et écrivait une ligne de journal toutes les 10 000. Aucune de mes compilations n'y échappait, **pas même ma version livrée**, qui payait ce prix sans jamais relire son journal. Avant de couper, j'ai voulu le prix : je l'ai mesuré avec mon banc ignoré `the_price_of_one_clock_read` (profil `diag`, même machine, rejoué trois fois).
 
@@ -262,7 +262,7 @@ Ce que j'en ai fait : le recensement se demande maintenant avec `GTA6_CLOCK_CENS
 
 Mon détail chronologique, mes anciennes courses et mes mesures invalidées vivent dans [gta6-session-state.md](gta6-session-state.md). Ce README ne me sert pas de registre de toutes mes courses.
 
-## 7. Mesurer sans me tromper
+## 7. Mesurer sans se tromper
 
 Mon instrument de référence est [cache/perf-test/run-direct-diag.ps1](cache/perf-test/run-direct-diag.ps1). Il refuse deux sessions `GTA6` simultanées et enregistre mon `summary.json`, mes échantillons, mes journaux, mon environnement, mes empreintes de binaire et de réglages, l'état de ma fenêtre et mes captures.
 
@@ -290,7 +290,7 @@ Mes règles pour une comparaison appariée :
 
 Mes JSON gardent l'empreinte de mes réglages, l'empreinte du binaire mesuré, ma scène et ma caméra, la date, mon commit source, mon dictionnaire `environment` et le sort de mes captures. Un compteur qui bouge sans scène et environnement identiques ne m'est pas un résultat d'optimisation.
 
-## 8. Vérification de mon correctif du 30 novembre
+## 8. Vérification du correctif du 30 novembre
 
 Contrôles rejoués le 30 novembre après avoir retiré le clone de mes étapes différées :
 
@@ -336,7 +336,7 @@ Mes tests couvrent notamment :
 
 Mon test de retrait groupé supposait d'abord que mon allocateur rembobine son curseur. Je l'ai corrigé pour vérifier les emplacements libérés et l'absence de double crédit : mon allocateur ne rembobine pas et ne joint pas une plage libre de part et d'autre de la fin de son anneau.
 
-### 8.1 Mon module d'horloge, contrôles du 30 novembre
+### 8.1 Module d'horloge, contrôles du 30 novembre
 
 Après avoir rendu mon recensement optionnel et écrit son banc de prix :
 
@@ -351,7 +351,7 @@ Ma **porte A/A du 30 novembre** a joué deux courses de 320 s du même binaire d
 
 Mes journaux de ces deux courses me donnent aussi la charge réelle de mon recensement : **3 684 296 787 lectures** comptées et **368 430 lignes** d'un côté, **4 303 767 714 lectures** et **430 377 lignes** de l'autre, pour **156 790 354** et **181 454 835 octets** de sortie standard d'erreur. Le cumul de temps de processeur que mon script de course relève sur ces deux courses va de **1 897,8** à **2 027,0 secondes**.
 
-## 9. La suite, dans l'ordre
+## 9. Suite du travail
 
 1. ~~Valider en jeu mon correctif d'entrée scriptée avec une course de contrôle au-dessus de 2 000 dessins.~~ **Fait le 30/11 (r65)** : manette Windows acceptée, touches efficaces, scène capturée à 2 820 dessins.
 2. **Décision que j'ai prise le 30 novembre : le déterminisme d'abord, la livraison ensuite.** J'ancre mon script d'entrées sur mon entrée en jeu détectée, comme je l'ai déjà fait pour ma capture exacte (§8.1), puis je rejoue ma porte A/A jusqu'à un **différentiel nul**. Tant que ce nul me manque, je n'interprète aucun A/B et je ne déclare aucun gain.
