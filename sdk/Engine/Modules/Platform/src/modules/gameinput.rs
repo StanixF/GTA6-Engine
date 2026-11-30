@@ -1345,12 +1345,36 @@ mod host {
     fn frame_scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<Vec<(u64, u8, u64)>> =
             LazyLock::new(|| frame_script(&std::env::var("GTA6_KEYS_FRAMES").unwrap_or_default()));
+        let entry = gta6_graphics::queue::play_entry();
+        let stop = stop_at_entry();
+        say_cut(entry, stop, &SCRIPT);
         absolute_keys(
             gta6_graphics::queue::presented_frames(),
-            gta6_graphics::queue::play_entry(),
-            stop_at_entry(),
+            entry,
+            stop,
             &SCRIPT,
         )
+    }
+
+    /// Says once, in the log a course is judged from, that the entry cut took
+    /// work: which presentation counted as the entry and how many scheduled
+    /// presses it silences. A cut that only exists in the code is invisible in
+    /// the evidence, and a gate that cannot see its own door cannot be trusted.
+    fn say_cut(entry: Option<u64>, stop: bool, list: &[(u64, u8, u64)]) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static SAID: AtomicBool = AtomicBool::new(false);
+        let Some(entry) = entry else { return };
+        if !stop || SAID.load(Ordering::Relaxed) {
+            return;
+        }
+        SAID.store(true, Ordering::Relaxed);
+        let dropped = list.iter().filter(|&&(at, _, _)| at >= entry).count();
+        tracing::info!(
+            entry,
+            dropped,
+            scheduled = list.len(),
+            "input script cut at the play entry; later absolute presses are not pressed"
+        );
     }
 
     /// The keys an absolute script holds on presentation `now`, after the entry
