@@ -422,13 +422,9 @@ impl Hub {
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys())
         };
-        let events = self.state().poll(
-            &self.devices,
-            pads,
-            keys,
-            std::env::var_os("GTA6_KEYS").is_some()
-                || std::env::var_os("GTA6_KEYS_FRAMES").is_some(),
-        );
+        let events = self
+            .state()
+            .poll(&self.devices, pads, keys, script_requested());
         self.deliver(events);
     }
 
@@ -1098,6 +1094,26 @@ pub(crate) fn module() -> HleModule {
     }
 }
 
+/// Whether any course script asks for presses, so a scripted course keeps its
+/// keyboard stand-in beside a real pad. Four doors now schedule presses — the
+/// two absolute ones and the two anchored on the play entry — and a poll that
+/// only knew the first two would drop the fallback pad mid-course on a machine
+/// where a controller is plugged in. Read once: the environment is fixed for the
+/// life of a course.
+fn script_requested() -> bool {
+    static ON: LazyLock<bool> = LazyLock::new(|| {
+        [
+            "GTA6_KEYS",
+            "GTA6_KEYS_FRAMES",
+            "GTA6_KEYS_STOP_AT_ENTRY",
+            "GTA6_KEYS_AFTER_ENTRY",
+        ]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()))
+    });
+    *ON
+}
+
 /// Host input: XInput pads, the keyboard while our process has focus.
 #[cfg(windows)]
 mod host {
@@ -1282,14 +1298,30 @@ mod host {
     /// course on the same images even when frame duration changes between builds.
     /// Both scripts may be used together; their keys are the union.
     ///
+    /// A frame script written against absolute ordinals cannot make two courses
+    /// comparable, though: play begins whenever the load finishes, and the 30/11
+    /// gate measured that 580 presentations apart. Presses after that moment then
+    /// land at different relative times in each course, which is exactly the drift
+    /// the gate is meant to refuse. Two entry-anchored doors fix it, and both need
+    /// the play entry that `GTA6_CAPTURE_ENTRY_DRAWS` already detects:
+    ///
+    /// * `GTA6_KEYS_STOP_AT_ENTRY=1` drops every `GTA6_KEYS_FRAMES` press at or
+    ///   after the entry, so the menu-crossing loop cannot touch the scene once
+    ///   play has begun. A course that only needs to reach play uses this alone:
+    ///   both sides then hold no key at all after the same scene state.
+    /// * `GTA6_KEYS_AFTER_ENTRY=<offset>:<key>[:<hold frames>],...` presses
+    ///   relative to the entry, the way exact captures already do. Nothing from
+    ///   it fires before the entry is seen.
+    ///
     /// Read in every build, not only diagnostics ones: without it the installed
     /// game cannot be walked through its start screen by a measured course, and
     /// the numbers would only ever describe a build nobody plays. Nothing is
-    /// invented while both scripts are unset — the lists are empty and both callers
+    /// invented while all four scripts are unset — the lists are empty and both callers
     /// add no button and no key.
     fn scripted() -> Vec<u8> {
         let mut keys = time_scripted();
         keys.extend(frame_scripted());
+        keys.extend(after_entry_scripted());
         keys.sort_unstable();
         keys.dedup();
         keys
@@ -1313,12 +1345,64 @@ mod host {
     fn frame_scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<Vec<(u64, u8, u64)>> =
             LazyLock::new(|| frame_script(&std::env::var("GTA6_KEYS_FRAMES").unwrap_or_default()));
-        let now = gta6_graphics::queue::presented_frames();
-        SCRIPT
-            .iter()
+        absolute_keys(
+            gta6_graphics::queue::presented_frames(),
+            gta6_graphics::queue::play_entry(),
+            stop_at_entry(),
+            &SCRIPT,
+        )
+    }
+
+    /// The keys an absolute script holds on presentation `now`, after the entry
+    /// cut. Kept apart from the environment so a test can play two courses that
+    /// reach play at different ordinals and compare what each one holds.
+    fn absolute_keys(now: u64, entry: Option<u64>, stop: bool, list: &[(u64, u8, u64)]) -> Vec<u8> {
+        list.iter()
+            .filter(|&&(at, _, _)| keeps(at, stop, entry))
             .filter(|&&(at, _, hold)| (at..at + hold.max(1)).contains(&now))
             .map(|&(_, vk, _)| vk)
             .collect()
+    }
+
+    /// Whether a press scheduled for presentation `at` may still fire once the
+    /// course asked for the entry cut. With no entry seen the course is still in
+    /// its menus, so every press is allowed; after one, a press whose ordinal
+    /// falls inside play is dropped. That is the whole point: two courses that
+    /// reach play 580 presentations apart then hold the same (empty) key set for
+    /// the same scene state, instead of pressing Enter at different points of
+    /// their walk.
+    fn keeps(at: u64, stop: bool, entry: Option<u64>) -> bool {
+        !stop || entry.is_none_or(|e| at < e)
+    }
+
+    fn stop_at_entry() -> bool {
+        static ON: LazyLock<bool> =
+            LazyLock::new(|| std::env::var_os("GTA6_KEYS_STOP_AT_ENTRY").is_some_and(|v| v == "1"));
+        *ON
+    }
+
+    /// Presses written against the play entry: `GTA6_KEYS_AFTER_ENTRY` uses the
+    /// same grammar as `GTA6_KEYS_FRAMES`, counted from the entry instead of from
+    /// process start.
+    fn after_entry_scripted() -> Vec<u8> {
+        static SCRIPT: LazyLock<Vec<(u64, u8, u64)>> = LazyLock::new(|| {
+            frame_script(&std::env::var("GTA6_KEYS_AFTER_ENTRY").unwrap_or_default())
+        });
+        anchored_keys(
+            gta6_graphics::queue::presented_frames(),
+            gta6_graphics::queue::play_entry(),
+            &SCRIPT,
+        )
+    }
+
+    /// Keys of an entry-anchored list on presentation `now`. The origin is the
+    /// play entry instead of process start, so the same offsets describe the
+    /// same point of the walk in every course; nothing fires before an entry.
+    fn anchored_keys(now: u64, entry: Option<u64>, list: &[(u64, u8, u64)]) -> Vec<u8> {
+        let Some(entry) = entry else {
+            return Vec::new();
+        };
+        absolute_keys(now.saturating_sub(entry), None, false, list)
     }
 
     /// Parse one `GTA6_KEYS` list into (when, virtual key, how long) entries.
@@ -1494,6 +1578,68 @@ mod host {
             vec![(10, 0x0D, 3), (20, b'X', 1)]
         );
         assert!(frame_script("").is_empty());
+    }
+
+    /// The two courses of the 30/11 gate reached play at presentation 1 536 and
+    /// 2 116. Their Enter loop was written in absolute ordinals, so it kept
+    /// pressing inside play at points 580 presentations apart. The entry cut has
+    /// to leave both courses holding nothing after their own entry, while the
+    /// presses that walk the menu still fire.
+    #[test]
+    fn the_entry_cut_stops_absolute_presses_at_play_but_not_before() {
+        let loop_ = frame_script("100:Enter,300:Enter,1500:Enter,1700:Enter,2100:Enter");
+        for entry in [1536, 2116] {
+            for offset in 1..400 {
+                assert!(
+                    absolute_keys(entry + offset, Some(entry), true, &loop_).is_empty(),
+                    "a press survived the cut {offset} presentations after entry {entry}"
+                );
+            }
+        }
+        // Before the entry the same list still walks the menu.
+        assert_eq!(
+            absolute_keys(1500, Some(2116), true, &loop_),
+            vec![b'\x0d'],
+            "the cut must not silence the menu-crossing press"
+        );
+        // And with no entry seen yet (still loading) nothing is cut at all.
+        assert_eq!(absolute_keys(2100, None, true, &loop_), vec![b'\x0d']);
+        // Without the door the two courses disagree at the same point of their
+        // own walk, which is the drift the gate refuses: 164 presentations after
+        // entry, course A is still being pressed by the menu loop and course B is
+        // not being pressed at all.
+        assert_eq!(
+            absolute_keys(1536 + 164, Some(1536), false, &loop_),
+            vec![b'\x0d'],
+            "the loop still presses inside play at 1700 while the door is off"
+        );
+        assert!(
+            absolute_keys(2116 + 164, Some(2116), false, &loop_).is_empty(),
+            "and the other course gets nothing at 2280"
+        );
+    }
+
+    /// An entry-anchored script describes the walk, not the clock: the same
+    /// offsets have to fire for both courses however far apart their entries are.
+    #[test]
+    fn entry_anchored_presses_fire_at_the_same_point_of_either_walk() {
+        let walk = frame_script("20:W:10");
+        for entry in [1536, 2116] {
+            assert!(anchored_keys(entry + 19, Some(entry), &walk).is_empty());
+            for offset in 20..30 {
+                assert_eq!(
+                    anchored_keys(entry + offset, Some(entry), &walk),
+                    vec![b'W'],
+                    "offset {offset} of the walk"
+                );
+            }
+            assert!(anchored_keys(entry + 30, Some(entry), &walk).is_empty());
+        }
+        // Nothing of an anchored script can fire before play is seen.
+        assert!(anchored_keys(40, None, &walk).is_empty());
+        // A course that somehow reads a presentation before its own entry is
+        // clamped to the start of its walk instead of pressing forever.
+        assert!(anchored_keys(100, Some(2116), &walk).is_empty());
     }
 }
 

@@ -55,9 +55,13 @@ function Invoke-Run([string]$Label, [string]$DataDir, [string]$CacheDir, [switch
         MinimumDraws = 2000
         # Le menu attend un input ; sans lui la course reste sur l'ecran
         # d'attente pour toujours. Les memes pressions tombent sur les memes
-        # presentations dans les deux courses (script par numero d'image).
+        # presentations dans les deux courses (script par numero d'image),
+        # mais elles ne tombent pas au meme moment DU JEU : l'entree en jeu a
+        # varie de 580 presentations le 30/11. GTA6_KEYS_STOP_AT_ENTRY coupe la
+        # boucle absolue des l'entree detectee, sinon chaque course continue a
+        # presser Entree a un point different de sa marche et les scenes divergent.
         KeysFrames = ($EnterPresses -join ',')
-        Variables = @($Variables)
+        Variables = @($Variables) + @('GTA6_KEYS_STOP_AT_ENTRY=1')
     }
     if ($Capture) {
         $harnessArgs.ExactCapture = $true
