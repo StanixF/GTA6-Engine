@@ -270,7 +270,15 @@
    0 lecture tenue à 2 000 draws, deux captures réussies mais sur les réglages de sous-titres puis de
    luminosité. Aucune nouvelle panne observée et aucun processus restant ; le JSON ne fournit pas de
    code de sortie exploitable. **Pas de gameplay validé, pas de gain validé, et aucune attribution de
-   l'échec d'entrée au correctif sans preuve.**
+   l'échec d'entrée au correctif sans preuve.** Le harnais possède maintenant `-RequireGameplayAfter`
+   et `-MinimumDraws` : il lit les relevés en direct, capture à l'échéance, arrête la course et échoue
+   après avoir sauvegardé `summary.json` si la porte n'est pas franchie. `pair-summary.py` affiche ce
+   verdict. Syntaxe PowerShell validée ; détecteur rejoué hors jeu sur r67 (34 draws, rejet) et r65
+   (6 277 draws, acceptation), et rendu du verdict FAIL vérifié. Essai de bout en bout avec un faux
+   moteur dans `20261130-022836-gate-selftest-022836` : arrêt à 2,2 s, capture tentée, verdict FAIL,
+   maximum 12 draws et processus faux arrêté. Le faux moteur à 2 500 draws dans
+   `20261130-022940-gate-pass-selftest-022940` obtient PASS et va jusqu'à la durée demandée, sans
+   arrêt prématuré. Aucun jeu lancé.
 8. **Entrée scriptée : préflights r62 et r64 invalides, tous deux restés à 10-12 draws/frame sur l'écran-titre.**
    Un pad hôte apparu en course supprimait le pad clavier de secours. Le parcours scripté le conserve maintenant
    même avec un pad hôte, et chaque slot XInput journalise une fois son acceptation ou son refus avec type, flags

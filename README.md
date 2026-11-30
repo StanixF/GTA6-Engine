@@ -235,11 +235,11 @@ Le script déduit désormais la racine du dépôt de sa propre position et accep
 $env:CARGO_TARGET_DIR = Join-Path (Get-Location) 'sdk\Build\rust-diag'
 cargo build --locked --profile diag --features diagnostics --manifest-path sdk/Engine/Cargo.toml -p gta6
 powershell -ExecutionPolicy Bypass -File cache/perf-test/run-direct-diag.ps1 `
-  -Seconds 360 -Label preflight -GameDir 'chemin\vers\content\Game' `
-  -DataDir 'chemin\vers\sauvegardes' -CaptureAt 120,145
+  -Seconds 180 -RequireGameplayAfter 150 -Label preflight -GameDir 'chemin\vers\content\Game' `
+  -DataDir 'chemin\vers\sauvegardes'
 ```
 
-Un préflight est un contrôle d'entrée en jeu, pas une mesure de performance. Avant une course longue, vérifier que la scène est réellement posée et que les relevés dépassent environ **2 000 draws/frame**. Une course restée sur l'écran-titre est invalide, même si elle a duré plusieurs minutes.
+Un préflight est un contrôle d'entrée en jeu, pas une mesure de performance. `-RequireGameplayAfter` surveille les relevés réels et arrête la course à l'échéance si aucun n'atteint `-MinimumDraws` (2 000 par défaut) ; une capture est alors tentée, le verdict est gravé dans `summary.json`, et le script échoue après avoir sauvegardé les preuves. Sans cette option, la durée demandée reste inchangée. Avant une course longue, vérifier que la scène est réellement posée et que les relevés dépassent environ **2 000 draws/frame**. Une course restée sur l'écran-titre est invalide, même si elle a duré plusieurs minutes.
 
 Règles d'un A/B :
 
@@ -264,6 +264,7 @@ Contrôles rejoués le 30 novembre après la suppression du clone des étapes di
 | Clippy avec diagnostics et avertements refusés | Réussi |
 | `cargo check --release` sans diagnostics | Réussi |
 | Build du profil diagnostic avec diagnostics | Réussi |
+| Garde-fou gameplay du harnais | Syntaxe PowerShell valide ; détecteur vérifié sur r67 (34 draws, rejet) et r65 (6 277 draws, acceptation) ; avec un faux moteur, arrêt automatique/capture/FAIL à 2,2 s et PASS sans arrêt prématuré à 2 500 draws |
 
 Le workspace complet n'a pas été rejoué. Le préflight r65 a confirmé l'entrée en jeu malgré un pad hôte, avec une capture à 2 820 draws ; il ne constitue pas un A/B de performance. La paire r66 a bien activé le parallélisme, mais ses captures montrent des scènes différentes et les deux côtés ont produit une nouvelle panne identique du titre ; ses médianes ne sont donc pas comparables.
 

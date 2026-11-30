@@ -45,6 +45,13 @@ def report(folder, floor):
     print('    captures :', ', '.join(
         f"{c['seconds']}s {'OK' if c['success'] else 'RATE (' + (c['failure'] or '?')[:28] + ')'}"
         for c in sm['captures']) or 'aucune')
+    gate = sm.get('gameplayCheck')
+    if gate and gate['requireAfterSeconds']:
+        first = gate['firstQualifiedSecond']
+        print(f"    porte gameplay : {'PASS' if gate['passed'] else 'FAIL'} "
+              f"à {gate['requireAfterSeconds']}s, seuil {gate['minimumDraws']} draws, "
+              f"première lecture {first if first is not None else 'aucune'}, "
+              f"maximum {gate['observedMaxDraws']}, arrêt {gate['stopReason']}")
     if not held:
         print('    AUCUNE lecture en jeu au seuil - chiffre inutilisable')
         return

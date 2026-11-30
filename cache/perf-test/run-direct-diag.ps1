@@ -12,11 +12,22 @@ param(
     [string]$DataDir = '',
     [string]$GameDir = '',
     [string]$Engine = '',
-    [int[]]$CaptureAt = @()
+    [int[]]$CaptureAt = @(),
+    [int]$RequireGameplayAfter = 0,
+    [int]$MinimumDraws = 2000
 )
 
 $ErrorActionPreference = 'Stop'
 $CaptureAt = @($CaptureAt | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { [int]$_ })
+if ($RequireGameplayAfter -lt 0 -or $RequireGameplayAfter -gt $Seconds) {
+    throw 'RequireGameplayAfter must be between zero and Seconds.'
+}
+if ($MinimumDraws -le 0) {
+    throw 'MinimumDraws must be positive.'
+}
+if ($RequireGameplayAfter -gt 0) {
+    $CaptureAt = @($CaptureAt + $RequireGameplayAfter | Sort-Object -Unique)
+}
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
 $gameDir = if ($GameDir) { $GameDir } else { Join-Path $root 'content\Game' }
@@ -157,6 +168,10 @@ $p = Start-Process -FilePath $engine -WorkingDirectory $root `
     -RedirectStandardOutput $stdout -RedirectStandardError $stderr -RedirectStandardInput $stdin -PassThru
 $samples = [System.Collections.Generic.List[object]]::new()
 $window = $null
+$stopReason = ''
+$firstGameplaySecond = $null
+$liveMaxDraws = 0
+$fpsDrawPattern = '([\d.]+) fps, [\d.]+ ms/frame .*?(\d+) draws/frame, dropped (\d+)'
 
 try {
     while (((Get-Date) - $started).TotalSeconds -lt $Seconds) {
@@ -183,8 +198,25 @@ try {
             window = $window
             responding = if ($gp) { $gp.Responding } else { $null }
         })
-        if ($p.HasExited) { break }
+        if ($p.HasExited) {
+            $stopReason = 'process-exited'
+            break
+        }
         $elapsed = ((Get-Date) - $started).TotalSeconds
+        if (Test-Path -LiteralPath $stderr) {
+            foreach ($line in (Get-Content -LiteralPath $stderr -Tail 80)) {
+                $match = [regex]::Match($line, $fpsDrawPattern)
+                if (-not $match.Success) { continue }
+                $draws = [int]$match.Groups[2].Value
+                if ($draws -gt $liveMaxDraws) { $liveMaxDraws = $draws }
+                if ($draws -ge $MinimumDraws -and $null -eq $firstGameplaySecond) {
+                    $firstGameplaySecond = [Math]::Floor($elapsed)
+                }
+            }
+        }
+        if ($RequireGameplayAfter -gt 0 -and $elapsed -ge $RequireGameplayAfter -and $null -eq $firstGameplaySecond) {
+            $stopReason = 'gameplay-timeout'
+        }
         while ($captureIndex -lt $CaptureAt.Count -and $elapsed -ge $CaptureAt[$captureIndex]) {
             [int]$captureSecond = [int]$CaptureAt[$captureIndex]
             $captureFile = Join-Path $outDir ("screen-{0:000}s.png" -f $captureSecond)
@@ -229,8 +261,10 @@ try {
             }
             $captureIndex++
         }
+        if ($stopReason) { break }
         Start-Sleep -Seconds 2
     }
+    if (-not $stopReason) { $stopReason = 'duration-complete' }
 } finally {
     $p.Refresh()
     if (-not $p.HasExited) {
@@ -263,6 +297,13 @@ foreach ($file in @($stdout, $stderr)) {
         $displayLines += @($text | Where-Object { $_ -match 'display mode reported|title window fitted|viewport|fullscreen' } | ForEach-Object { [string]$_ })
     }
 }
+$maxDraws = $liveMaxDraws
+foreach ($line in $fpsLines) {
+    $match = [regex]::Match($line, $fpsDrawPattern)
+    if ($match.Success -and [int]$match.Groups[2].Value -gt $maxDraws) {
+        $maxDraws = [int]$match.Groups[2].Value
+    }
+}
 $environment = [ordered]@{}
 foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
     $environment[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -271,6 +312,14 @@ $summary = [ordered]@{
     label = $Label
     profile = [bool]$Profile
     requestedSeconds = $Seconds
+    gameplayCheck = [ordered]@{
+        requireAfterSeconds = $RequireGameplayAfter
+        minimumDraws = $MinimumDraws
+        firstQualifiedSecond = $firstGameplaySecond
+        observedMaxDraws = $maxDraws
+        passed = $(($RequireGameplayAfter -eq 0) -or ($null -ne $firstGameplaySecond))
+        stopReason = $stopReason
+    }
     startedUtc = $started.ToUniversalTime().ToString('o')
     endedUtc = (Get-Date).ToUniversalTime().ToString('o')
     engine = $engine
@@ -312,3 +361,12 @@ foreach ($line in ($fpsLines | Select-Object -Last 4)) { Write-Host $line }
 foreach ($line in ($pipelineLines | Select-Object -Last 4)) { Write-Host $line }
 foreach ($line in ($shaderLines | Select-Object -Last 2)) { Write-Host $line }
 foreach ($s in ($samples | Select-Object -Last 3)) { Write-Host ("t=" + $s.seconds + "s gpu=" + $s.gpu + " rss=" + $s.workingSetMB + "MB") }
+if ($RequireGameplayAfter -gt 0) {
+    Write-Host ("Gameplay gate: {0}; first qualified={1}; max draws={2}; stop={3}" -f `
+        $(if ($null -ne $firstGameplaySecond) { 'PASS' } else { 'FAIL' }), `
+        $(if ($null -eq $firstGameplaySecond) { 'none' } else { $firstGameplaySecond }), `
+        $maxDraws, $stopReason)
+    if ($null -eq $firstGameplaySecond) {
+        throw "No reading reached $MinimumDraws draws/frame within $RequireGameplayAfter seconds. Evidence saved in $outDir"
+    }
+}
