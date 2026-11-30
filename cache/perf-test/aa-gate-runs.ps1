@@ -1,0 +1,157 @@
+﻿# Porte A/A : prechauffage du cache partage, puis deux courses de 200 s du
+# MEME binaire diagnostic, MEME graine (copies neuves), MEME scene, cache
+# chaud partage, capture exacte RGBA aux MEMES numeros de presentation.
+# Verdict rendu par exact-gate.py : PASS exige zero octet different.
+param(
+    [string]$Engine = '',
+    [int]$Seconds = 200,
+    [int]$RequireGameplayAfter = 160,
+    # Ecarts a l'entree en jeu, pas des ordinaux absolus : le chargement varie
+    # de plusieurs minutes, donc l'entree tombe a un numero different d'une
+    # course a l'autre. Un [int[]] ici : une variable [string] transformerait la
+    # liste en « 10 60 120 180 » et le harness refuserait le typage.
+    [int[]]$CaptureOffsets = @(10, 60, 120, 180),
+    # Un cache deja chauffe peut etre rejoue au lieu de repartir d'un
+    # prechauffage de 200 s. Le dossier doit exister et contenir le resultat
+    # d'une course qualifiee en jeu.
+    [string]$BaseCache = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$seed = Join-Path $root 'cache\perf-test\saves-optiscaler-gameplay-preflight'
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$cache = if ($BaseCache) {
+    if ([System.IO.Path]::IsPathRooted($BaseCache)) { $BaseCache }
+    else { Join-Path $root $BaseCache }
+    # Un cache reuse vient d'une course qualifiee ; il n'est pas rechauffe.
+} else {
+    Join-Path $root "cache\perf-test\cache-aa-$stamp"
+}
+if (-not (Test-Path -LiteralPath $cache)) {
+    if (-not $BaseCache) { New-Item -ItemType Directory -Force -Path $cache | Out-Null }
+    else { throw "Cache a rejouer absent: $cache" }
+}
+$sceneId = "aa-$stamp"
+# Enter toutes les 200 presentations de 100 a 7000 : la premiere apres
+# l'arrivee au menu fait entrer en jeu. Pendant le chargement, les pressions
+# ne changent rien (prouve par menu-recon2).
+$EnterPresses = @(for ($n = 100; $n -le 7000; $n += 200) { "$n`:Enter" })
+
+$harness = Join-Path $PSScriptRoot 'run-direct-diag.ps1'
+function Invoke-Run([string]$Label, [string]$DataDir, [string]$CacheDir, [switch]$Capture) {
+    $harnessArgs = @{
+        Seconds = $Seconds
+        Label = $Label
+        SceneId = $sceneId
+        DataDir = $DataDir
+        CacheMode = 'warm'
+        CacheDir = $CacheDir
+        RequireGameplayAfter = $RequireGameplayAfter
+        MinimumDraws = 2000
+        # Le menu attend un input ; sans lui la course reste sur l'ecran
+        # d'attente pour toujours. Les memes pressions tombent sur les memes
+        # presentations dans les deux courses (script par numero d'image).
+        KeysFrames = ($EnterPresses -join ',')
+    }
+    if ($Capture) {
+        $harnessArgs.ExactCapture = $true
+        $harnessArgs.RelativeCapture = $true
+        $harnessArgs.CaptureFrames = @($CaptureOffsets)
+    }
+    & $harness @harnessArgs
+    if ($LASTEXITCODE -ne 0) { throw "$Label exited with code $LASTEXITCODE" }
+    $dir = Get-ChildItem -LiteralPath (Join-Path $root 'cache\perf-test') -Directory -Filter "*-$Label" |
+        Sort-Object Name | Select-Object -Last 1
+    return $dir.FullName
+}
+
+function Copy-Seed([string]$Name) {
+    $dest = Join-Path $root "cache\perf-test\saves-$Name-$stamp"
+    Copy-Item -LiteralPath $seed -Destination $dest -Recurse
+    return $dest
+}
+
+Write-Host "SCENE=$sceneId BASE_CACHE=$cache"
+
+# 1. Prechauffage en boucle : une course sans capture qui remplit le cache
+# partage. Le temps de chargement du titre varie bien plus que le reste
+# (46 s a plus de 200 s constates le meme jour) : on reessaie jusqu'a une
+# course qui PROUVE l'entree en jeu avant la limite, trois essais au plus.
+$qualified = $null
+if ($BaseCache) { Write-Host 'PRECHAUFFAGE_REJOU' }
+for ($attempt = 1; $attempt -le 3 -and -not $BaseCache -and -not $qualified; $attempt++) {
+    try {
+        $warmData = Copy-Seed "aa-warmup-$attempt"
+        $qualified = Invoke-Run "aa-warmup-$attempt" $warmData $cache
+    } catch {
+        Write-Host ("WARMUP_ATTEMPT_" + $attempt + "_FAILED: " +
+            ($_.Exception.Message -split "`r?`n")[0])
+        $qualified = $null
+    }
+}
+if (-not $qualified -and -not $BaseCache) { throw 'aucun prechauffage qualifie en trois essais' }
+
+# 2. Ecarts a l'entree en jeu, pas des ordinaux absolus : le chargement varie
+# de plusieurs minutes, donc l'entree tombe a un numero different d'une
+# course a l'autre. Le moteur detecte l'entree (draws/image au-dessus du
+# seuil) et capture entry+offset ; la porte compare les offsets.
+Write-Host ("WARMUP_DIR=" + $qualified)
+Write-Host ("CAPTURE_OFFSETS=" + ($CaptureOffsets -join ','))
+
+# 3. Les deux courses A/A, capture exacte relative a l'entree en jeu.
+#    Chacune part d'une COPIE du cache chaud : si les deux courses partageaient
+#    le meme dossier, la course B demarrerait avec ce que A y a ecrit, donc avec
+#    un Etat de depart different. Copy-Item conserve les dates, l'empreinte
+#    cache-before-run est donc comparable d'une course a l'autre.
+$cacheA = "$cache-a"
+$cacheB = "$cache-b"
+foreach ($pair in @(@($cache, $cacheA), @($cache, $cacheB))) {
+    if (Test-Path -LiteralPath $pair[1]) { Remove-Item -LiteralPath $pair[1] -Recurse -Force }
+    Copy-Item -LiteralPath $pair[0] -Destination $pair[1] -Recurse
+}
+Write-Host ("CACHE_A=" + $cacheA)
+Write-Host ("CACHE_B=" + $cacheB)
+$dirA = Invoke-Run 'aa-run-a' (Copy-Seed 'aa-a') $cacheA -Capture
+$dirB = Invoke-Run 'aa-run-b' (Copy-Seed 'aa-b') $cacheB -Capture
+
+# 4. Verifications par course : entree detectee dans le journal, lectures en
+# jeu en nombre suffisant, et draws au-dessus du seuil aux images capturees.
+foreach ($dir in @($dirA, $dirB)) {
+    $log = Join-Path $dir 'stderr.log'
+    # Le journal porte les sequences ANSI de tracing: 'frame' et '=' sont
+    # separes par du couleur, donc tout motif qui les colle echoue sur la
+    # ligne brute. Les lignes sont nettoyees avant toute lecture.
+    $lines = @(Get-Content -LiteralPath $log | ForEach-Object {
+        [regex]::Replace($_, '\x1b\[[0-9;]*m', '')
+    })
+    $frames = @{}
+    foreach ($line in $lines) {
+        if ($line -match '\| frame (\d+): ([\d.]+) ms, (\d+) draws;') {
+            $frames[[int]$Matches[1]] = [int]$Matches[3]
+        }
+    }
+    $entry = $null
+    foreach ($line in $lines) {
+        if ($line -match 'play entry seen.*frame=(\d+)') { $entry = [int]$Matches[1] }
+    }
+    if ($null -eq $entry) { throw "entree en jeu jamais detectee dans $dir" }
+    $inPlay = @($frames.Values | Where-Object { $_ -ge 2000 })
+    if ($inPlay.Count -lt 20) { throw "seulement $($inPlay.Count) lectures en jeu dans $dir" }
+    foreach ($offset in @($CaptureOffsets)) {
+        $n = $entry + [int]$offset
+        $draws = $frames[$n]
+        if ($null -eq $draws) { throw "frame $n (entree $entry + $offset) absente du journal de $dir" }
+        if ($draws -lt 2000) { throw "frame $n (entree $entry + $offset) n'etait pas en jeu dans $dir ($draws draws)" }
+    }
+    Write-Host ("IN_PLAY_CHECK_OK=" + (Split-Path $dir -Leaf) + " entry=$entry")
+}
+
+# 4. Porte visuelle zero tolerance.
+Write-Host '=== PORTE VISUELLE A/A ==='
+python (Join-Path $root 'cache\perf-test\exact-gate.py') $dirA $dirB --engine-must-match
+$gateExit = $LASTEXITCODE
+Write-Host ("GATE_EXIT=" + $gateExit)
+Write-Host "DIR_A=$dirA"
+Write-Host "DIR_B=$dirB"
+exit $gateExit

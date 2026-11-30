@@ -3,11 +3,16 @@
 # is what the installer copies; the launcher itself is the already built one
 # next to this source tree.
 param(
-    [ValidateSet('release')][string]$Configuration = 'release'
+    [ValidateSet('release')][string]$Configuration = 'release',
+    [string]$OptiScalerDirectory
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
+. (Join-Path $PSScriptRoot 'optiscaler.ps1')
 $root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+$optiscalerDefinition = Get-OptiScalerDefinition `
+    -SourcePath (Join-Path $PSScriptRoot 'optiscaler\source.json')
+$optiscalerArtifacts = @(Get-OptiScalerArtifactPaths -Definition $optiscalerDefinition)
 $toolchainFile = Join-Path $root 'sdk\rust-toolchain.toml'
 if (Test-Path -LiteralPath $toolchainFile -PathType Leaf) {
     $channel = [regex]::Match(
@@ -28,11 +33,15 @@ if (-not (Test-Path -LiteralPath $engine -PathType Leaf)) {
 
 Write-Host '[2/2] Stage the executables and manifest (no publish)'
 & (Join-Path $PSScriptRoot 'package.ps1') -Configuration $Configuration -NoPublish `
-    -RustExecutable $engine -NativeDirectory $root
+    -RustExecutable $engine -NativeDirectory $root -OptiScalerDirectory $OptiScalerDirectory
 if (-not $?) { throw 'Packaging failed.' }
 
 $staging = Join-Path $root "sdk\Build\package\$Configuration"
-foreach ($name in @('GTA6.exe', 'Launcher.exe', 'build-info.json')) {
+$required = @('GTA6.exe', 'Launcher.exe', 'build-info.json') + $optiscalerArtifacts + @(
+    'licenses\GPL-3.0.txt',
+    'licenses\MIT.txt'
+)
+foreach ($name in $required) {
     if (-not (Test-Path -LiteralPath (Join-Path $staging $name) -PathType Leaf)) {
         throw "Missing staged $name in $staging"
     }

@@ -19,6 +19,11 @@
 //! the destination is host memory, which is always there; such a fault
 //! goes on to the handlers after this one.
 
+//! A second mode (`GTA6_COPY_CHUNK=1`) copies a large range in 64 KiB
+//! pieces. A piece that meets a hole is finished through the kernel's
+//! sparse copy, then the next piece is tried in place. The old whole-copy
+//! mode remains available for reads that must report a hole to their caller.
+
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 #[cfg(target_arch = "x86_64")]
@@ -69,6 +74,72 @@ pub(crate) fn on() -> bool {
         }
         on
     })
+}
+
+/// Whether copies into host memory are attempted in 64 KiB pieces, with
+/// only a piece that meets a hole finished through the kernel
+/// (`GTA6_COPY_CHUNK=1`; off by default).
+pub(crate) fn chunked() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = cfg!(target_arch = "x86_64")
+            && std::env::var_os("GTA6_COPY_CHUNK").is_some_and(|v| v == "1");
+        if on {
+            install();
+            tracing::info!(
+                "copies of title memory into host buffers are tried in 64 KiB pieces, with only a piece that meets a \
+                 missing page finished through the kernel's sparse copy (GTA6_COPY_CHUNK=1)"
+            );
+        }
+        on
+    })
+}
+
+/// Large copies, their bytes, pieces tried in place and pieces finished
+/// through the kernel, since the last frame line.
+static CHUNK: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const CHUNK_BYTES: usize = 64 << 10;
+
+fn chunked_copy(to: *mut u8, from: *const u8, len: usize) -> bool {
+    install();
+    CHUNK[0].fetch_add(1, Relaxed);
+    CHUNK[1].fetch_add(len as u64, Relaxed);
+    let mut offset = 0;
+    while offset < len {
+        let at = from.wrapping_add(offset) as usize;
+        let n = (len - offset).min(CHUNK_BYTES - (at & (CHUNK_BYTES - 1)));
+        let src = from.wrapping_add(offset);
+        let dst = to.wrapping_add(offset);
+        let recent = faulted_lately(src as usize, n);
+        let whole = n >= LEAST && !recent && guarded(dst, src, n);
+        if whole {
+            CHUNK[2].fetch_add(1, Relaxed);
+        } else {
+            if n >= LEAST && !recent {
+                note_fault(src as usize, n);
+            }
+            CHUNK[3].fetch_add(1, Relaxed);
+            // The destination is host memory. This is the same page-by-page
+            // fallback used after a failed bulk copy, restricted to this
+            // piece; a hole is filled with zeros and the next piece follows.
+            crate::host::read_pieces(src, dst, n);
+        }
+        offset += n;
+    }
+    true
+}
+
+/// With [`chunked`]: copies title memory into host memory piece by piece,
+/// including holes as zeros as [`crate::host::copy_mapped`] does. False if
+/// this mode is off or the copy is too small to be worth trying in place.
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn copy_chunked(to: *mut u8, from: *const u8, len: usize) -> bool {
+    chunked() && len >= LEAST && chunked_copy(to, from, len)
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub(crate) fn copy_chunked(_: *mut u8, _: *const u8, _: usize) -> bool {
+    false
 }
 
 /// Copies made in place, their bytes, the copies that met a page that was
@@ -223,6 +294,15 @@ pub(crate) fn copy(to: *mut u8, from: *const u8, len: usize) -> bool {
 
 /// With the frame line: what [`copy`] did per frame over `frames`.
 pub(crate) fn line(frames: f64) {
+    if chunked() {
+        let [copies, bytes, plain, kernel] =
+            [0, 1, 2, 3].map(|i| CHUNK[i].swap(0, Relaxed) as f64 / frames);
+        tracing::info!(
+            "copies of title memory tried in 64 KiB pieces per frame (GTA6_COPY_CHUNK=1): {copies:.0}, {:.1} MB; \
+             {plain:.0} pieces made in place, {kernel:.0} pieces finished through the kernel's sparse copy",
+            bytes / 1e6
+        );
+    }
     if !on() {
         return;
     }
@@ -318,6 +398,41 @@ mod tests {
         assert!(!faulted_lately(at + 0x10000, 4096));
         assert!(!faulted_lately(at - 0x10000, 4096));
         assert_eq!(blocks(0, 0), (1 << 63, 1 << 63));
+    }
+
+    /// The piece mode finishes only the piece that meets a hole through the
+    /// kernel, fills that hole with zeros, and still copies later pieces.
+    #[test]
+    fn piece_mode_continues_after_a_hole() {
+        // SAFETY: memory of the test's own.
+        let base = unsafe { VirtualAlloc(std::ptr::null(), 4 * PAGE, MEM_RESERVE, PAGE_NOACCESS) }
+            as *mut u8;
+        assert!(!base.is_null());
+        for page in [0, 1, 3] {
+            // SAFETY: one page inside the test's reservation.
+            assert!(
+                !unsafe {
+                    VirtualAlloc(
+                        base.wrapping_add(page * PAGE).cast(),
+                        PAGE,
+                        MEM_COMMIT,
+                        PAGE_READWRITE,
+                    )
+                }
+                .is_null()
+            );
+        }
+        // SAFETY: the two adjacent committed pages are writable.
+        unsafe { std::slice::from_raw_parts_mut(base, 2 * PAGE) }.fill(0x11);
+        // SAFETY: the last committed page is writable.
+        unsafe { std::slice::from_raw_parts_mut(base.wrapping_add(3 * PAGE), PAGE) }.fill(0x22);
+        let mut to = vec![0xCCu8; 4 * PAGE];
+        assert!(chunked_copy(to.as_mut_ptr(), base, 4 * PAGE));
+        assert!(to[..2 * PAGE].iter().all(|&b| b == 0x11));
+        assert!(to[2 * PAGE..3 * PAGE].iter().all(|&b| b == 0));
+        assert!(to[3 * PAGE..].iter().all(|&b| b == 0x22));
+        // SAFETY: the test's reservation.
+        unsafe { VirtualFree(base.cast(), 0, MEM_RELEASE) };
     }
 
     /// Many threads at once, half of them faulting: each gets its own answer.

@@ -275,6 +275,10 @@ fn apply_play_defaults() {
         // points our `fsr` module answers have something to forward to.
         // GTA6_FFX_TITLE_DLL=0 puts the title's loader back out of the game.
         ("GTA6_FFX_TITLE_DLL", "1"),
+        // OptiScaler's source-controlled ini keeps the first integration at
+        // native 4K, ratio 1.0, no frame generation and no added sharpening.
+        // OptiScaler stays packaged but off by default; it is diagnostic only.
+        ("GTA6_OPTISCALER", "0"),
     ] {
         if std::env::var_os(name).is_none() {
             // SAFETY: called at the top of main, before any other thread exists.

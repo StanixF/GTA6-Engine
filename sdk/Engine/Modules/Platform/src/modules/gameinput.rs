@@ -426,7 +426,8 @@ impl Hub {
             &self.devices,
             pads,
             keys,
-            std::env::var_os("GTA6_KEYS").is_some(),
+            std::env::var_os("GTA6_KEYS").is_some()
+                || std::env::var_os("GTA6_KEYS_FRAMES").is_some(),
         );
         self.deliver(events);
     }
@@ -1275,12 +1276,26 @@ mod host {
     /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
     /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
     ///
+    /// `GTA6_KEYS_FRAMES=<presentation>:<key>[:<hold frames>],...` does the same
+    /// by presented-frame number (100 means the input is held from the 100th
+    /// completed present, and a missing hold is one frame). It keeps a measured
+    /// course on the same images even when frame duration changes between builds.
+    /// Both scripts may be used together; their keys are the union.
+    ///
     /// Read in every build, not only diagnostics ones: without it the installed
     /// game cannot be walked through its start screen by a measured course, and
     /// the numbers would only ever describe a build nobody plays. Nothing is
-    /// invented while `GTA6_KEYS` is unset — the list is empty and both callers
+    /// invented while both scripts are unset — the lists are empty and both callers
     /// add no button and no key.
     fn scripted() -> Vec<u8> {
+        let mut keys = time_scripted();
+        keys.extend(frame_scripted());
+        keys.sort_unstable();
+        keys.dedup();
+        keys
+    }
+
+    fn time_scripted() -> Vec<u8> {
         static SCRIPT: LazyLock<(Instant, Vec<(Duration, u8, Duration)>)> = LazyLock::new(|| {
             (
                 Instant::now(),
@@ -1291,6 +1306,17 @@ mod host {
         let now = start.elapsed();
         keys.iter()
             .filter(|&&(at, _, hold)| (at..at + hold).contains(&now))
+            .map(|&(_, vk, _)| vk)
+            .collect()
+    }
+
+    fn frame_scripted() -> Vec<u8> {
+        static SCRIPT: LazyLock<Vec<(u64, u8, u64)>> =
+            LazyLock::new(|| frame_script(&std::env::var("GTA6_KEYS_FRAMES").unwrap_or_default()));
+        let now = gta6_graphics::queue::presented_frames();
+        SCRIPT
+            .iter()
+            .filter(|&&(at, _, hold)| (at..at + hold.max(1)).contains(&now))
             .map(|&(_, vk, _)| vk)
             .collect()
     }
@@ -1306,20 +1332,7 @@ mod host {
                     Some(h) => Duration::try_from_secs_f64(h.trim().parse().ok()?).ok()?,
                     None => Duration::from_millis(200),
                 };
-                let vk = match key.trim() {
-                    "Enter" => 0x0D,
-                    "Esc" => 0x1B,
-                    "Tab" => 0x09,
-                    "Back" => 0x08,
-                    "Up" => 0x26,
-                    "Down" => 0x28,
-                    "Left" => 0x25,
-                    "Right" => 0x27,
-                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
-                        k.as_bytes()[0].to_ascii_uppercase()
-                    }
-                    _ => return None,
-                };
+                let vk = virtual_key(key)?;
                 Some((
                     Duration::try_from_secs_f64(at.trim().parse().ok()?).ok()?,
                     vk,
@@ -1327,6 +1340,40 @@ mod host {
                 ))
             })
             .collect()
+    }
+
+    /// Parse one `GTA6_KEYS_FRAMES` list into (frame, virtual key, how many
+    /// frames) entries. A missing hold lasts one presented frame.
+    fn frame_script(list: &str) -> Vec<(u64, u8, u64)> {
+        list.split(',')
+            .filter_map(|entry| {
+                let mut parts = entry.split(':');
+                let (at, key) = (parts.next()?, parts.next()?);
+                let hold = match parts.next() {
+                    Some(h) => h.trim().parse::<u64>().ok()?,
+                    None => 1,
+                };
+                let vk = virtual_key(key)?;
+                Some((at.trim().parse().ok()?, vk, hold))
+            })
+            .collect()
+    }
+
+    fn virtual_key(key: &str) -> Option<u8> {
+        Some(match key.trim() {
+            "Enter" => 0x0D,
+            "Esc" => 0x1B,
+            "Tab" => 0x09,
+            "Back" => 0x08,
+            "Up" => 0x26,
+            "Down" => 0x28,
+            "Left" => 0x25,
+            "Right" => 0x27,
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+                k.as_bytes()[0].to_ascii_uppercase()
+            }
+            _ => return None,
+        })
     }
 
     /// Mouse-look: while the title's window has focus, mouse movement turns the
@@ -1438,6 +1485,15 @@ mod host {
         // Unnamed hold keeps the default press length.
         assert_eq!(list[2].1, 0x0D);
         assert_eq!(list[2].2, Duration::from_millis(200));
+    }
+
+    #[test]
+    fn frame_script_parses_ordinal_hold_and_rejects_bad_entries() {
+        assert_eq!(
+            frame_script("10:Enter:3, 20:x, junk, 30:Nope"),
+            vec![(10, 0x0D, 3), (20, b'X', 1)]
+        );
+        assert!(frame_script("").is_empty());
     }
 }
 

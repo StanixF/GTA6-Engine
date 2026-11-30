@@ -10,6 +10,7 @@
 //! written yet log once with their caller, so a run lists what to do next.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+use std::ffi::c_void;
 use std::mem::offset_of;
 
 use crate::object::{
@@ -190,6 +191,14 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
     }
     // SAFETY: the title passes one of our lists.
     unsafe { (*this.cast::<List>()).host.as_ref() }
+}
+
+/// The real host command list behind a title list. A PC upscaler records
+/// into the same list as the title; the pointer is borrowed from `List`.
+#[cfg(windows)]
+pub fn host_command_list_raw(this: This) -> Option<*mut c_void> {
+    use windows::core::Interface;
+    host_list(this).map(|host| host.list.as_raw())
 }
 
 /// The host side of a submitted list, taken from it: a queue that waits

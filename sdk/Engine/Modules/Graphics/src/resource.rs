@@ -2182,6 +2182,14 @@ pub(crate) fn host_resource<'a>(
     Some(unsafe { &*std::ptr::from_ref(&host.texture) })
 }
 
+/// The real host texture behind a title resource, for a PC upscaler. The
+/// pointer is borrowed from the engine; buffers have no host resource here.
+#[cfg(windows)]
+pub fn host_resource_raw(this: This) -> Option<*mut c_void> {
+    use windows::core::Interface;
+    host_resource(this).map(|resource| resource.as_raw())
+}
+
 /// A title texture's host copy, shared, for a list to hold.
 #[cfg(windows)]
 pub(crate) fn host_copy(this: This) -> Option<std::sync::Arc<HostTexture>> {

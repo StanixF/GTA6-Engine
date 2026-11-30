@@ -766,9 +766,15 @@ pub(crate) fn take_frame() -> Vec<String> {
 }
 
 /// Draws, mesh dispatches and dispatches recorded but not run on the host
-/// (no host pipeline) since the last call.
+/// (no host pipeline, or the ray-tracing structure builder is off) since
+/// the last call.
 pub(crate) fn take_dropped() -> u64 {
     DROPPED.swap(0, Ordering::Relaxed)
+}
+/// Of [`take_dropped`], the dispatches of the ray-tracing structure
+/// builder, which is deliberately off unless `GTA6_BVH_BUILDER=1`.
+pub(crate) fn take_builder_dropped() -> u64 {
+    BUILDER_DROPPED.swap(0, Ordering::Relaxed)
 }
 /// A root SRV's dynamic slot in a list, and the host copy it shows.
 type RootSlot = (u32, Option<std::sync::Arc<crate::shadow::Shadow>>);
@@ -838,6 +844,23 @@ fn heap_recheck() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("GTA6_HEAP_RECHECK").is_none_or(|v| v != "0"))
 }
+
+/// A backlog may stage more bytes in a frame, but never buys a longer
+/// uninterrupted pass. Run 201's opening cutscene spent 540-935 ms in one
+/// call while a presented frame waited for it; the extra bytes remain useful
+/// only when they fit inside the same bounded time.
+fn texture_stage_budget(
+    per_frame: u64,
+    span: std::time::Duration,
+    due: usize,
+    catchup: bool,
+) -> (u64, std::time::Duration) {
+    if catchup && due >= 1024 {
+        (per_frame.saturating_mul(3), span)
+    } else {
+        (per_frame, span)
+    }
+}
 /// Times a placed texture's slot was passed over because its memory is not
 /// mapped.
 pub(crate) static HEAP_TEXTURES_AWAY: AtomicU64 = AtomicU64::new(0);
@@ -853,7 +876,16 @@ pub(crate) static HEAP_TEXTURES_QUEUE: [AtomicU64; 5] = [const { AtomicU64::new(
 /// the ones whose first page was not there (asked by the first page alone,
 /// as before, they counted as not there at all).
 pub(crate) static HEAP_TEXTURES_PARTLY: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+/// Calls to [`State::heap_textures`] since the last report, the longest
+/// one's microseconds, and the new writes and retries selected for them.
+pub(crate) static HEAP_TEXTURE_PASSES: AtomicU64 = AtomicU64::new(0);
+pub(crate) static HEAP_TEXTURE_PASS_MAX_US: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+pub(crate) static HEAP_TEXTURE_SELECTED: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static DROPPED: AtomicU64 = AtomicU64::new(0);
+/// Of [`DROPPED`], stages of the deliberately disabled ray-tracing
+/// structure builder. The aggregate also includes unavailable pipelines
+/// and failed binds, so it is not a missing-pipeline counter by itself.
+static BUILDER_DROPPED: AtomicU64 = AtomicU64::new(0);
 
 /// Marks the last traced draw as not run on the host.
 #[cfg(feature = "diagnostics")]
@@ -2431,7 +2463,10 @@ impl State {
         if room {
             host.texture_slots_waiting(frame);
         }
-        let (due, census) = host.texture_slots_due(frame, 4096);
+        let (due, census, selected) = host.texture_slots_due(frame, 4096);
+        for (count, chosen) in HEAP_TEXTURE_SELECTED.iter().zip(selected) {
+            count.fetch_add(chosen, Ordering::Relaxed);
+        }
         HEAP_TEXTURES_WAITING.store(census[0], Ordering::Relaxed);
         for (count, now) in HEAP_TEXTURES_QUEUE.iter().zip(census) {
             count.store(now, Ordering::Relaxed);
@@ -2466,25 +2501,24 @@ impl State {
         // Also within a time per pass: the pass runs on a thread that
         // records the frame, and making and staging 192 MB of textures took
         // 1.6-2.2 s of each of the world's first twenty frames (run 20).
-        // The rest waits for the next frames, as it does past the bytes.
+        // Run 201 later measured individual passes of 540-935 ms. Bound the
+        // normal pass to 32 ms instead: unserved textures stay queued and the
+        // next pass serves them, rather than holding one presented frame.
+        // The early 12 ms and bake 1,500 ms budgets below remain separate.
         static SPAN_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
         let span = std::time::Duration::from_millis(*SPAN_MS.get_or_init(|| {
             std::env::var("GTA6_TEXTURE_STAGE_MS")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(250)
+                .unwrap_or(32)
         }));
-        // A backlog (a scene's first minutes: 22,000 slots due, 2-3 minutes of black
-        // surfaces at 192 MB a frame) gets three times the bytes and the time until it
-        // drains; `GTA6_TEXTURE_CATCHUP=0` keeps the plain budget.
+        // A backlog (a scene's first minutes: 22,000 slots due) gets three
+        // times the bytes, never three times the time. `GTA6_TEXTURE_CATCHUP=0`
+        // keeps the plain byte budget too.
         static CATCHUP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let catchup = *CATCHUP
             .get_or_init(|| std::env::var_os("GTA6_TEXTURE_CATCHUP").is_none_or(|v| v != "0"));
-        let (per_frame, span) = if catchup && due.len() >= 1024 {
-            (per_frame * 3, span * 3)
-        } else {
-            (per_frame, span)
-        };
+        let (per_frame, span) = texture_stage_budget(per_frame, span, due.len(), catchup);
         // A run made early (`State::early_textures`) has a budget of its
         // own: its bytes on top of what the frame has spent so far.
         // (Not `most`: that is the longest wait between looks, used below.)
@@ -2728,6 +2762,10 @@ impl State {
                 None => host.texture_slot_done(index, write, again),
             }
         }
+        let elapsed_us = began.elapsed().as_micros() as u64;
+        HEAP_TEXTURE_PASSES.fetch_add(1, Ordering::Relaxed);
+        HEAP_TEXTURE_PASS_MAX_US[usize::from(PASS_BUDGET.get().is_some())]
+            .fetch_max(elapsed_us, Ordering::Relaxed);
     }
 
     /// For the frame listing, after a dropped dispatch's line: its group
@@ -2916,6 +2954,7 @@ impl State {
         // The ray-tracing structure builder's stages run all or none.
         if crate::pipeline::is_builder(self.pipeline as This) && !crate::pipeline::builder_runs() {
             DROPPED.fetch_add(1, Ordering::Relaxed);
+            BUILDER_DROPPED.fetch_add(1, Ordering::Relaxed);
             // Counted every time, listed a few: this branch ran ~350 times a
             // frame, and the listing formats every root argument and writes
             // the capture log each time it is asked (26/11).
@@ -4654,6 +4693,26 @@ pub(crate) fn depth_bounds(list: &HostList, min: f32, max: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_catchup_never_lengthens_one_pass() {
+        let bytes = 192 << 20;
+        let span = std::time::Duration::from_millis(32);
+        assert_eq!(texture_stage_budget(bytes, span, 1023, true), (bytes, span));
+        assert_eq!(
+            texture_stage_budget(bytes, span, 1024, true),
+            (bytes * 3, span)
+        );
+        assert_eq!(
+            texture_stage_budget(bytes, span, 23_000, false),
+            (bytes, span)
+        );
+        let custom = std::time::Duration::from_millis(80);
+        assert_eq!(
+            texture_stage_budget(bytes, custom, 23_000, true),
+            (bytes * 3, custom)
+        );
+    }
 
     #[test]
     fn windows_are_on_unless_the_environment_names_zero() {

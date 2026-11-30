@@ -19,6 +19,8 @@ Set-Content -Path $marker -Value "start $(Get-Date -Format o)"
 # The candidate gets a solo preflight first so its cold shader
 # and pipeline cache cannot be mistaken for steady-state performance.
 $saveRoot = Join-Path $root 'saves-test'
+$pairCache = Join-Path $root "cache\perf-test\cache-shader-opt-$stamp"
+New-Item -ItemType Directory -Force -Path $pairCache | Out-Null
 $source = Join-Path $saveRoot 'saves-r59'
 foreach ($side in @('preflight', 'a', 'b')) {
     $clone = Join-Path $saveRoot "saves-shader-opt-$stamp-$side"
@@ -42,7 +44,8 @@ function Read-CheckedRun([string]$Label) {
     if (-not (Test-Path -LiteralPath $path)) { throw "No summary for $Label" }
     $summary = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json
     $line = @($summary.displayLines | Where-Object { $_ -match 'presenting to a window' } | Select-Object -Last 1)
-    $match = [regex]::Match([string]$line[0], 'source_width.*?=(\d+).*?source_height.*?=(\d+).*?output_width.*?=(\d+).*?output_height.*?=(\d+)')
+    $display = ($line -join ' ') -replace '\x1b\[[0-9;]*m', ''
+    $match = [regex]::Match($display, 'source_width\s*=\s*(\d+).*?source_height\s*=\s*(\d+).*?output_width\s*=\s*(\d+).*?output_height\s*=\s*(\d+)')
     if (-not $match.Success) { throw "No measured presentation size for $Label" }
     if ([int]$match.Groups[1].Value -ne 3840 -or [int]$match.Groups[2].Value -ne 2160) {
         throw "$Label did not present a 3840x2160 source"
@@ -51,19 +54,55 @@ function Read-CheckedRun([string]$Label) {
     if (@($summary.captures).Count -lt 2 -or @($summary.captures | Where-Object { -not $_.success }).Count -ne 0) {
         throw "$Label did not produce two successful captures"
     }
+    # A cold shader key rebuilds pipelines. Once the gameplay gate has opened,
+    # any pipeline still made or waited for would contaminate the frame A/B.
+    $startedUtc = [datetime]::Parse(
+        $summary.startedUtc,
+        [cultureinfo]::InvariantCulture,
+        [System.Globalization.DateTimeStyles]::AssumeUniversal)
+    $cutoff = [double]$summary.gameplayCheck.requireAfterSeconds
+    $pipelineEvents = 0
+    foreach ($file in @('stdout.log', 'stderr.log')) {
+        $logPath = Join-Path $dir.FullName $file
+        if (-not (Test-Path -LiteralPath $logPath)) { continue }
+        foreach ($log in (Get-Content -LiteralPath $logPath)) {
+            $stamp = [regex]::Match($log, '(?<utc>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)')
+            if (-not $stamp.Success) { continue }
+            try {
+                $at = [datetimeoffset]::Parse(
+                    $stamp.Groups['utc'].Value,
+                    [cultureinfo]::InvariantCulture,
+                    [System.Globalization.DateTimeStyles]::AssumeUniversal)
+            } catch { continue }
+            if (($at.UtcDateTime - $startedUtc).TotalSeconds -lt $cutoff) { continue }
+            $plain = $log -replace '\x1b\[[0-9;]*m', ''
+            $made = [regex]::Match($plain, 'pipelines:\s*(\d+)\s*made')
+            $backlog = [regex]::Match($plain, '\((\d+) being made\)')
+            $dropped = [regex]::Match($plain, 'dropped (\d+) without a host pipeline')
+            if (($made.Success -and [int]$made.Groups[1].Value -gt 0) -or
+                ($backlog.Success -and [int]$backlog.Groups[1].Value -gt 0) -or
+                ($dropped.Success -and [int]$dropped.Groups[1].Value -gt 0)) {
+                $pipelineEvents += 1
+            }
+        }
+    }
+    if ($pipelineEvents -ne 0) {
+        throw "$Label still created, waited for or dropped pipelines after the gameplay gate"
+    }
     [pscustomobject]@{
         Summary = $summary
         Engine = $summary.engineSha256
         Settings = $summary.settingsSha256
         Source = "$($match.Groups[1].Value)x$($match.Groups[2].Value)"
         Output = "$($match.Groups[3].Value)x$($match.Groups[4].Value)"
+        PipelineEvents = $pipelineEvents
     }
 }
 
 try {
     $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 180 -Label 'shader-opt-r73-preflight' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-preflight") -CacheDir $pairCache -CaptureAt @(150, 170) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $preflight = Read-CheckedRun 'shader-opt-r73-preflight'
     Add-Content -Path $marker -Value "preflight-done $(Get-Date -Format o) source=$($preflight.Source) output=$($preflight.Output)"
@@ -71,7 +110,7 @@ try {
 
     $env:GTA6_SHADER_OPT = '0'
     & $harness -Seconds 300 -Label 'shader-opt-r73a-off' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-a") -CaptureAt @(160, 250) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-a") -CacheDir $pairCache -CaptureAt @(160, 250) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $off = Read-CheckedRun 'shader-opt-r73a-off'
     if ($off.Engine -ne $preflight.Engine -or $off.Settings -ne $preflight.Settings -or $off.Output -ne $preflight.Output) {
@@ -82,7 +121,7 @@ try {
 
     $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 300 -Label 'shader-opt-r73b-on' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-b") -CacheDir $pairCache -CaptureAt @(160, 250) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $on = Read-CheckedRun 'shader-opt-r73b-on'
     if ($on.Engine -ne $off.Engine -or $on.Settings -ne $off.Settings -or $on.Output -ne $off.Output) {

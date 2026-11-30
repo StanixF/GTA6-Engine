@@ -19,6 +19,13 @@ pub(crate) fn folder() -> Option<&'static PathBuf> {
 /// Frames listed in `GTA6_CAPTURE_FRAMES` (comma-separated): saved
 /// too, and their draws traced at debug level.
 pub(crate) fn listed(n: u64) -> bool {
+    if exact() {
+        return exact_listed(n);
+    }
+    listed_dynamic(n)
+}
+
+fn listed_dynamic(n: u64) -> bool {
     static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
     let named = LIST
         .get_or_init(|| {
@@ -175,8 +182,89 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
     }
 }
 
+/// With `GTA6_CAPTURE_EXACT=1`, only explicitly listed presentations are
+/// captured, at source dimensions, as RGBA, with a sidecar manifest. This is
+/// the visual gate mode; ordinary half-size RGB captures remain diagnostic.
+pub(crate) fn exact() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| folder().is_some() && std::env::var_os("GTA6_CAPTURE_EXACT").is_some())
+}
+
+/// With `GTA6_CAPTURE_RELATIVE=1`, `GTA6_CAPTURE_FRAMES` counts frames from
+/// the play entry, not from the process start: the title's loading time varies
+/// by whole minutes, so a fixed ordinal lands on a different moment of play
+/// from run to run and no visual gate can compare them.
+fn relative() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_CAPTURE_RELATIVE").is_some())
+}
+
+/// The draws-per-frame threshold of `GTA6_CAPTURE_ENTRY_DRAWS` that says a
+/// frame belongs to play. Menus and loading screens stay under a few dozen.
+fn entry_draws() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var("GTA6_CAPTURE_ENTRY_DRAWS")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(1500)
+    })
+}
+
+static LAST_OBSERVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static LAST_DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static ENTRY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+
+/// The presentation ordinal where play began, once seen.
+pub(crate) fn play_entry() -> Option<u64> {
+    let entry = ENTRY.load(std::sync::atomic::Ordering::Relaxed);
+    (entry >= 0).then_some(entry as u64)
+}
+
+/// Observes one presented frame: the first whose draws-per-frame reaches
+/// [`entry_draws`] marks the play entry. Called once per presented frame from
+/// the host's present path; repeated calls for the same frame are ignored.
+pub(crate) fn observe(frame: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if LAST_OBSERVED.swap(frame, Relaxed) == frame {
+        return;
+    }
+    let drawn = crate::draw::drawn();
+    let per_frame = drawn - LAST_DRAWN.swap(drawn, Relaxed);
+    if ENTRY.load(Relaxed) < 0 && per_frame >= entry_draws() {
+        ENTRY.store(frame as i64, Relaxed);
+        tracing::info!(
+            frame,
+            draws = per_frame,
+            "play entry seen; exact captures are counted from it"
+        );
+    }
+}
+
+/// Frames named by `GTA6_CAPTURE_FRAMES`: absolute presentation ordinals, or
+/// frames after the play entry with `GTA6_CAPTURE_RELATIVE=1`.
+fn exact_listed(n: u64) -> bool {
+    static LIST: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    let list = LIST.get_or_init(|| {
+        std::env::var("GTA6_CAPTURE_FRAMES")
+            .unwrap_or_default()
+            .split(',')
+            .filter_map(|f| f.trim().parse().ok())
+            .collect()
+    });
+    if relative() {
+        return play_entry()
+            .map(|entry| list.contains(&(n.saturating_sub(entry))))
+            .unwrap_or(false);
+    }
+    list.contains(&n)
+}
+
 /// Whether frame `n` is saved.
 pub(crate) fn wanted(n: u64) -> bool {
+    if exact() {
+        return folder().is_some() && exact_listed(n);
+    }
     // Before the world, with `GTA6_CAPTURE_WORLD`: every 16th frame too
     // (small pictures of menus, loading screens and title cards).
     let before_world = world_on()
@@ -214,19 +302,22 @@ fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: 
             }
         }
     }
+    write_png(&folder.join(format!("{name}.png")), w, h, 2, &raw);
+}
+
+fn write_png(path: &std::path::Path, width: u32, height: u32, color_type: u8, raw: &[u8]) {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     let mut header = Vec::new();
-    header.extend(w.to_be_bytes());
-    header.extend(h.to_be_bytes());
-    header.extend([8, 2, 0, 0, 0]); // 8-bit RGB
+    header.extend(width.to_be_bytes());
+    header.extend(height.to_be_bytes());
+    header.extend([8, color_type, 0, 0, 0]);
     chunk(&mut png, b"IHDR", &header);
     let mut compressed = vec![0u8; zlib_rs::compress_bound(raw.len())];
-    let (idat, rc) = zlib_rs::compress_slice(&mut compressed, &raw, zlib_rs::DeflateConfig::new(3));
+    let (idat, rc) = zlib_rs::compress_slice(&mut compressed, raw, zlib_rs::DeflateConfig::new(3));
     debug_assert_eq!(rc, zlib_rs::ReturnCode::Ok);
     chunk(&mut png, b"IDAT", idat);
     chunk(&mut png, b"IEND", &[]);
-    let path = folder.join(format!("{name}.png"));
-    match std::fs::write(&path, png) {
+    match std::fs::write(path, png) {
         Ok(()) => tracing::info!(path = %path.display(), "frame saved"),
         Err(e) => tracing::warn!(error = %e, path = %path.display(), "frame not saved"),
     }
@@ -251,6 +342,9 @@ fn crc32(bytes: &[u8]) -> u32 {
     }
     !crc
 }
+
+/// Fill byte of a readback buffer before the GPU copy (see [`read_back_of`]).
+const SENTINEL: u8 = 0xee;
 
 /// Records a copy of `texture` (in the copy-source state) into a
 /// readback buffer.
@@ -317,6 +411,19 @@ fn read_back_of(
             )
             .ok()?;
         let buffer = buffer?;
+        // A fresh readback buffer holds whatever the driver left in it, so a
+        // copy that never lands still produces an image. Filling it with a
+        // sentinel first separates "the scene was dark" from "nothing was
+        // written here". Only exact captures pay for the fill.
+        if exact() {
+            // SAFETY: a live buffer nobody is using yet; the mapping spans it.
+            let mut fill = std::ptr::null_mut();
+            if buffer.Map(0, None, Some(&mut fill)).is_ok() {
+                let bytes = usize::try_from(total).unwrap_or(0);
+                std::ptr::write_bytes(fill.cast::<u8>(), SENTINEL, bytes);
+                buffer.Unmap(0, None);
+            }
+        }
         let to = D3D12_TEXTURE_COPY_LOCATION {
             pResource: std::mem::transmute_copy(&buffer),
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
@@ -337,10 +444,15 @@ fn read_back_of(
 }
 
 /// Saves a frame read back by [`read_back`] (8-bit color only).
+///
+/// Exact mode writes source-size RGBA and an `exact.json` sidecar. The other
+/// diagnostic mode retains its historical half-size RGB image.
 pub(crate) fn save_read_back(
     frame: u64,
     buffer: &ID3D12Resource,
     footprint: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+    source: (u32, u32),
+    output: (u32, u32),
 ) {
     let f = footprint.Footprint;
     let bgra = match f.Format {
@@ -355,14 +467,130 @@ pub(crate) fn save_read_back(
     // SAFETY: the copy finished (every submission is waited for); the
     // mapping spans the footprint's rows.
     unsafe {
-        if buffer.Map(0, None, Some(&mut data)).is_err() {
+        if crate::timing::readback(crate::timing::Readback::Probe, || {
+            buffer.Map(0, None, Some(&mut data))
+        })
+        .is_err()
+        {
             return;
         }
         let len = f.RowPitch as usize * f.Height as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
-        save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        if exact() {
+            save_exact(frame, source, output, f, bgra, rows);
+        } else {
+            save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        }
         buffer.Unmap(0, None);
     }
+}
+
+fn save_exact(
+    frame: u64,
+    source: (u32, u32),
+    output: (u32, u32),
+    footprint: D3D12_SUBRESOURCE_FOOTPRINT,
+    bgra: bool,
+    rows: &[u8],
+) {
+    let Some(folder) = folder() else { return };
+    let (w, h, pitch) = (
+        usize::try_from(footprint.Width).unwrap_or(usize::MAX),
+        usize::try_from(footprint.Height).unwrap_or(usize::MAX),
+        footprint.RowPitch as usize,
+    );
+    let mut raw = Vec::with_capacity(w * (1 + h * 4));
+    for y in 0..h {
+        raw.push(0);
+        let row = &rows[y * pitch..];
+        for x in 0..w {
+            let p = &row[x * 4..][..4];
+            if bgra {
+                raw.extend([p[2], p[1], p[0], p[3]]);
+            } else {
+                raw.extend_from_slice(p);
+            }
+        }
+    }
+    // The hash covers every byte handed to the PNG encoder: filter bytes and
+    // pixel bytes together, so it is the identity of this capture's payload.
+    let hash = blake3::hash(&raw);
+    // Did the copy land? Bytes still holding the sentinel were never written by
+    // the GPU, which is a broken capture - not a dark scene. `brightest` says
+    // how much the copy did deliver.
+    let left = rows.iter().filter(|b| **b == SENTINEL).count();
+    let zeros = rows.iter().filter(|b| **b == 0).count();
+    let brightest = rows.iter().copied().max().unwrap_or(0);
+    tracing::info!(
+        frame,
+        sentinel_left = left,
+        zero_bytes = zeros,
+        bytes = rows.len(),
+        brightest,
+        "exact capture payload"
+    );
+    write_png(
+        &folder.join(format!("frame-{frame}.png")),
+        w as u32,
+        h as u32,
+        6,
+        &raw,
+    );
+    let entry = play_entry();
+    let manifest = format!(
+        "{{\n  \"frame\": {frame},\n  \"entry_frame\": {},\n  \"play_offset\": {},\n  \"scene_id\": {},\n  \"source_width\": {},\n  \"source_height\": {},\n  \"output_width\": {},\n  \"output_height\": {},\n  \"width\": {},\n  \"height\": {},\n  \"format\": \"RGBA8\",\n  \"dxgi_format\": {},\n  \"row_pitch\": {},\n  \"pixels_blake3\": \"{hash}\",\n  \"presented_frames\": {}\n}}\n",
+        match entry {
+            Some(e) => e.to_string(),
+            None => "null".to_string(),
+        },
+        match entry {
+            Some(e) => frame.saturating_sub(e).to_string(),
+            None => "null".to_string(),
+        },
+        json_string(&std::env::var("GTA6_SCENE_ID").unwrap_or_default()),
+        source.0,
+        source.1,
+        output.0,
+        output.1,
+        footprint.Width,
+        footprint.Height,
+        footprint.Format.0,
+        footprint.RowPitch,
+        crate::queue::presented_frames(),
+    );
+    let manifest_path = folder.join(format!("frame-{frame}-exact.json"));
+    match std::fs::write(&manifest_path, manifest) {
+        Ok(()) => tracing::info!(
+            path = %manifest_path.display(),
+            width = footprint.Width,
+            height = footprint.Height,
+            %hash,
+            "exact RGBA frame manifest saved"
+        ),
+        Err(e) => {
+            tracing::warn!(error = %e, path = %manifest_path.display(), "exact frame manifest not saved")
+        }
+    }
+}
+
+fn json_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// With `GTA6_DUMP_TARGETS` set: title textures the frames listed in

@@ -1,3 +1,6 @@
+# Local evidence archives; never versioned.
+/_archive/
+
 # Game payload and user state: never versioned.
 /content/
 /cache/

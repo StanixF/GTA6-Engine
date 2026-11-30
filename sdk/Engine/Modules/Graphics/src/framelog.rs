@@ -11,7 +11,9 @@
 //! the frame times (each one, the shortest, the median, the longest), one
 //! gives the usual frame's make-up (the mean of the frames that were not
 //! long), and each long frame gets a line of its own in the same form, so
-//! a long frame is read against a usual one column by column.
+//! a long frame is read against a usual one column by column. From the
+//! second frame onward, a separate one-line report gives that image's host
+//! fence waits, DXGI Present and READBACK Maps.
 //!
 //! On by default in diagnostics builds, off in others;
 //! `GTA6_FRAME_LOG=1` or `0` says otherwise. The counters themselves
@@ -30,6 +32,28 @@ pub enum T {
     PresentUs,
     PresentLineUs,
     PresentShowUs,
+    /// The raw DXGI Present call (microseconds, calls), apart from preparing
+    /// the presentation copy and the title's own wrapper.
+    DxgiPresentUs,
+    DxgiPresents,
+    /// Every blocking host fence wait (microseconds, calls); those in the
+    /// frame's path; and those on background helpers. Times are summed over
+    /// threads and can overlap.
+    FenceWaitUs,
+    FenceWaits,
+    FenceBlockingUs,
+    FenceBlockingWaits,
+    FenceBackgroundUs,
+    FenceBackgroundWaits,
+    /// Host fence waits by purpose (microseconds).
+    FenceSubmitUs,
+    FenceReadbackUs,
+    FenceSettleUs,
+    FenceRelayUs,
+    FenceRelayWorkerUs,
+    FenceCopyUs,
+    FenceClockUs,
+    FenceVerificationUs,
     /// The title's submit calls (`queue::execute`), on every thread.
     ExecuteUs,
     /// The submit thread of ours (`GTA6_ASYNC_SUBMIT=1`) at work: wall
@@ -53,6 +77,15 @@ pub enum T {
     CopyBytes,
     CopyBackUs,
     CopyBackBytes,
+    /// READBACK-buffer Map calls (microseconds, calls), split into the title's
+    /// runtime and diagnostic captures/probes. A preceding fence wait has its
+    /// own counters and is not hidden in this Map time.
+    ReadbackMapUs,
+    ReadbackMaps,
+    ReadbackRuntimeMapUs,
+    ReadbackRuntimeMaps,
+    ReadbackProbeMapUs,
+    ReadbackProbeMaps,
     /// List calls that record into host lists, on every thread
     /// (nanoseconds, calls). Diagnostics builds only.
     RecordNs,
@@ -612,6 +645,47 @@ fn lines(frames: &[Frame], usual: f64, seconds: f64) -> Vec<String> {
     out
 }
 
+/// The requested one-line wait report for one image. `wait_fence` counts only
+/// waits in the frame's path; background helpers are reported separately so
+/// the card clock cannot masquerade as a stall of the submitting thread.
+fn wait_text(f: &Frame) -> String {
+    let ms = |x: T| f.t[x as usize] / 1e3;
+    let count = |x: T| f.t[x as usize];
+    format!(
+        "wait_fence={:.3} ms, present={:.3} ms, readback_wait={:.3} ms | frame {}: {:.1} ms, {:.0} draws; \
+         fence {} calls in the frame path (submit {:.3}, readback {:.3}, relay {:.3}, copy queue {:.3}, verification {:.3}), \
+         {} background calls ({:.3} ms: settle {:.3}, relay worker {:.3}, card clock {:.3}); \
+         present: line {:.3}, show {:.3}, DXGI {:.3} ms in {:.0} calls; \
+         readback: {:.0} Maps (runtime {:.3} ms in {:.0}, probes {:.3} ms in {:.0})",
+        ms(T::FenceBlockingUs),
+        ms(T::PresentUs),
+        ms(T::ReadbackMapUs),
+        f.number,
+        f.us / 1e3,
+        f.s[S_DRAWS],
+        count(T::FenceBlockingWaits),
+        ms(T::FenceSubmitUs),
+        ms(T::FenceReadbackUs),
+        ms(T::FenceRelayUs),
+        ms(T::FenceCopyUs),
+        ms(T::FenceVerificationUs),
+        count(T::FenceBackgroundWaits),
+        ms(T::FenceBackgroundUs),
+        ms(T::FenceSettleUs),
+        ms(T::FenceRelayWorkerUs),
+        ms(T::FenceClockUs),
+        ms(T::PresentLineUs),
+        ms(T::PresentShowUs),
+        ms(T::DxgiPresentUs),
+        count(T::DxgiPresents),
+        count(T::ReadbackMaps),
+        ms(T::ReadbackRuntimeMapUs),
+        count(T::ReadbackRuntimeMaps),
+        ms(T::ReadbackProbeMapUs),
+        count(T::ReadbackProbeMaps),
+    )
+}
+
 /// Frames whose lengths give the usual one, and the long frames listed in
 /// a reading at most.
 const RECENT: usize = 64;
@@ -658,6 +732,7 @@ pub fn frame() {
             // Another thread presented: its processor time is not this frame's.
             (f.s[S_THREAD_USER], f.s[S_THREAD_KERNEL]) = (0.0, 0.0);
         }
+        tracing::info!("{}", wait_text(&f));
         state.frames.push(f);
     }
     let elapsed = state.since.elapsed();
@@ -744,6 +819,40 @@ mod tests {
         assert!(
             out.last().unwrap().starts_with("long frames: 4 more"),
             "{out:#?}"
+        );
+    }
+
+    #[test]
+    fn one_image_reports_waits_present_and_readback_separately() {
+        let mut f = frame(7, 300.0);
+        f.s[S_DRAWS] = 4_000.0;
+        f.t[T::FenceBlockingUs as usize] = 12_500.0;
+        f.t[T::FenceBlockingWaits as usize] = 2.0;
+        f.t[T::FenceSubmitUs as usize] = 9_000.0;
+        f.t[T::FenceReadbackUs as usize] = 3_500.0;
+        f.t[T::FenceBackgroundUs as usize] = 80_000.0;
+        f.t[T::FenceBackgroundWaits as usize] = 1.0;
+        f.t[T::FenceClockUs as usize] = 80_000.0;
+        f.t[T::PresentUs as usize] = 30_000.0;
+        f.t[T::DxgiPresentUs as usize] = 1_200.0;
+        f.t[T::DxgiPresents as usize] = 1.0;
+        f.t[T::ReadbackMapUs as usize] = 750.0;
+        f.t[T::ReadbackMaps as usize] = 3.0;
+        f.t[T::ReadbackRuntimeMapUs as usize] = 250.0;
+        f.t[T::ReadbackRuntimeMaps as usize] = 2.0;
+        f.t[T::ReadbackProbeMapUs as usize] = 500.0;
+        f.t[T::ReadbackProbeMaps as usize] = 1.0;
+        let out = wait_text(&f);
+        assert!(out.starts_with(
+            "wait_fence=12.500 ms, present=30.000 ms, readback_wait=0.750 ms | frame 7: 300.0 ms, 4000 draws;"
+        ), "{out}");
+        assert!(out.contains("fence 2 calls in the frame path"), "{out}");
+        assert!(out.contains("readback 3.500"), "{out}");
+        assert!(out.contains("1 background calls (80.000 ms"), "{out}");
+        assert!(out.contains("DXGI 1.200 ms in 1 calls"), "{out}");
+        assert!(
+            out.contains("runtime 0.250 ms in 2, probes 0.500 ms in 1"),
+            "{out}"
         );
     }
 

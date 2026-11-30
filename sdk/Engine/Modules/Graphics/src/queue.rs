@@ -1357,9 +1357,14 @@ fn system_timestamp() -> u64 {
 /// Frames presented so far.
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
+/// Frames presented since the process started.
+pub fn presented_frames() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
+
 #[cfg(feature = "diagnostics")]
 pub(crate) fn presented() -> u64 {
-    FRAMES.load(Ordering::Relaxed)
+    presented_frames()
 }
 
 /// Shows the first plane's first resource in our window.

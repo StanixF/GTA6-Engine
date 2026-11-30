@@ -18,6 +18,18 @@ pub fn run(
 
     // A title that relaunched itself: the old process must be gone first.
     gta6_platform::modules::lifecycle::wait_for_previous();
+    // OptiScaler must install its D3D12 and FidelityFX hooks before the engine
+    // creates its first host device. Missing runtime files leave the Xbox
+    // loader as the provider; they do not prevent the game from starting.
+    let optiscaler = gta6_platform::modules::fsr::preload();
+    println!(
+        "upscaler       {}",
+        if optiscaler {
+            "OptiScaler PC bridge loaded (dispatch not yet proven)"
+        } else {
+            "title FidelityFX loader only"
+        }
+    );
     let cfg = gta6_core::Config::load()?;
     let original = std::fs::read(exe).with_context(|| format!("reading {}", exe.display()))?;
     let native_fsr = std::env::var_os("GTA6_FSR_NATIVE").is_some_and(|value| value == "1");

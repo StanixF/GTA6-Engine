@@ -1,11 +1,13 @@
-# Validates and packages the four runtime binaries. A complete verified copy is
-# prepared before GTA6 is touched; publication keeps the previous package as a
-# rollback directory instead of overwriting artifacts one at a time.
+# Validates and packages the runtime binaries and the pinned OptiScaler PC
+# provider. A complete verified copy is prepared before GTA6 is touched;
+# publication keeps the previous package as a rollback directory instead of
+# overwriting artifacts one at a time.
 param(
     [ValidateSet('debug', 'release', 'diag')][string]$Configuration = 'release',
     [string]$RustExecutable,
     [string]$NativeDirectory,
     [string]$StagingDirectory,
+    [string]$OptiScalerDirectory,
     [switch]$NoPublish,
     [switch]$VerifyOnly
 )
@@ -13,7 +15,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 . (Join-Path $PSScriptRoot 'runtime.ps1')
 . (Join-Path $PSScriptRoot 'apply-icon.ps1')
+. (Join-Path $PSScriptRoot 'optiscaler.ps1')
 $root = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+$optiscalerSourcePath = Join-Path $PSScriptRoot 'optiscaler\source.json'
+$optiscalerDefinition = Get-OptiScalerDefinition -SourcePath $optiscalerSourcePath
+$optiscalerArtifacts = @(Get-OptiScalerArtifactPaths -Definition $optiscalerDefinition)
 $toolchainFile = Join-Path $root 'sdk\rust-toolchain.toml'
 if (Test-Path -LiteralPath $toolchainFile -PathType Leaf) {
     $channel = [regex]::Match(
@@ -24,7 +30,8 @@ if (Test-Path -LiteralPath $toolchainFile -PathType Leaf) {
 $dist = $root
 $runtimeArtifacts = @(
     'GTA6.exe',
-    'Launcher.exe',
+    'Launcher.exe'
+) + $optiscalerArtifacts + @(
     'licenses\GPL-3.0.txt',
     'licenses\MIT.txt'
 )
@@ -65,8 +72,12 @@ function Get-PeSubsystem {
 
 function Get-ArtifactRecord {
     param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$RelativePath)
-    $machine = Get-PeMachine $Path
-    if ($machine -ne '0x8664') { throw "Build input is not x64: $Path ($machine)" }
+    $isPe = $RelativePath.EndsWith('.exe', [System.StringComparison]::OrdinalIgnoreCase) -or
+        $RelativePath.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)
+    $machine = if ($isPe) { Get-PeMachine $Path } else { $null }
+    if ($null -ne $machine -and $machine -ne '0x8664') {
+        throw "Build input is not x64: $Path ($machine)"
+    }
     $hash = Get-FileHash -LiteralPath $Path -Algorithm SHA256
     [ordered]@{
         path = $RelativePath
@@ -180,6 +191,31 @@ function Assert-PackageManifest {
     }
     foreach ($required in $runtimeArtifacts) {
         if (-not $seen.Contains($required)) { throw "Missing package artifact in manifest: $required" }
+    }
+    $provider = $Manifest.optiscaler
+    if ($null -eq $provider -or $provider.schemaVersion -ne 1 -or
+        $provider.version -ne [string]$script:optiscalerDefinition.version -or
+        $provider.release -ne [string]$script:optiscalerDefinition.release -or
+        $provider.sourceUrl -ne [string]$script:optiscalerDefinition.archive.url -or
+        $provider.archiveSha256 -ne [string]$script:optiscalerDefinition.archive.sha256) {
+        throw 'Package manifest does not match the pinned OptiScaler release.'
+    }
+    $providerHashes = @{}
+    foreach ($file in @($script:optiscalerDefinition.files)) {
+        $providerHashes[([string]$file.path).Replace('/', '\')] = ([string]$file.sha256).ToLowerInvariant()
+    }
+    foreach ($artifact in $artifacts) {
+        $relative = [string]$artifact.path
+        if ($providerHashes.ContainsKey($relative) -and
+            ([string]$artifact.sha256).ToLowerInvariant() -ne $providerHashes[$relative]) {
+            throw "OptiScaler artifact does not match its pinned hash: $relative"
+        }
+    }
+    $profileInput = [string]$Manifest.keyInputs.'tools\optiscaler\OptiScaler.ini'
+    $profileArtifact = @($artifacts | Where-Object { [string]$_.path -eq 'OptiScaler.ini' })
+    if ($profileInput -notmatch '^[0-9a-fA-F]{64}$' -or $profileArtifact.Count -ne 1 -or
+        $profileInput.ToLowerInvariant() -ne ([string]$profileArtifact[0].sha256).ToLowerInvariant()) {
+        throw 'Package OptiScaler profile does not match its controlled source input.'
     }
     if ($null -eq $Manifest.icon) { throw 'Package manifest is missing icon metadata.' }
     if ($Manifest.icon.schemaVersion -ne 1) { throw 'Package manifest has an invalid icon schemaVersion.' }
@@ -297,11 +333,17 @@ $inputs = [ordered]@{
     'GTA6.exe' = $RustExecutable
     'Launcher.exe' = Join-Path $NativeDirectory 'Launcher.exe'
 }
+$optiscalerInputs = Resolve-OptiScalerInputs -Definition $optiscalerDefinition `
+    -Root $root -RuntimeDirectory $OptiScalerDirectory
+foreach ($entry in $optiscalerInputs.GetEnumerator()) { $inputs[$entry.Key] = $entry.Value }
 foreach ($entry in $inputs.GetEnumerator()) {
     if (-not (Test-Path -LiteralPath $entry.Value -PathType Leaf)) { throw "Missing build input: $($entry.Value)" }
     if ((Get-Item -LiteralPath $entry.Value).Length -eq 0) { throw "Empty build input: $($entry.Value)" }
-    $machine = Get-PeMachine $entry.Value
-    if ($machine -ne '0x8664') { throw "Build input is not x64: $($entry.Value) ($machine)" }
+    if ($entry.Key.EndsWith('.exe', [System.StringComparison]::OrdinalIgnoreCase) -or
+        $entry.Key.EndsWith('.dll', [System.StringComparison]::OrdinalIgnoreCase)) {
+        $machine = Get-PeMachine $entry.Value
+        if ($machine -ne '0x8664') { throw "Build input is not x64: $($entry.Value) ($machine)" }
+    }
 }
 
 $stagingFull = Get-CanonicalPath $StagingDirectory
@@ -311,9 +353,7 @@ if ($stagingFull.Equals($distFull, [System.StringComparison]::OrdinalIgnoreCase)
     throw 'Staging must be a dedicated directory, not the game root or one of its parents.'
 }
 $expectedStaging = [System.Collections.Generic.List[string]]::new()
-foreach ($entry in $inputs.GetEnumerator()) { $expectedStaging.Add($entry.Key) }
-$expectedStaging.Add('licenses\GPL-3.0.txt')
-$expectedStaging.Add('licenses\MIT.txt')
+foreach ($relative in $runtimeArtifacts) { $expectedStaging.Add($relative) }
 $expectedStaging.Add('build-info.json')
 Assert-ClosedArtifactSet -Root $StagingDirectory -Expected $expectedStaging.ToArray()
 
@@ -322,6 +362,7 @@ $artifacts = [System.Collections.Generic.List[object]]::new()
 $iconRecord = $null
 foreach ($entry in $inputs.GetEnumerator()) {
     $destination = Join-Path $StagingDirectory $entry.Key
+    New-Item -ItemType Directory -Force -Path (Split-Path $destination -Parent) | Out-Null
     Copy-Item -LiteralPath $entry.Value -Destination $destination -Force
     if ($entry.Key -eq 'GTA6.exe') {
         $iconRecord = Set-ExecutableIcon -ExecutablePath $destination `
@@ -348,6 +389,9 @@ foreach ($entry in $licenseInputs.GetEnumerator()) {
 $keyInputs = [ordered]@{
     'assets\GTA6-official-cover.jpg' = Join-Path $root 'assets\GTA6-official-cover.jpg'
     'tools\apply-icon.ps1' = Join-Path $PSScriptRoot 'apply-icon.ps1'
+    'tools\optiscaler.ps1' = Join-Path $PSScriptRoot 'optiscaler.ps1'
+    'tools\optiscaler\source.json' = $optiscalerSourcePath
+    'tools\optiscaler\OptiScaler.ini' = Join-Path $PSScriptRoot 'optiscaler\OptiScaler.ini'
     'rust-toolchain.toml' = Join-Path $root 'sdk\rust-toolchain.toml'
     'engine.lock' = Join-Path $root 'sdk\Engine\Cargo.lock'
     'engine.manifest' = Join-Path $root 'sdk\Engine\Cargo.toml'
@@ -383,6 +427,13 @@ $manifest = [ordered]@{
     createdUtc = [DateTime]::UtcNow.ToString('o')
     runtime = 'GTA VI engine and native runtime'
     icon = $iconRecord
+    optiscaler = [ordered]@{
+        schemaVersion = 1
+        version = [string]$optiscalerDefinition.version
+        release = [string]$optiscalerDefinition.release
+        sourceUrl = [string]$optiscalerDefinition.archive.url
+        archiveSha256 = ([string]$optiscalerDefinition.archive.sha256).ToLowerInvariant()
+    }
     artifacts = $artifacts
     keyInputs = $inputHashes
     rustc = $rustcVersion

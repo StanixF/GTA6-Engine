@@ -6,6 +6,7 @@
 //! overlap them with per-submission fences once more than clears run.
 
 use std::borrow::Cow;
+use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -93,6 +94,13 @@ struct Retired(#[allow(dead_code)] Box<dyn std::any::Any>);
 // SAFETY: what is retired is D3D12 objects (free-threaded) and the
 // reference-counted wrappers holding them, dropped once.
 unsafe impl Send for Retired {}
+
+/// The real host D3D12 device, for a PC upscaler backend. `None` when no
+/// host device exists; the raw pointer is borrowed and remains owned here.
+#[cfg(windows)]
+pub fn host_device_raw() -> Option<*mut c_void> {
+    host().map(|host| host.device.as_raw())
+}
 
 /// Milliseconds since the first call.
 pub(crate) fn now_ms() -> u64 {
@@ -511,7 +519,9 @@ fn card_clock_watch(clock: &'static CardClock) {
         // SAFETY: the clock's fence and this thread's event.
         unsafe {
             if clock.fence.SetEventOnCompletion(target, event).is_ok() {
-                WaitForSingleObject(event, INFINITE);
+                crate::timing::fence(crate::timing::FenceWait::CardClock, || {
+                    WaitForSingleObject(event, INFINITE)
+                });
             }
         }
         seen = target;
@@ -4292,7 +4302,9 @@ fn late_helper() {
         // SAFETY: our fence and event.
         unsafe {
             if host.fence.SetEventOnCompletion(target, event).is_ok() {
-                WaitForSingleObject(event, INFINITE);
+                crate::timing::fence(crate::timing::FenceWait::Settle, || {
+                    WaitForSingleObject(event, INFINITE)
+                });
             }
         }
         {
@@ -4341,7 +4353,7 @@ fn late_threads() {
 /// as waiting for the card. The caller may hold the submission lock: the
 /// thread that lands flights never takes it.
 fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
-    let mut line = line();
+    let line = line();
     if done(&line) {
         return;
     }
@@ -4349,9 +4361,13 @@ fn relay_wait(why: usize, done: impl Fn(&Line) -> bool) {
     LATE_STATS[why].fetch_add(1, Ordering::Relaxed);
     let was_working = working(false);
     let waiting = std::time::Instant::now();
-    while !done(&line) {
-        line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
-    }
+    let line = crate::timing::fence(crate::timing::FenceWait::Relay, move || {
+        let mut line = line;
+        while !done(&line) {
+            line = LINE_LANDED.wait(line).unwrap_or_else(|e| e.into_inner());
+        }
+        line
+    });
     drop(line);
     stood(waiting);
     working(was_working);
@@ -4434,7 +4450,9 @@ fn relay_worker() {
                 // SAFETY: the host's fence and this thread's event.
                 let waited = unsafe {
                     host.fence.SetEventOnCompletion(target, event).map(|()| {
-                        WaitForSingleObject(event, INFINITE);
+                        crate::timing::fence(crate::timing::FenceWait::RelayWorker, || {
+                            WaitForSingleObject(event, INFINITE)
+                        })
                     })
                 };
                 if waited.is_err() {
@@ -4452,6 +4470,8 @@ fn relay_worker() {
 /// `Shadow::relay_merge`, which does not write the copy, and the ranges
 /// are not done with here (each flight's are, afterwards).
 fn relay_hand_back(back: &[Declared]) {
+    #[cfg(feature = "diagnostics")]
+    let _readback = crate::pix::readback();
     let mut work: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)> = Vec::new();
     for (shadow, declared) in back {
         if shadow.carded() {
@@ -4749,18 +4769,26 @@ pub(crate) fn walls_trace() -> bool {
 /// After `list` has run: the texels its read-backs copied into host
 /// buffers of ours go to the title's memory (`HostList::defer_read_back`).
 ///
-/// A submission that is waited for did this itself. One sent ahead
-/// ([`late`]) did not, at any stage: the flights' lists were settled
-/// without it, so the title read a buffer nobody wrote, as before read-backs
-/// were made (the exposure metering's two small float targets, every frame).
+/// A submission that is waited for does this itself. A flight sent ahead
+/// is retained with its lists and upload memory until it lands; both
+/// [`Host::settle`] and [`Host::relay_land`] call this before publishing the
+/// completion signal. Ordered presentation therefore cannot hand the title
+/// a buffer that a completed flight has not filled.
 fn read_backs(list: &HostList) {
+    #[cfg(feature = "diagnostics")]
+    let _readback = crate::pix::readback();
     for (buffer, at, [row, rows, pitch]) in &list.deferred().backs {
         let mut data = std::ptr::null_mut();
         // SAFETY: a read-back buffer of ours, written by the list that has
         // run; the title's destination holds every row (checked when the
         // copy was recorded).
         unsafe {
-            if buffer.Map(0, None, Some(&mut data)).is_ok() && !data.is_null() {
+            if crate::timing::readback(crate::timing::Readback::Runtime, || {
+                buffer.Map(0, None, Some(&mut data))
+            })
+            .is_ok()
+                && !data.is_null()
+            {
                 let from = data.cast::<u8>().cast_const();
                 for line in 0..*rows {
                     std::ptr::copy_nonoverlapping(
@@ -5235,7 +5263,11 @@ impl Host {
             let mut ticket_data = std::ptr::null_mut();
             // SAFETY: the read-back holds one dword per result; it stays in
             // COPY_DEST and is read only after its plan's flight has run.
-            unsafe { tickets.Map(0, None, Some(&mut ticket_data))? };
+            unsafe {
+                crate::timing::readback(crate::timing::Readback::Runtime, || {
+                    tickets.Map(0, None, Some(&mut ticket_data))
+                })?;
+            };
             if ticket_data.is_null() {
                 return Err(windows::core::Error::empty());
             }
@@ -6075,7 +6107,9 @@ impl Host {
                         );
                     }
                     let job = second.down.send(copy, &[(&self.fence, behind)], total)?;
-                    second.down.wait(job, event)?;
+                    second
+                        .down
+                        .wait_as(job, event, crate::timing::FenceWait::Readback)?;
                     if beside {
                         // Whatever had started by now may have been
                         // writing these pieces while they came down
@@ -6120,7 +6154,9 @@ impl Host {
                 self.card_sent();
                 self.queue.Signal(&fence, sent)?;
                 fence.SetEventOnCompletion(sent, event)?;
-                WaitForSingleObject(event, INFINITE);
+                crate::timing::fence(crate::timing::FenceWait::Readback, || {
+                    WaitForSingleObject(event, INFINITE)
+                });
                 Ok(after)
             })()
         };
@@ -6550,7 +6586,9 @@ impl Host {
                             .down
                             .send(copy, &[(&self.fence, *submitted)], total)?;
                         let was_working = working(false);
-                        second.down.wait(job, self.event)?;
+                        second
+                            .down
+                            .wait_as(job, self.event, crate::timing::FenceWait::Readback)?;
                         stood(waiting);
                         working(was_working);
                         second
@@ -6578,7 +6616,9 @@ impl Host {
                     self.queue.Signal(&self.fence, *submitted)?;
                     self.fence.SetEventOnCompletion(*submitted, self.event)?;
                     let was_working = working(false);
-                    WaitForSingleObject(self.event, INFINITE);
+                    crate::timing::fence(crate::timing::FenceWait::Readback, || {
+                        WaitForSingleObject(self.event, INFINITE)
+                    });
                     stood(waiting);
                     working(was_working);
                     Ok(())
@@ -6851,7 +6891,9 @@ impl Host {
                     match self.fence.SetEventOnCompletion(*submitted, self.event) {
                         Ok(()) => {
                             working(false);
-                            WaitForSingleObject(self.event, INFINITE);
+                            crate::timing::fence(crate::timing::FenceWait::Submit, || {
+                                WaitForSingleObject(self.event, INFINITE)
+                            });
                             stood(waiting);
                             working(true);
                         }
@@ -7056,6 +7098,8 @@ impl Host {
         crate::shadow::preparing(this_submission);
         let started = std::time::Instant::now();
         #[cfg(feature = "diagnostics")]
+        let preparation_event = crate::pix::preparation();
+        #[cfg(feature = "diagnostics")]
         let lock = (started - called).as_micros() as u64;
         #[cfg(feature = "diagnostics")]
         crate::copystat::add(crate::copystat::C::Submissions, 1);
@@ -7152,6 +7196,8 @@ impl Host {
         if let Some(check) = card.as_ref().and_then(|c| c.check.clone()) {
             lists.push(Some(check));
         }
+        #[cfg(feature = "diagnostics")]
+        drop(preparation_event);
         let prepared = std::time::Instant::now();
         if late {
             *submitted += 1;
@@ -7160,10 +7206,14 @@ impl Host {
                 tracing::warn!("GPU detile stage 15: submitting lists with compute");
             }
             // SAFETY: closed lists; the fence is ours.
+            #[cfg(feature = "diagnostics")]
+            let submission_event = crate::pix::submission();
             let signalled = unsafe {
                 self.queue.ExecuteCommandLists(&lists);
                 self.queue.Signal(&self.fence, *submitted)
             };
+            #[cfg(feature = "diagnostics")]
+            drop(submission_event);
             self.card_sent();
             #[cfg(feature = "diagnostics")]
             let signalled_ok = signalled.is_ok();
@@ -7186,7 +7236,10 @@ impl Host {
                             unsafe { self.fence.SetEventOnCompletion(*submitted, self.event) };
                         match registered {
                             Ok(()) => {
-                                let waited = unsafe { WaitForSingleObject(self.event, INFINITE) };
+                                let waited = crate::timing::fence(
+                                    crate::timing::FenceWait::Verification,
+                                    || unsafe { WaitForSingleObject(self.event, INFINITE) },
+                                );
                                 verification_ready = waited == WAIT_OBJECT_0;
                                 if !verification_ready {
                                     tracing::warn!(
@@ -7255,37 +7308,48 @@ impl Host {
             *submitted += 1;
             let started = std::time::Instant::now();
             // SAFETY: closed lists; the fence and event are ours.
-            unsafe {
-                self.queue.ExecuteCommandLists(group);
-                self.card_sent();
-                let waited = self
-                    .queue
-                    .Signal(&self.fence, *submitted)
-                    .and_then(|()| self.fence.SetEventOnCompletion(*submitted, self.event));
-                match waited {
-                    Ok(()) => {
-                        working(false);
-                        let result = WaitForSingleObject(self.event, INFINITE);
-                        if result == WAIT_OBJECT_0 {
-                            stood(started);
-                        } else {
-                            tracing::warn!(result = result.0, "host submission wait failed");
-                            #[cfg(feature = "diagnostics")]
-                            if verification_ready {
-                                verification_ready = false;
-                                crate::texture::discard_detile_verification();
-                            }
-                        }
-                        working(true);
-                    }
-                    Err(e) => {
+            let waited = {
+                #[cfg(feature = "diagnostics")]
+                let submission_event = crate::pix::submission();
+                unsafe {
+                    self.queue.ExecuteCommandLists(group);
+                    self.card_sent();
+                    let waited = self
+                        .queue
+                        .Signal(&self.fence, *submitted)
+                        .and_then(|()| self.fence.SetEventOnCompletion(*submitted, self.event));
+                    #[cfg(feature = "diagnostics")]
+                    drop(submission_event);
+                    waited
+                }
+            };
+            match waited {
+                Ok(()) => {
+                    working(false);
+                    let result = crate::timing::fence(
+                        crate::timing::FenceWait::Submit,
+                        // SAFETY: a valid event handle from this queue's fence setup.
+                        || unsafe { WaitForSingleObject(self.event, INFINITE) },
+                    );
+                    if result == WAIT_OBJECT_0 {
+                        stood(started);
+                    } else {
+                        tracing::warn!(result = result.0, "host submission wait failed");
                         #[cfg(feature = "diagnostics")]
                         if verification_ready {
                             verification_ready = false;
                             crate::texture::discard_detile_verification();
                         }
-                        tracing::warn!(error = %e, "host submission not waited for");
                     }
+                    working(true);
+                }
+                Err(e) => {
+                    #[cfg(feature = "diagnostics")]
+                    if verification_ready {
+                        verification_ready = false;
+                        crate::texture::discard_detile_verification();
+                    }
+                    tracing::warn!(error = %e, "host submission not waited for");
                 }
             }
             // With timing on each group is one of `runs` (and the compare
@@ -7794,7 +7858,11 @@ impl HostList {
         };
         // SAFETY: a read-back buffer the finished list resolved into.
         let stamps: Vec<u64> = unsafe {
-            if back.Map(0, Some(&range), Some(&mut data)).is_err() {
+            if crate::timing::readback(crate::timing::Readback::Probe, || {
+                back.Map(0, Some(&range), Some(&mut data))
+            })
+            .is_err()
+            {
                 return Vec::new();
             }
             let s = std::slice::from_raw_parts(data.cast::<u64>(), count + 1).to_vec();
@@ -9496,9 +9564,13 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
     }
     #[cfg(feature = "diagnostics")]
     let moved = std::time::Instant::now();
-    // Into host memory: in place first, if asked for (`crate::plaincopy`);
-    // through the kernel if that is off or met a page that was not there.
-    let whole = (!title_dst && crate::plaincopy::copy(dst, src, len)) || read(src, dst, len);
+    // Into host memory: in 64 KiB pieces if asked for, then in one guarded
+    // copy, then through the kernel. A piece copy finishes its own holes and
+    // returns true; the older whole-copy mode still reports a hole upward.
+    let whole = (!title_dst
+        && (crate::plaincopy::copy_chunked(dst, src, len)
+            || crate::plaincopy::copy(dst, src, len)))
+        || read(src, dst, len);
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(
         crate::copystat::C::MoveUs,
@@ -9564,7 +9636,7 @@ fn read_sparse(src: *const u8, dst: *mut u8, len: usize) {
     }
 }
 
-fn read_pieces(src: *const u8, dst: *mut u8, len: usize) {
+pub(crate) fn read_pieces(src: *const u8, dst: *mut u8, len: usize) {
     // Something is unmapped: page by page (64 KiB, then 4 KiB in a piece
     // that fails), zeros for what cannot be read.
     for_pieces(src as usize, len, 64 << 10, |at, n| {
@@ -10315,7 +10387,10 @@ impl Meter {
                 notes / 1e3
             );
         }
-        let dropped = crate::draw::take_dropped() as f64 / frames;
+        let dropped_total = crate::draw::take_dropped();
+        let builder_dropped = crate::draw::take_builder_dropped();
+        let dropped = dropped_total.saturating_sub(builder_dropped) as f64 / frames;
+        let builder_dropped = builder_dropped as f64 / frames;
         let indirect = crate::list::take_indirect() as f64 / frames;
         let mesh_largest = MESH_GROUPS[0].swap(0, Ordering::Relaxed);
         let mesh_groups = MESH_GROUPS[1].swap(0, Ordering::Relaxed) as f64 / frames;
@@ -10329,10 +10404,22 @@ impl Meter {
         {
             let [texture_us, slots] =
                 [0, 1].map(|i| crate::draw::HEAP_PASS_PARTS[i].swap(0, Ordering::Relaxed));
+            let texture_passes =
+                crate::draw::HEAP_TEXTURE_PASSES.swap(0, Ordering::Relaxed) as f64 / frames;
+            let texture_max_us =
+                [0, 1].map(|i| crate::draw::HEAP_TEXTURE_PASS_MAX_US[i].swap(0, Ordering::Relaxed));
+            let [fresh, retries] = [0, 1].map(|i| {
+                crate::draw::HEAP_TEXTURE_SELECTED[i].swap(0, Ordering::Relaxed) as f64 / frames
+            });
             tracing::info!(
-                "the pass over the heap per frame (the frame line's \"heap buffers ... ms\" is both parts): {:.1} ms in its                  pass over textures picked by index; {:.0} buffer slots looked at by its pass over buffer views",
+                "the pass over the heap per frame (the frame line's \"heap buffers ... ms\" is both parts): {:.1} ms in its pass over textures picked by index; {:.0} buffer slots looked at by its pass over buffer views",
                 texture_us as f64 / 1e3 / frames,
                 slots as f64 / frames
+            );
+            tracing::info!(
+                "texture passes per presented frame: {texture_passes:.2}, longest normal {:.1} ms, longest with an early/bake budget {:.1} ms; selected {fresh:.1} new writes and {retries:.1} retries per frame",
+                texture_max_us[0] as f64 / 1e3,
+                texture_max_us[1] as f64 / 1e3
             );
         }
         crate::shadow::exact_line(frames);
@@ -10573,7 +10660,7 @@ impl Meter {
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
                  {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \
                  GPU; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
-                 dropped {dropped:.0} without a host pipeline ({making} being made) and \
+                 dropped {dropped:.0} unavailable dispatches/draws plus {builder_dropped:.0} disabled ray-tracing structure-builder stages ({making} host pipelines being made), and \
                  {indirect:.0} indirect; heap buffers {picked:.1} passes {picked_ms:.1} ms;                  texture slots written so far: {placed} placed, {objects} of objects; \
                  textures picked by index: {picked_textures} uploaded so far ({picked_mb} MB), \
                  {picked_waiting} waiting, {picked_away} passed over unmapped; depth textures with                  unordered access: {du0} made, bound as depth {du1}x, cleared as depth {du2}x,                  unordered views refused {du3}x; buffer views left null as the host would refuse them: {refused}",
@@ -10602,7 +10689,7 @@ impl Meter {
                 crate::copystat::log(std::mem::take(&mut self.copy_stats_frames) as f64);
                 for (why, n) in drops.iter().take(40) {
                     tracing::info!(
-                        "dropped {:.1}/frame without a host pipeline: {why}",
+                        "dropped {:.1}/frame, recorded reason: {why}",
                         *n as f64 / frames
                     );
                 }
@@ -10748,7 +10835,10 @@ impl Host {
             // read back at once (a saved or listed frame): then a list of
             // its own, one whose last flight has finished or a new one.
             #[cfg(feature = "diagnostics")]
-            let read_now = crate::capture::wanted(frame) || crate::capture::listed(frame);
+            let read_now = {
+                crate::capture::observe(frame);
+                crate::capture::wanted(frame) || crate::capture::listed(frame)
+            };
             #[cfg(not(feature = "diagnostics"))]
             let read_now = false;
             let slot = if late_free_present() && !read_now {
@@ -10896,7 +10986,28 @@ impl Host {
             list.ResourceBarrier(&barriers[..count]);
             #[cfg(feature = "diagnostics")]
             let capture = crate::capture::wanted(frame)
-                .then(|| crate::capture::read_back(&self.device, list, texture))
+                .then(|| {
+                    // What the capture assumes: the barrier above moved this
+                    // resource from PIXEL_SHADER_RESOURCE, which only holds if
+                    // the draw left it there. Record the real incoming state and
+                    // the resource's own description next to the payload.
+                    // SAFETY: a live resource (the enclosing block is unsafe).
+                    let d = texture.GetDesc();
+                    tracing::info!(
+                        frame,
+                        state = format_args!("{:#x}", state.0),
+                        to_view,
+                        host_format = d.Format.0,
+                        layout = d.Layout.0,
+                        flags = d.Flags.0,
+                        width = d.Width,
+                        height = d.Height,
+                        mip_levels = d.MipLevels,
+                        samples = d.SampleDesc.Count,
+                        "exact capture recorded on this source"
+                    );
+                    crate::capture::read_back(&self.device, list, texture)
+                })
                 .flatten();
             #[cfg(feature = "diagnostics")]
             let probe = if slot.is_some() {
@@ -10923,9 +11034,17 @@ impl Host {
             }
             #[cfg(feature = "diagnostics")]
             if let Some((buffer, footprint)) = capture {
-                crate::capture::save_read_back(frame, &buffer, &footprint);
+                crate::capture::save_read_back(
+                    frame,
+                    &buffer,
+                    &footprint,
+                    (source_width, source_height),
+                    (p.width, p.height),
+                );
             }
-            let _ = p.swap_chain.Present(0, DXGI_PRESENT(0));
+            #[cfg(feature = "diagnostics")]
+            let _pix_present = crate::pix::present();
+            let _ = crate::timing::present(|| p.swap_chain.Present(0, DXGI_PRESENT(0)));
             p.meter.frame(p.hwnd);
             #[cfg(feature = "diagnostics")]
             return Some(probe.is_some_and(|b| crate::capture::black(&b)));

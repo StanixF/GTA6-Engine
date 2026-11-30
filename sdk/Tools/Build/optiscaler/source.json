@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "optiscaler",
+  "version": "0.9.5-final",
+  "release": "v0.9.5",
+  "archive": {
+    "fileName": "Optiscaler_0.9.5-final.20261116.7z",
+    "url": "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z",
+    "sha256": "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
+  },
+  "files": [
+    {
+      "path": "OptiScaler.dll",
+      "sha256": "e2300905b2b7e6e14c8c4b02c0c555c4582fafc92a2e36e117ce027b7e259d59"
+    },
+    {
+      "path": "amd_fidelityfx_dx12.dll",
+      "sha256": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb"
+    },
+    {
+      "path": "amd_fidelityfx_upscaler_dx12.dll",
+      "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"
+    },
+    {
+      "path": "libxess.dll",
+      "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"
+    },
+    {
+      "path": "Licenses/FidelityFX_v1_LICENSE.md",
+      "sha256": "a335c2bb2bd28184b9a30b6e35b0c7e4aa7826abd1c388fc2aa02405e9d04f03"
+    },
+    {
+      "path": "Licenses/FidelityFX_v2_LICENSE.md",
+      "sha256": "f0da09d71ad5c82759a179e774535d4a829e5c96c49294167c1152402b2cb400"
+    },
+    {
+      "path": "Licenses/XeSS_LICENSE.txt",
+      "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df"
+    },
+    {
+      "path": "Licenses/DirectX_LICENSE.txt",
+      "sha256": "5239850894610071566f7ecee0b751fde43c862032d92b99d7d0f596b3433ebd"
+    }
+  ]
+}

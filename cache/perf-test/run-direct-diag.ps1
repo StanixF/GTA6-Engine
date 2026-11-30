@@ -9,16 +9,33 @@ param(
     [int]$ProfileEvery = 30,
     [string]$DisplayMode = '',
     [string]$Keys = '',
+    [string]$KeysFrames = '',
     [string]$DataDir = '',
+    [string]$CacheDir = '',
+    [ValidateSet('cold', 'warm')][string]$CacheMode = 'cold',
+    [string]$SharedCacheDir = '',
+    [string]$SceneId = '',
     [string]$GameDir = '',
     [string]$Engine = '',
     [int[]]$CaptureAt = @(),
+    [int[]]$CaptureFrames = @(),
+    [switch]$ExactCapture,
+    [switch]$RelativeCapture,
+    [int]$EntryDraws = 1500,
     [int]$RequireGameplayAfter = 0,
     [int]$MinimumDraws = 2000
 )
 
 $ErrorActionPreference = 'Stop'
 $CaptureAt = @($CaptureAt | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { [int]$_ })
+$CaptureFrames = @($CaptureFrames | ForEach-Object { "$_" -split '[,\s]+' } | Where-Object { $_ } | ForEach-Object { [int]$_ })
+if ($ExactCapture -and $CaptureFrames.Count -eq 0) {
+    throw 'ExactCapture requires explicit CaptureFrames (presentation ordinals).'
+}
+if ($CacheMode -eq 'warm' -and -not $SharedCacheDir -and -not $CacheDir) {
+    throw 'Warm cache requires CacheDir or SharedCacheDir.'
+}
+if (-not $SceneId) { $SceneId = $Label }
 if ($RequireGameplayAfter -lt 0 -or $RequireGameplayAfter -gt $Seconds) {
     throw 'RequireGameplayAfter must be between zero and Seconds.'
 }
@@ -65,11 +82,23 @@ function Test-GameplayTimeout {
 }
 $engine = if ($Engine) { $Engine } else { Join-Path $root 'sdk\Build\rust-diag\diag\GTA6.exe' }
 $gameDir = if ($GameDir) { $GameDir } else { Join-Path $root 'content\Game' }
-$cacheDir = Join-Path $root 'cache'
-$dataDir = if ($DataDir) { $DataDir } else { Join-Path $root 'saves' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $outDir = Join-Path $root ("cache\perf-test\$stamp-$Label")
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+if ($CacheDir) {
+    $cacheDir = if ([System.IO.Path]::IsPathRooted($CacheDir)) { $CacheDir } else { Join-Path $root $CacheDir }
+} elseif ($CacheMode -eq 'warm') {
+    $cacheDir = if ([System.IO.Path]::IsPathRooted($SharedCacheDir)) { $SharedCacheDir } else { Join-Path $root $SharedCacheDir }
+    if (-not (Test-Path -LiteralPath $cacheDir)) { throw "Warm cache directory missing: $cacheDir" }
+} else {
+    $cacheDir = Join-Path $outDir 'cache'
+}
+New-Item -ItemType Directory -Force -Path $cacheDir | Out-Null
+$dataDir = if ($DataDir) {
+    if ([System.IO.Path]::IsPathRooted($DataDir)) { $DataDir } else { Join-Path $root $DataDir }
+} else {
+    Join-Path $root 'saves'
+}
 $stdout = Join-Path $outDir 'stdout.log'
 $stderr = Join-Path $outDir 'stderr.log'
 $stdin = Join-Path $outDir 'stdin.empty'
@@ -85,37 +114,133 @@ if (Get-Process -Name GTA6 -ErrorAction SilentlyContinue) {
     throw 'A GTA6 process is already running; refusing a concurrent session.'
 }
 
-$env:GTA6_GAME_DIR = $gameDir
-$env:GTA6_CACHE_DIR = $cacheDir
-$env:GTA6_DATA_DIR = $dataDir
-$env:GTA6_FRAME_LOG = '1'
-$env:GTA6_LOG = $LogFilter
-$env:GTA6_FULLSCREEN = '1'
-if ($DisplayMode) {
-    $env:GTA6_DISPLAY_MODE = $DisplayMode
-} else {
-    Remove-Item Env:GTA6_DISPLAY_MODE -ErrorAction SilentlyContinue
+function Write-FolderManifest {
+    param(
+        [string]$Folder,
+        [string]$Name,
+        [string]$Kind,
+        [string]$State = ''
+    )
+    $directory = if ([System.IO.Path]::IsPathRooted($Folder)) { $Folder } else { Join-Path $root $Folder }
+    if (-not (Test-Path -LiteralPath $directory)) {
+        return [pscustomobject]@{
+            kind = $Kind
+            state = $State
+            path = $directory
+            exists = $false
+            files = 0
+            bytes = 0
+            fingerprint = ''
+        }
+    }
+    $items = @(Get-ChildItem -LiteralPath $directory -File -Recurse -Force -ErrorAction SilentlyContinue |
+        Sort-Object FullName)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $bytes = 0L
+    foreach ($item in $items) {
+        $relative = $item.FullName.Substring($directory.Length).TrimStart('\', '/')
+        $sha = (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        $lines.Add("$relative|$($item.Length)|$($item.LastWriteTimeUtc.ToString('o'))|$sha")
+        $bytes += $item.Length
+    }
+    $fingerprint = if ($lines.Count) {
+        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N') + '.manifest')
+        [System.IO.File]::WriteAllLines($temp, $lines)
+        (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash.ToLowerInvariant()
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    } else { '' }
+    $outFile = Join-Path $outDir "$Name.json"
+    $manifest = [pscustomobject]@{
+        kind = $Kind
+        state = $State
+        path = $directory
+        exists = $true
+        files = $items.Count
+        bytes = $bytes
+        fingerprint = $fingerprint
+        entries = @($lines)
+    }
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $outFile -Encoding utf8
+    $manifest.PSObject.Copy()
 }
-if ($Keys) {
-    $env:GTA6_KEYS = $Keys
-} else {
-    Remove-Item Env:GTA6_KEYS -ErrorAction SilentlyContinue
+
+$source = [ordered]@{}
+try {
+    $gitHead = (& git -C $root rev-parse HEAD).Trim()
+    $gitBranch = (& git -C $root rev-parse --abbrev-ref HEAD).Trim()
+    $gitDirty = @(& git -C $root status --porcelain -unormal)
+    $patchFile = Join-Path $outDir 'source.patch'
+    & git -C $root diff --binary | Set-Content -LiteralPath $patchFile -Encoding utf8
+    $patchSize = if (Test-Path -LiteralPath $patchFile) { (Get-Item -LiteralPath $patchFile).Length } else { 0 }
+    $patchHash = if ($patchSize) {
+        (Get-FileHash -LiteralPath $patchFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    } else { '' }
+    $trackedHash = (& git -C $root ls-files -s).Trim() | Sort-Object | Out-String
+    $trackedDigest = if ($trackedHash) {
+        $temp = Join-Path ([System.IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString('N') + '.tracked')
+        Set-Content -LiteralPath $temp -Value $trackedHash -Encoding utf8
+        (Get-FileHash -LiteralPath $temp -Algorithm SHA256).Hash.ToLowerInvariant()
+        Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue
+    } else { '' }
+    $source = [ordered]@{
+        commit = $gitHead
+        branch = $gitBranch
+        dirtyEntries = $gitDirty.Count
+        dirty = @($gitDirty)
+        trackedFingerprint = $trackedDigest
+        patchSha256 = $patchHash
+        patchBytes = $patchSize
+    }
+    $source | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $outDir 'source.json') -Encoding utf8
+} catch {
+    $source = [ordered]@{ error = $_.Exception.Message }
 }
-Remove-Item Env:GTA6_SHADER_CACHE_KEY -ErrorAction SilentlyContinue
+
+$initialCache = Write-FolderManifest $cacheDir 'cache-before-run' 'cache' $CacheMode
+$scene = Write-FolderManifest $dataDir 'scene' 'data-directory' ''
+
+# Clear the whole engine namespace first. An inherited variable is otherwise
+# silently accepted by a later default and breaks both A/A and A/B isolation.
+foreach ($name in @([Environment]::GetEnvironmentVariables().Keys |
+    Where-Object { $_ -like 'GTA6_*' } | Sort-Object)) {
+    [Environment]::SetEnvironmentVariable($name, $null)
+}
+$setEnvironment = [ordered]@{}
+function Set-Gta6Environment([string]$Name, $Value) {
+    $text = "$Value"
+    [Environment]::SetEnvironmentVariable($Name, $text)
+    $setEnvironment[$Name] = $text
+}
+
+$engineSize = (Get-Item -LiteralPath $engine).Length
+Set-Gta6Environment 'GTA6_GAME_DIR' $gameDir
+Set-Gta6Environment 'GTA6_CACHE_DIR' $cacheDir
+Set-Gta6Environment 'GTA6_DATA_DIR' $dataDir
+Set-Gta6Environment 'GTA6_FRAME_LOG' '1'
+Set-Gta6Environment 'GTA6_LOG' $LogFilter
+Set-Gta6Environment 'GTA6_FULLSCREEN' '1'
+Set-Gta6Environment 'GTA6_SCENE_ID' $SceneId
+if ($DisplayMode) { Set-Gta6Environment 'GTA6_DISPLAY_MODE' $DisplayMode }
+if ($Keys) { Set-Gta6Environment 'GTA6_KEYS' $Keys }
+if ($KeysFrames) { Set-Gta6Environment 'GTA6_KEYS_FRAMES' $KeysFrames }
+if ($ExactCapture) {
+    $captureDir = Join-Path $outDir 'exact-capture'
+    New-Item -ItemType Directory -Force -Path $captureDir | Out-Null
+    Set-Gta6Environment 'GTA6_CAPTURE' $captureDir
+    Set-Gta6Environment 'GTA6_CAPTURE_FRAMES' ($CaptureFrames -join ',')
+    Set-Gta6Environment 'GTA6_CAPTURE_EXACT' '1'
+    if ($RelativeCapture) {
+        Set-Gta6Environment 'GTA6_CAPTURE_RELATIVE' '1'
+        Set-Gta6Environment 'GTA6_CAPTURE_ENTRY_DRAWS' "$EntryDraws"
+    }
+}
 if ($Profile) {
-    $env:GTA6_PROFILE = '1'
-    $env:GTA6_PROFILE_HZ = "$ProfileHz"
-    $env:GTA6_PROFILE_AFTER = "$ProfileAfter"
-    $env:GTA6_PROFILE_FOR = "$ProfileFor"
-    $env:GTA6_PROFILE_EVERY = "$ProfileEvery"
-    $env:GTA6_PROFILE_OUT = Join-Path $outDir 'cpu-profile.txt'
-} else {
-    Remove-Item Env:GTA6_PROFILE -ErrorAction SilentlyContinue
-    Remove-Item Env:GTA6_PROFILE_HZ -ErrorAction SilentlyContinue
-    Remove-Item Env:GTA6_PROFILE_AFTER -ErrorAction SilentlyContinue
-    Remove-Item Env:GTA6_PROFILE_FOR -ErrorAction SilentlyContinue
-    Remove-Item Env:GTA6_PROFILE_EVERY -ErrorAction SilentlyContinue
-    Remove-Item Env:GTA6_PROFILE_OUT -ErrorAction SilentlyContinue
+    Set-Gta6Environment 'GTA6_PROFILE' '1'
+    Set-Gta6Environment 'GTA6_PROFILE_HZ' "$ProfileHz"
+    Set-Gta6Environment 'GTA6_PROFILE_AFTER' "$ProfileAfter"
+    Set-Gta6Environment 'GTA6_PROFILE_FOR' "$ProfileFor"
+    Set-Gta6Environment 'GTA6_PROFILE_EVERY' "$ProfileEvery"
+    Set-Gta6Environment 'GTA6_PROFILE_OUT' (Join-Path $outDir 'cpu-profile.txt')
 }
 
 $captures = [System.Collections.Generic.List[object]]::new()
@@ -335,6 +460,7 @@ $fpsLines = @()
 $frameLines = @()
 $pipelineLines = @()
 $shaderLines = @()
+$optiscalerLines = @()
 $detileLines = @()
 $displayLines = @()
 foreach ($file in @($stdout, $stderr)) {
@@ -344,6 +470,7 @@ foreach ($file in @($stdout, $stderr)) {
         $frameLines += @($text | Where-Object { $_ -match 'frame times|usual frame|long frame' } | ForEach-Object { [string]$_ })
         $pipelineLines += @($text | Where-Object { $_ -match 'pipeline library|host pipelines all made|roots_made' } | ForEach-Object { [string]$_ })
         $shaderLines += @($text | Where-Object { $_ -match 'shader containers|shader cache|shader from the cache|translated and cached' } | ForEach-Object { [string]$_ })
+        $optiscalerLines += @($text | Where-Object { $_ -match 'OptiScaler|FidelityFX' } | ForEach-Object { [string]$_ })
         $detileLines += @($text | Where-Object { $_ -match 'GPU detile stage|GPU texture detile setup|texture detile compute' } | ForEach-Object { [string]$_ })
         $displayLines += @($text | Where-Object { $_ -match 'display mode reported|presenting to a window|title window fitted|viewport|fullscreen' } | ForEach-Object { [string]$_ })
     }
@@ -373,8 +500,63 @@ if ($RequireGameplayAfter -gt 0 -and $null -eq $firstGameplaySecond) {
         }
     }
 }
+$finalCache = Write-FolderManifest $cacheDir 'cache-after-run' 'cache' $CacheMode
+$exactCaptures = @()
+if ($ExactCapture) {
+    $captureDir = Join-Path $outDir 'exact-capture'
+    foreach ($manifestFile in @(Get-ChildItem -LiteralPath $captureDir -Filter 'frame-*-exact.json' -File -ErrorAction SilentlyContinue |
+        Sort-Object Name)) {
+        $manifest = Get-Content -LiteralPath $manifestFile.FullName -Raw | ConvertFrom-Json
+        $png = Join-Path $captureDir "frame-$($manifest.frame).png"
+        $exactCaptures += [pscustomobject]@{
+            frame = $manifest.frame
+            playOffset = $manifest.play_offset
+            entryFrame = $manifest.entry_frame
+            manifest = $manifestFile.FullName
+            png = $png
+            pngSha256 = if (Test-Path -LiteralPath $png) {
+                (Get-FileHash -LiteralPath $png -Algorithm SHA256).Hash.ToLowerInvariant()
+            } else { '' }
+            sceneId = $manifest.scene_id
+            sourceWidth = $manifest.source_width
+            sourceHeight = $manifest.source_height
+            outputWidth = $manifest.output_width
+            outputHeight = $manifest.output_height
+            width = $manifest.width
+            height = $manifest.height
+            format = $manifest.format
+            pixelsBlake3 = $manifest.pixels_blake3
+        }
+    }
+    if ($RelativeCapture) {
+        # En mode relatif, les numeros demandes sont des ecarts a l'entree en
+        # jeu ; le manifeste porte play_offset, et le numero absolu varie.
+        $missing = @($CaptureFrames | Where-Object { $f = $_; -not ($exactCaptures | Where-Object { $_.playOffset -eq $f }) })
+        if ($missing.Count) {
+            throw "Exact capture missing for play offset(s): $($missing -join ', '). Evidence: $outDir"
+        }
+        $noEntry = @($exactCaptures | Where-Object { -not $_.entryFrame })
+        if ($noEntry.Count) {
+            throw "Play entry was never seen; relative captures are meaningless. Evidence: $outDir"
+        }
+    } else {
+        $missing = @($CaptureFrames | Where-Object { $f = $_; -not ($exactCaptures | Where-Object { $_.frame -eq $f }) })
+        if ($missing.Count) {
+            throw "Exact capture missing for frame(s): $($missing -join ', '). Evidence: $outDir"
+        }
+    }
+    $wrongScene = @($exactCaptures | Where-Object { $_.sceneId -ne $SceneId })
+    if ($wrongScene.Count) { throw "Exact capture scene id mismatch: $outDir" }
+    $noPng = @($exactCaptures | Where-Object { -not $_.pngSha256 })
+    if ($noPng.Count) {
+        throw "Exact capture manifest without its PNG for frame(s): $(@($noPng | ForEach-Object { $_.frame }) -join ', '). Evidence: $outDir"
+    }
+    $wrongSize = @($exactCaptures | Where-Object { $_.format -ne 'RGBA8' })
+    if ($wrongSize.Count) { throw "Exact capture is not RGBA8: $outDir" }
+}
 $environment = [ordered]@{}
-foreach ($name in @('GTA6_LATE_WAIT', 'GTA6_ASYNC_PRESENT', 'GTA6_ASYNC_SUBMIT', 'GTA6_QUEUE_WAIT', 'GTA6_SPLIT_WAITS', 'GTA6_CUT_WAITS', 'GTA6_JOIN_PARTS', 'GTA6_RELAY', 'GTA6_GPU_TIMING', 'GTA6_GPU_DETILE', 'GTA6_GPU_DETILE_SETUP_TEST', 'GTA6_GPU_DETILE_COMPUTE_TEST', 'GTA6_GPU_DETILE_SOURCE_REFRESH_TEST', 'GTA6_GPU_DETILE_DISPATCH_TEST', 'GTA6_GPU_DETILE_PLANS_TEST', 'GTA6_GPU_DETILE_SHARED_BUFFER_TEST', 'GTA6_GPU_DETILE_ASYNC_TEST', 'GTA6_GPU_DETILE_VERIFY_TEST', 'GTA6_D3D12_DEBUG', 'GTA6_DROP_DETAIL', 'GTA6_CLAMP_REPORT', 'GTA6_RT_SCALE', 'GTA6_RT_SCALE_WIDTH', 'GTA6_RT_SCALE_HEIGHT', 'GTA6_COPY_CENSUS', 'GTA6_BIND_JUMP', 'GTA6_INDIRECT_WINDOW', 'GTA6_TEXTURE_STAGE_MB', 'GTA6_HEAP_TEXTURES', 'GTA6_COPY_PLAIN', 'GTA6_SCRATCH_POOL', 'GTA6_UPLOAD_POOL', 'GTA6_LIST_POOL', 'GTA6_REFRESH_ONCE', 'GTA6_WIDE_REFRESH', 'GTA6_VIEW_KNOWN', 'GTA6_JOURNAL_SHARED', 'GTA6_WAVE_ATOMIC_ADD', 'GTA6_COMPUTE_GROUP64', 'GTA6_CARD_FETCH_INFLIGHT', 'GTA6_CARD_FETCH_INFLIGHT_MB', 'GTA6_CARD_PIECE_KB', 'GTA6_CARD_BUFFERS', 'GTA6_CARD_REHASH_RUNS', 'GTA6_QUEUE2', 'GTA6_QUEUE2_REFETCH', 'GTA6_QUEUE2_LANDING_MB', 'GTA6_THREAD_CACHE', 'GTA6_DISPATCH_SCALE_REPORT', 'GTA6_HOST_WAVE', 'GTA6_FSR_NATIVE', 'GTA6_VIEW_LIMIT', 'GTA6_SHADER_OPT', 'GTA6_FULLSCREEN', 'GTA6_CARD_METER', 'GTA6_CARD_METER_PIPELINES', 'GTA6_CARD_METER_LIST_DETAIL', 'GTA6_CARD_METER_FRAMES', 'GTA6_CARD_METER_ROWS', 'GTA6_REFRESH_ONCE', 'GTA6_MESH_TEST', 'GTA6_WIDE_REFRESH', 'GTA6_REFRESH_SPLIT', 'GTA6_DROPPED_NAMES', 'GTA6_TEXTURE_NO_WAIT', 'GTA6_FFX_TITLE_DLL', 'GTA6_HOST_REAL', 'GTA6_RENDER_SCALE', 'GTA6_TEX_TURN', 'GTA6_FILL_PARALLEL', 'GTA6_JOURNAL_WROTE_FAST', 'GTA6_DESCRIPTOR_BATCH', 'GTA6_COPY_PLAIN', 'GTA6_SPREAD', 'GTA6_FSR_NATIVE_RATIO', 'GTA6_FSR_NATIVE_SCALE', 'GTA6_FSR_NATIVE_POOL', 'GTA6_FSR_NATIVE_TEXTURE')) {
+foreach ($name in @([Environment]::GetEnvironmentVariables().Keys |
+    Where-Object { $_ -like 'GTA6_*' } | Sort-Object)) {
     $environment[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 $summary = [ordered]@{
@@ -392,17 +574,29 @@ $summary = [ordered]@{
     }
     startedUtc = $started.ToUniversalTime().ToString('o')
     endedUtc = (Get-Date).ToUniversalTime().ToString('o')
+    cacheMode = $CacheMode
+    sceneId = $SceneId
+    source = $source
     engine = $engine
     engineSha256 = $engineHash
+    engineBytes = $engineSize
     gameDir = $gameDir
     cacheDir = $cacheDir
+    cacheBeforeRun = $initialCache
+    cacheAfterRun = $finalCache
     dataDir = $dataDir
+    sceneManifest = $scene
     settingsFile = if ($settingsFile) { $settingsFile.FullName } else { '' }
     settingsSha256 = $settingsHash
     displayMode = $DisplayMode
     scriptedKeys = $Keys
+    scriptedKeysFrames = $KeysFrames
+    exactCapture = [bool]$ExactCapture
+    captureFrames = @($CaptureFrames)
+    exactCaptures = @($exactCaptures)
     captures = @($captures)
     environment = $environment
+    environmentSetByHarness = @($setEnvironment)
     profileAfter = if ($Profile) { $ProfileAfter } else { $null }
     profileFor = if ($Profile) { $ProfileFor } else { $null }
     profileEvery = if ($Profile) { $ProfileEvery } else { $null }
@@ -411,6 +605,8 @@ $summary = [ordered]@{
     displayLines = $displayLines
     pipelineLineCount = $pipelineLines.Count
     shaderLineCount = $shaderLines.Count
+    optiscalerLineCount = $optiscalerLines.Count
+    optiscalerTail = @($optiscalerLines | Select-Object -Last 40 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 800) { $s.Substring(0, 800) } else { $s } })
     detileLineCount = $detileLines.Count
     detileTail = @($detileLines | Select-Object -Last 32 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
     pipelineTail = @($pipelineLines | Select-Object -Last 8 | ForEach-Object { $s = [string]$_; if ($s.Length -gt 600) { $s.Substring(0, 600) } else { $s } })
@@ -422,11 +618,16 @@ $summary = [ordered]@{
 }
 $summary | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $outDir 'summary.json') -Encoding utf8
 $samples | Export-Csv -LiteralPath (Join-Path $outDir 'samples.csv') -NoTypeInformation -Encoding utf8
+if ($stopReason -eq 'process-exited') {
+    throw "GTA6 exited at $($p.ExitCode) before the requested duration. Evidence: $outDir"
+}
 Write-Host "Output: $outDir"
 Write-Host "Engine SHA256: $engineHash"
 Write-Host "FPS lines: $($fpsLines.Count)"
 Write-Host "GPU detile lines: $($detileLines.Count)"
+Write-Host "OptiScaler/FidelityFX lines: $($optiscalerLines.Count)"
 foreach ($line in ($detileLines | Select-Object -Last 24)) { Write-Host $line }
+foreach ($line in ($optiscalerLines | Select-Object -Last 24)) { Write-Host $line }
 foreach ($line in ($fpsLines | Select-Object -Last 4)) { Write-Host $line }
 foreach ($line in ($pipelineLines | Select-Object -Last 4)) { Write-Host $line }
 foreach ($line in ($shaderLines | Select-Object -Last 2)) { Write-Host $line }

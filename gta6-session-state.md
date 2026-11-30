@@ -146,7 +146,42 @@
    jamais un correctif de production. **Constructeur BVH :** désactivé par défaut ; r24 refuse 220 à plus de
    1 300 dispatchs/frame de ses étapes, alors que les programmes RT parcourent encore des structures non
    construites. C'est un risque de correction/stabilité (blocage GPU déjà observé en amont), pas un levier
-   de performance. **Candidat suivant, tâche #41 :** la revue de qualité exclut `LOADS` du candidat gameplay : réutiliser deux lectures UAV d'un même endroit peut changer le résultat si un autre thread écrit entre elles. Le code est conservé, mais `GTA6_SHADER_OPT=47` n'active que `DEAD`, `FOLD`, `REUSE`, `FACTS` et `FIRST`. À titre d'analyse hors jeu seulement, le jeu complet `63` réduit sur `cb6adcc6da2613ff` le DXIL **20 096→13 976 octets (−30,5 %)**, les appels **309→234** et le désassemblage **2 997→1 876 lignes** ; les 2 atomics, 3 stores UAV et 1 opération de vague restent. Les deux versions `0`/`63` passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé** dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts, préflight solo du candidat, puis paires de 300 s `0`/`47`, `GTA6_DISPLAY_MODE=3840x2160` des deux côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues automatiquement au lieu d'être déduites de la capture. Après chaque course, r73 refuse de poursuivre si la source n'est pas 3840×2160, si la scène tenue ou les deux captures échouent, ou si binaire, réglages et taille de sortie changent entre préflight, contrôle et candidat. La validation des 1 133 conteneurs du corpus est terminée : `0`, `47` et `63` donnent tous **1 130 valides sur 1 133**, avec exactement les trois mêmes erreurs de signature (`6695d7f5e3f6d351`, `f841ad74ec6e7367`, `63083c777948927a`). Le shader dominant en `47` passe aussi la création de son pipeline D3D12. Aucun gain gameplay n'est encore affirmé.
+   de performance. **Candidat suivant, tâche #41 :** la revue de qualité exclut `LOADS` du candidat gameplay : réutiliser deux lectures UAV d'un même endroit peut changer le résultat si un autre thread écrit entre elles. Le code est conservé, mais `GTA6_SHADER_OPT=47` n'active que `DEAD`, `FOLD`, `REUSE`, `FACTS` et `FIRST`. À titre d'analyse hors jeu seulement, le jeu complet `63` réduit sur `cb6adcc6da2613ff` le DXIL **20 096→13 976 octets (−30,5 %)**, les appels **309→234** et le désassemblage **2 997→1 876 lignes** ; les 2 atomics, 3 stores UAV et 1 opération de vague restent. Les deux versions `0`/`63` passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue. **Protocole r73 gravé** dans `cache/perf-test/pair-r73-shader-opt.ps1` : même `GTA6.exe`, clones de sauvegarde distincts, préflight solo du candidat, puis paires de 300 s `0`/`47`, `GTA6_DISPLAY_MODE=3840x2160` des deux côtés, `-RequireGameplayAfter 120`, `-MinimumDraws 2000` et captures. Le harnais conserve désormais aussi la ligne `presenting to a window` dans `summary.json`, donc source et swap chain sont lues automatiquement au lieu d'être déduites de la capture. Après chaque course, r73 refuse de poursuivre si la source n'est pas 3840×2160, si la scène tenue ou les deux captures échouent, ou si binaire, réglages et taille de sortie changent entre préflight, contrôle et candidat. La validation des 1 133 conteneurs du corpus est terminée : `0`, `47` et `63` donnent tous **1 130 valides sur 1 133**, avec exactement les trois mêmes erreurs de signature (`6695d7f5e3f6d351`, `f841ad74ec6e7367`, `63083c777948927a`). Le shader dominant en `47` passe aussi la création de son pipeline D3D12. Aucun gain gameplay n'est encore affirmé. **Préflight r73 rendu le 30/11**
+   (`20261130-063521-shader-opt-r73-preflight`, candidat `47`, binaire
+   `b47664b9b92fce55204041b8ea99535fe08239924e1c2dbc0f743597f116a0bb`) : la nouvelle
+   valeur change l'empreinte de traduction et le nom des pipelines, donc le cache `0` n'est pas réutilisable.
+   Le préflight a chargé 461 825 282 octets de pipelines puis en a sauvegardé jusqu'à 513 500 730 ;
+   il est resté à **122 draws maximum**, avec **4 044 dessins perdus faute de pipeline** et
+   **2 433 pipelines encore en construction**. Porte gameplay FAIL, capture sur l'écran titre ;
+   **aucun contrôle ni candidat de 300 s n'a été lancé**. Protocole de préchauffage séparé gravé dans
+   `cache/perf-test/warm-r73-shader-cache.ps1` : sauvegarde persistante dédiée, jusqu'à cinq courses,
+   puis arrêt seulement après gameplay tenu et 90 dernières secondes sans pipeline créé, en attente
+   ou dessin perdu. La paire r73 refuse désormais aussi toute activité de pipeline après 120 s.
+   Premier préchauffage (`20261130-064442-shader-opt-r73-warm1`) : cache chargé à 487 243 672 octets,
+   sauvegardé jusqu'à 513 500 730, **37 draws maximum**, porte FAIL ; son lecteur s'est arrêté sur
+   les codes couleur ANSI insérés entre les noms de champs et leurs valeurs. Lecture corrigée par
+   retrait ANSI avant extraction, y compris pour les compteurs de pipelines ; aucun temps de ce
+   préchauffage n'est une mesure de performance. **Les cinq préchauffages corrigés ont tous échoué**
+   (maxima **1 702, 13, 1 515, 1 154 et 1 699 draws**) : aucun marqueur `warm-done`, donc aucune
+   paire r73 lancée. Le dernier (`20261130-070517-shader-opt-r73-warm5`) est resté en scène sombre
+   avec **1 175 draws et 1 057 dessins perdus faute de pipeline**, tandis que **1 665 pipelines étaient
+   encore en construction** à la dernière ligne. Les compteurs de fin du wrapper ne prouvent pas un
+   régime stable : les lignes réelles du jeu contiennent les pertes. `47` reste donc non adopté et
+   `GTA6_SHADER_OPT=0` reste le défaut.
+   **Défaut visuel fourni par le fondateur le 30/11** (`Enregistrement 2026-11-30 070732.mp4`,
+   98,233 s, H.264 1920×1080, conteneur 30 images/s) : **2 016 paires d'images consécutives
+   identiques sur 2 947 (68,43 %)**, différence absolue médiane **0,0072**, plus long gel **3,033 s**,
+   **67 intervalles figés d'au moins 0,267 s** (par exemple 14,400-16,167 s, 50,900-52,567 s et
+   61,833-64,200 s). L'indicateur du jeu descend de **30 FPS sur les menus à 11 puis 4 FPS** sur les
+   scènes sombres/cinématiques. Le début de l'enregistrement chevauche la fin du préchauffage froid,
+   mais la vidéo continue après cette course : les pipelines froids expliquent une partie des pertes
+   massives, pas nécessairement les 98 secondes. **Aucune preuve ne montre encore que la logique du
+   scénario elle-même se désynchronise.** Deux hypothèses ont été vérifiées dans le code : les
+   readbacks retardés sont bien recopiés dans `Host::settle` et `Host::relay_land` avant le signal de
+   fin, et les présentations restent ordonnées ; l'ancien commentaire affirmant le contraire est
+   corrigé. Le chemin de texture documenté peut encore publier un contenu changé sur la liste
+   suivante, donc avec une image de retard ; il reste à reproduire et attribuer ce risque par une
+   scène identique, sans le déclarer cause de cette vidéo.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
@@ -397,6 +432,20 @@
    donnée de cache. `run-direct-diag.ps1` déduit sa racine du dépôt et accepte `-GameDir` pour un paquet externe ;
    le commentaire de `GTA6_ASK_ONCE` est corrigé (activé par défaut). Liens du README et syntaxe PowerShell
    vérifiés ; `cargo fmt --check` et `cargo check --release` rejoués verts.
+10. **Copies de mémoire par pièces de 64 Kio, candidat `GTA6_COPY_CHUNK=1` (30/11).** Une grande copie
+   vers un buffer hôte est découpée sur des frontières alignées ; chaque pièce est essayée en place sous
+   le gestionnaire d'exception existant, puis seule la pièce qui rencontre une page absente est terminée
+   par le repli noyau creux. Les petites lectures et les destinations dans la mémoire du titre ne passent
+   pas par ce chemin. `GTA6_COPY_PLAIN` reste éteint pendant l'A/B. Test ajouté : une pièce après un trou
+   est bien copiée. Portes fraîches : **formatage vert, clippy diagnostics `-D warnings` vert, 265 tests
+   graphiques passés, 0 échec, 6 ignorés, 24 tests WARP filtrés, `cargo check --release` vert**. Diagnostic
+   conservé hors du dossier de build : **10 353 152 octets, SHA-256
+   `a3e02817a592b1668f1f2004b6f52e8ed36ff76bfbb080903e3763ccb9ecf102`** ; le `GTA6.exe` livré à la
+   racine n'a pas changé. Protocole `cache/perf-test/pair-r74-copy-chunk.ps1` : préflight candidat de 180 s,
+   puis contrôle `0` et candidat `1` de 300 s, clones frais de `saves-r59`, source 3840×2160, porte après
+   120 s à 2 000 draws, deux captures par course, aucun pipeline créé/attendu/perdu après la porte. Le
+   lecteur exige aussi les compteurs de pièces côté candidat et leur absence côté contrôle. **Paire lancée
+   le 30/11 ; aucun verdict de gain tant qu'elle n'est pas terminée et relue.**
 
 ## Run dirs du jour (cache/perf-test/, gitignorés) — fenêtre 280-350
 **29/11 :** 130013-balayage-plancher-par-defaut-r31a (154,0 en jeu, base livrée) · 134704-xmem-meter-jeu-r32a ·

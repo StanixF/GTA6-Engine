@@ -318,11 +318,21 @@ impl Lane {
     /// Waits on this thread, with its `event`, until the card has run
     /// `job`.
     pub(crate) fn wait(&self, job: u64, event: HANDLE) -> windows::core::Result<()> {
+        self.wait_as(job, event, crate::timing::FenceWait::CopyQueue)
+    }
+
+    /// Waits as [`Self::wait`], with the purpose named in the frame's report.
+    pub(crate) fn wait_as(
+        &self,
+        job: u64,
+        event: HANDLE,
+        kind: crate::timing::FenceWait,
+    ) -> windows::core::Result<()> {
         // SAFETY: the lane's fence and the caller's event.
         unsafe {
             if self.fence.GetCompletedValue() < job {
                 self.fence.SetEventOnCompletion(job, event)?;
-                WaitForSingleObject(event, INFINITE);
+                crate::timing::fence(kind, || WaitForSingleObject(event, INFINITE));
             }
         }
         Ok(())
@@ -539,7 +549,9 @@ impl Second {
                     if self.reached.SetEventOnCompletion(hold, event).is_err() {
                         return;
                     }
-                    WaitForSingleObject(event, INFINITE);
+                    crate::timing::fence(crate::timing::FenceWait::CopyQueue, || {
+                        WaitForSingleObject(event, INFINITE)
+                    });
                 }
             }
             if self.up.done(job) {
