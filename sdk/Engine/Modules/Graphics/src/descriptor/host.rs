@@ -1160,6 +1160,26 @@ fn null_sampler(at: D3D12_CPU_DESCRIPTOR_HANDLE) {
     unsafe { host.device.CreateSampler(&desc, at) };
 }
 
+/// Sorts and joins dynamic-slot ranges that touch. The allocator's ranges do
+/// not overlap in a healthy list; joining them also makes a repeated release
+/// harmless instead of counting the same taken slot twice.
+fn merged_dynamic_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    ranges.retain(|&(_, n)| n != 0);
+    ranges.sort_unstable();
+    let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
+    for (first, n) in ranges {
+        let end = first.saturating_add(n);
+        if let Some((_, last_end)) = merged.last_mut()
+            && first <= *last_end
+        {
+            *last_end = (*last_end).max(end);
+        } else {
+            merged.push((first, end));
+        }
+    }
+    merged
+}
+
 impl HostHeap {
     /// `n` consecutive free dynamic slots (view heaps only), taken until
     /// [`HostHeap::release`]: the first's index.
@@ -1804,7 +1824,7 @@ impl HostHeap {
             return;
         };
         let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
-        let end = (at + n).min(self.dynamic) as usize;
+        let end = at.saturating_add(n).min(self.dynamic) as usize;
         if let Some(slots) = guard.1.get_mut(at as usize..end) {
             let given = slots.iter().filter(|taken| **taken).count() as u32;
             self.free
@@ -1813,6 +1833,52 @@ impl HostHeap {
                 .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
             slots.fill(false);
         }
+    }
+
+    /// Gives back several ranges under one lock. A list can hold thousands of
+    /// tables; taking the allocator lock once per table made retirement a
+    /// visible cost on the completion path. Adjacent and overlapping ranges
+    /// are merged first, so a range repeated by a caller is still counted
+    /// only once.
+    pub(crate) fn release_many(&self, ranges: impl IntoIterator<Item = (u32, u32)>) {
+        #[cfg(feature = "diagnostics")]
+        let started = std::time::Instant::now();
+        let ranges: Vec<(u32, u32)> = ranges.into_iter().collect();
+        #[cfg(feature = "diagnostics")]
+        let asked = ranges.len();
+        let ranges = merged_dynamic_ranges(ranges);
+        if ranges.is_empty() {
+            return;
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            use crate::copystat::{C, add};
+            add(C::DescriptorBatchCalls, 1);
+            add(C::DescriptorBatchRanges, asked as u64);
+        }
+        let mut guard = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        let mut given = 0u32;
+        for (first, end) in ranges {
+            let Some(at) = first.checked_sub(self.count) else {
+                continue;
+            };
+            let end = end.min(self.dynamic) as usize;
+            if let Some(slots) = guard.1.get_mut(at as usize..end) {
+                given += slots.iter().filter(|taken| **taken).count() as u32;
+                slots.fill(false);
+            }
+        }
+        if given != 0 {
+            self.free
+                .fetch_add(given, std::sync::atomic::Ordering::Relaxed);
+            self.too_long
+                .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+        }
+        #[cfg(feature = "diagnostics")]
+        crate::copystat::add(
+            crate::copystat::C::DescriptorBatchNs,
+            started.elapsed().as_nanos() as u64,
+        );
     }
 
     /// Makes slot `index` (a dynamic one) from `view`; a null view if the
@@ -4024,6 +4090,51 @@ mod tests {
         // Long after the last table, a write is due at once.
         heap.queue_texture(2, true, false, frame + 3 + TABLED_FRAMES);
         assert_eq!(slots(frame + 3 + TABLED_FRAMES), [2]);
+    }
+
+    #[test]
+    fn touching_dynamic_ranges_merge_without_counting_a_repeat_twice() {
+        assert_eq!(
+            merged_dynamic_ranges(vec![(20, 5), (10, 3), (13, 4), (40, 0), (u32::MAX, 1)]),
+            vec![(10, 17), (20, 25), (u32::MAX, u32::MAX)]
+        );
+        assert!(merged_dynamic_ranges(vec![(1, 0)]).is_empty());
+    }
+
+    #[test]
+    fn batched_dynamic_release_joins_ranges_and_is_idempotent() {
+        let Some(heap) = HostHeap::new(false, 4) else {
+            return; // no host GPU
+        };
+        let a = heap.dynamic(10).unwrap();
+        let b = heap.dynamic(10).unwrap();
+        assert_eq!(b, a + 10);
+        heap.release_many([(b, 10), (a + 5, 5), (a, 5), (a, 5)]);
+        // Allocation does not rewind its ring cursor or join a run across
+        // the end of the ring. Check the slots themselves, not where the
+        // next search begins.
+        let guard = heap.next.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            guard.1[a as usize..(a + 20) as usize]
+                .iter()
+                .all(|taken| !taken)
+        );
+        assert_eq!(
+            heap.free.load(std::sync::atomic::Ordering::Relaxed),
+            heap.dynamic
+        );
+        drop(guard);
+        heap.release(a, 20);
+        assert_eq!(
+            heap.free.load(std::sync::atomic::Ordering::Relaxed),
+            heap.dynamic
+        );
+        // Repeating a retired range must not manufacture free slots.
+        heap.release_many([(a, 20)]);
+        assert_eq!(
+            heap.free.load(std::sync::atomic::Ordering::Relaxed),
+            heap.dynamic
+        );
     }
 
     #[test]

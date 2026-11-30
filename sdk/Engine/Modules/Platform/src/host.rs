@@ -139,6 +139,12 @@ const XINPUT_CAPS_DOCUMENTED: u32 = 0x1F;
 /// The ten buttons every XInput gamepad reports in its capability mask.
 const XINPUT_PAD_BUTTONS: u16 = 0x03FF;
 
+pub(crate) fn believable_pad(kind: u8, flags: u32, buttons: u16) -> bool {
+    kind == 1
+        && flags & !XINPUT_CAPS_DOCUMENTED == 0
+        && buttons & XINPUT_PAD_BUTTONS == XINPUT_PAD_BUTTONS
+}
+
 /// What one slot's answers mean.
 ///
 /// A pad says it is a gamepad, sets no undocumented capability bit, and reports
@@ -150,10 +156,7 @@ fn classify_pad(state_ok: bool, kind: u8, flags: u32, buttons: u16) -> Pad {
     if !state_ok {
         return Pad::Absent;
     }
-    let believable = kind == 1
-        && flags & !XINPUT_CAPS_DOCUMENTED == 0
-        && buttons & XINPUT_PAD_BUTTONS == XINPUT_PAD_BUTTONS;
-    if believable {
+    if believable_pad(kind, flags, buttons) {
         Pad::Present
     } else {
         Pad::Virtual

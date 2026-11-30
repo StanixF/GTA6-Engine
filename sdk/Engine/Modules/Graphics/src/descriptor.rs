@@ -327,6 +327,32 @@ pub(crate) fn release_dynamic(heap: usize, first: u32, n: u32) {
     }
 }
 
+/// Gives a list's dynamic tables back with one heap-registry read and one
+/// allocator lock per consecutive heap group, rather than both per table.
+/// Ranges stay in their recorded order inside a group; the host heap merges
+/// the ones that touch before it marks any slot free.
+#[cfg(windows)]
+pub(crate) fn release_dynamic_many(ranges: &[(usize, u32, u32)]) {
+    let heaps = SHADER_HEAPS.read().unwrap_or_else(|e| e.into_inner());
+    let mut from = 0;
+    while from < ranges.len() {
+        let heap = ranges[from].0;
+        let mut to = from + 1;
+        while to < ranges.len() && ranges[to].0 == heap {
+            to += 1;
+        }
+        if heaps.iter().any(|&(_, _, h)| h == heap)
+            // SAFETY: registered heaps are live (removed when dropped).
+            && let Some(Some(host)) = unsafe { &*(heap as *const Heap) }.host.get()
+        {
+            host.release_many(ranges[from..to].iter().map(|&(_, first, n)| (first, n)));
+            #[cfg(feature = "diagnostics")]
+            crate::copystat::add(crate::copystat::C::DescriptorBatchLocks, 1);
+        }
+        from = to;
+    }
+}
+
 #[cfg(windows)]
 impl Drop for Heap {
     fn drop(&mut self) {

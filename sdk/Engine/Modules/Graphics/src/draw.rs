@@ -600,10 +600,16 @@ pub(crate) struct State {
 
 impl Drop for State {
     fn drop(&mut self) {
-        for &(heap, first, n) in &self.dynamic {
-            crate::descriptor::release_dynamic(heap, first, n);
-        }
+        self.give_dynamic_back();
     }
+}
+
+/// Whether a list returns all its descriptor ranges in one batch per heap.
+/// Off until the played binary shows a gain: the ordered one-range path stays
+/// the reference for the A/B.
+fn descriptor_batch() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_DESCRIPTOR_BATCH").is_some_and(|v| v == "1"))
 }
 
 /// A pass binds a target the scale would shrink but whose host texture was
@@ -642,6 +648,20 @@ fn unshrunk_target(texture: &ID3D12Resource, kind: &str) {
 }
 
 impl State {
+    /// Returns the dynamic slots held by this list. Every submission has
+    /// finished before either path runs; batching changes only how the
+    /// allocator's lock is taken, never when a slot becomes reusable.
+    fn give_dynamic_back(&mut self) {
+        if descriptor_batch() {
+            crate::descriptor::release_dynamic_many(&self.dynamic);
+            self.dynamic.clear();
+        } else {
+            for (heap, first, n) in self.dynamic.drain(..) {
+                crate::descriptor::release_dynamic(heap, first, n);
+            }
+        }
+    }
+
     /// The list's submission has run (submissions are waited for): the
     /// dynamic slots its tables were made in are given back, not kept
     /// until the title resets the list. A frame of the opening cutscene
@@ -662,9 +682,7 @@ impl State {
                 tracing::warn!("a list ran again after its descriptor tables were given back")
             });
         }
-        for (heap, first, n) in self.dynamic.drain(..) {
-            crate::descriptor::release_dynamic(heap, first, n);
-        }
+        self.give_dynamic_back();
         self.fresh_tables.clear();
         self.root_srv_slots.clear();
         self.root_uav_slots.clear();

@@ -817,6 +817,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parallel_fills_allow_shared_sources_but_not_destination_aliases() {
+        // Sources may overlap: every job only reads them.
+        assert!(HostList::independent_fills(&[
+            (100, 10, 8),
+            (120, 12, 8),
+            (140, 10, 8),
+        ]));
+        // A destination may not overlap another destination.
+        assert!(!HostList::independent_fills(&[(100, 10, 8), (104, 30, 8),]));
+        // Nor may it overlap a source, in either recording order.
+        assert!(!HostList::independent_fills(
+            &[(100, 10, 8), (120, 104, 8),]
+        ));
+        assert!(!HostList::independent_fills(
+            &[(100, 104, 8), (120, 10, 8),]
+        ));
+        // Empty fills do not touch memory; overflow is rejected.
+        assert!(HostList::independent_fills(&[(usize::MAX, 0, 0)]));
+        assert!(!HostList::independent_fills(&[(usize::MAX, 0, 1)]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parallel_fills_copy_every_byte_before_returning() {
+        const N: usize = 8;
+        const LEN: usize = 4 << 10;
+        let sources: Vec<Vec<u8>> = (0..N)
+            .map(|i| (0..LEN).map(|k| (i * 37 + k * 11) as u8).collect())
+            .collect();
+        let mut destination = vec![0; N * LEN];
+        let fills: Vec<(usize, usize, usize)> = sources
+            .iter()
+            .enumerate()
+            .map(|(i, source)| {
+                (
+                    destination.as_mut_ptr() as usize + i * LEN,
+                    source.as_ptr() as usize,
+                    LEN,
+                )
+            })
+            .collect();
+        assert!(HostList::prepare_fills(&fills));
+        for (i, source) in sources.iter().enumerate() {
+            assert_eq!(&destination[i * LEN..(i + 1) * LEN], source);
+        }
+    }
+
+    #[test]
     fn joined_fetch_copies_joins_only_contiguous_pieces_of_one_copy() {
         const PIECE: usize = 64 << 10;
         let pieces = [
@@ -8501,6 +8549,130 @@ impl HostList {
             .any(|work| work.writes_to(resource))
     }
 
+    /// Whether consecutive independent scratch fills may be copied by the
+    /// kept wide workers (`GTA6_FILL_PARALLEL=1`; off until an in-game A/B
+    /// proves it). No step is moved: only an already consecutive run of
+    /// fills is considered.
+    fn fill_parallel() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GTA6_FILL_PARALLEL").is_some_and(|v| v == "1"))
+    }
+
+    /// Runs one scratch fill, including the diagnostics that belong to the
+    /// ordered path. The parallel path accounts for a whole run at once and
+    /// calls [`fill_check::runs`] before dispatching the copies.
+    fn run_fill(dst: usize, src: usize, len: usize) -> usize {
+        #[cfg(feature = "diagnostics")]
+        {
+            use crate::copystat::{C, add};
+            add(C::Copies, 1);
+            add(C::CopyBytes, len as u64);
+            fill_check::runs(src, len);
+        }
+        crate::shadow::timed(6, || {
+            copy_mapped(dst as *mut u8, src as *const u8, len, false)
+        });
+        len
+    }
+
+    /// Whether these fills commute. Sources may overlap each other; a
+    /// destination may overlap neither another destination nor any source.
+    /// The sweep is linearithmic and deliberately conservative: an alias
+    /// leaves the whole consecutive run on the ordered path.
+    fn independent_fills(fills: &[(usize, usize, usize)]) -> bool {
+        let mut ranges = Vec::with_capacity(2 * fills.len());
+        for &(dst, src, len) in fills {
+            if len == 0 {
+                continue;
+            }
+            let (Some(dst_end), Some(src_end)) = (dst.checked_add(len), src.checked_add(len))
+            else {
+                return false;
+            };
+            ranges.push((src, src_end, false));
+            ranges.push((dst, dst_end, true));
+        }
+        ranges.sort_unstable();
+        let (mut any_end, mut dst_end) = (0, 0);
+        for (from, to, destination) in ranges {
+            if (destination && from < any_end) || (!destination && from < dst_end) {
+                return false;
+            }
+            any_end = any_end.max(to);
+            if destination {
+                dst_end = dst_end.max(to);
+            }
+        }
+        true
+    }
+
+    /// Prepares an eligible consecutive fill run on the wide workers. True
+    /// means the caller must skip the run; false leaves it to the ordered
+    /// loop. The bytes and the order of every other step are unchanged.
+    fn prepare_fills(fills: &[(usize, usize, usize)]) -> bool {
+        const FILLS: usize = 8;
+        const BYTES: usize = 32 << 10;
+        const GROUP_BYTES: usize = 16 << 10;
+        const GROUP_FILLS: usize = 32;
+        let bytes: usize = fills.iter().map(|&(_, _, len)| len).sum();
+        if fills.len() < FILLS || bytes < BYTES {
+            return false;
+        }
+        #[cfg(feature = "diagnostics")]
+        use crate::copystat::{C, add};
+        if !Self::independent_fills(fills) {
+            #[cfg(feature = "diagnostics")]
+            add(C::FillParallelFallbacks, 1);
+            return false;
+        }
+        let mut jobs: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+        let mut group: Vec<(usize, usize, usize)> = Vec::new();
+        let mut group_bytes = 0;
+        for &(dst, src, len) in fills {
+            group.push((dst, src, len));
+            group_bytes += len;
+            if group_bytes >= GROUP_BYTES || group.len() == GROUP_FILLS {
+                jobs.push(Box::new(move || {
+                    for (dst, src, len) in group {
+                        copy_mapped(dst as *mut u8, src as *const u8, len, false);
+                    }
+                }));
+                group = Vec::new();
+                group_bytes = 0;
+            }
+        }
+        if !group.is_empty() {
+            jobs.push(Box::new(move || {
+                for (dst, src, len) in group {
+                    copy_mapped(dst as *mut u8, src as *const u8, len, false);
+                }
+            }));
+        }
+        if jobs.len() < 2 {
+            return false;
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            add(C::Copies, fills.len() as u64);
+            add(C::CopyBytes, bytes as u64);
+            for &(_, src, len) in fills {
+                fill_check::runs(src, len);
+            }
+        }
+        #[cfg(feature = "diagnostics")]
+        {
+            add(C::FillParallelRuns, 1);
+            add(C::FillParallelFills, fills.len() as u64);
+            add(C::FillParallelBytes, bytes as u64);
+        }
+        #[cfg(feature = "diagnostics")]
+        let started = std::time::Instant::now();
+        crate::shadow::wide_run(jobs);
+        #[cfg(feature = "diagnostics")]
+        add(C::FillParallelUs, started.elapsed().as_micros() as u64);
+        true
+    }
+
     /// Runs the list's submission-time steps; refreshes go into `batch`
     /// (the title's big buffers, a 174 MB one among them, are read by most
     /// lists of a submission, through many ranges).
@@ -8512,7 +8684,38 @@ impl HostList {
         // the originals stay here until reset to keep captured GPU resources
         // alive for the submitted command list.
         let copies = self.deferred().copies.clone();
-        for step in &copies {
+        let mut at = 0;
+        while at < copies.len() {
+            if Self::fill_parallel()
+                && let Step::Fill(_, _, _) = copies[at]
+            {
+                let mut end = at + 1;
+                while end < copies.len() && matches!(copies[end], Step::Fill(_, _, _)) {
+                    end += 1;
+                }
+                let fills: Vec<(usize, usize, usize)> = copies[at..end]
+                    .iter()
+                    .map(|step| match *step {
+                        Step::Fill(dst, src, len) => (dst, src, len),
+                        _ => unreachable!(),
+                    })
+                    .collect();
+                let bytes: usize = fills.iter().map(|&(_, _, len)| len).sum();
+                if fills.len() >= 8 && bytes >= 32 << 10 {
+                    if Self::prepare_fills(&fills) {
+                        at = end;
+                        continue;
+                    }
+                    // An eligible but aliasing run was rejected as a whole.
+                    // Finish it in order rather than testing every fill.
+                    for &(dst, src, len) in &fills {
+                        Self::run_fill(dst, src, len);
+                    }
+                    at = end;
+                    continue;
+                }
+            }
+            let step = &copies[at];
             let started = std::time::Instant::now();
             let copied = match step {
                 &Step::Copy(dst, src, len) => {
@@ -8524,25 +8727,17 @@ impl HostList {
                     crate::shadow::timed(7, || batch.title_wrote(dst, len));
                     #[cfg(feature = "diagnostics")]
                     fill_check::copy_runs(dst, src, len);
+                    // With the submission's one asking: the journal learns it.
+                    // The guard covers the copy itself, so a new asking waits
+                    // for bytes the lock-free path did not have to note.
+                    let title_copy = crate::watch::title_copy_begin();
                     crate::shadow::timed(6, || {
                         copy_mapped(dst as *mut u8, src as *const u8, len, true)
                     });
-                    // With the submission's one asking: the journal learns it.
-                    crate::shadow::timed(7, || crate::watch::wrote(dst, len));
+                    crate::shadow::timed(7, || crate::watch::wrote(dst, len, title_copy.idle()));
                     len
                 }
-                &Step::Fill(dst, src, len) => {
-                    #[cfg(feature = "diagnostics")]
-                    {
-                        add(C::Copies, 1);
-                        add(C::CopyBytes, len as u64);
-                        fill_check::runs(src, len);
-                    }
-                    crate::shadow::timed(6, || {
-                        copy_mapped(dst as *mut u8, src as *const u8, len, false)
-                    });
-                    len
-                }
+                &Step::Fill(dst, src, len) => Self::run_fill(dst, src, len),
                 Step::Refresh(shadow, address, len) => {
                     #[cfg(feature = "diagnostics")]
                     {
@@ -8550,6 +8745,7 @@ impl HostList {
                         add(C::RefreshBytes, *len as u64);
                     }
                     batch.add(shadow, *address, *len);
+                    at += 1;
                     continue;
                 }
                 Step::Run(work) | Step::Host(work) => {
@@ -8567,6 +8763,7 @@ impl HostList {
                         add(C::Runs, 1);
                         add(C::RunUs, started.elapsed().as_micros() as u64);
                     }
+                    at += 1;
                     continue;
                 }
                 Step::GpuWrite(shadow, address, len) => {
@@ -8584,6 +8781,7 @@ impl HostList {
                         add(C::GpuWrites, 1);
                         add(C::SnapshotUs, snapshot.elapsed().as_micros() as u64);
                     }
+                    at += 1;
                     continue;
                 }
                 Step::Texture(staging) => {
@@ -8602,11 +8800,13 @@ impl HostList {
                     if due {
                         staging.refresh(batch, self);
                     }
+                    at += 1;
                     continue;
                 }
             };
             preparing(0, started.elapsed().as_micros() as u64);
             preparing(1, copied as u64);
+            at += 1;
         }
     }
 }
@@ -10055,6 +10255,8 @@ impl Meter {
         let slow = crate::watch::slow_asks();
         #[cfg(feature = "diagnostics")]
         let journal_reads = crate::watch::journal_read_stats();
+        #[cfg(feature = "diagnostics")]
+        let wrote_fast = crate::watch::wrote_fast_stats();
         // Over the same frames as the counts above.
         #[cfg(feature = "diagnostics")]
         let drops = crate::pipeline::take_drops();
@@ -10138,6 +10340,14 @@ impl Meter {
                     journal_reads[0] as f64 / frames,
                     journal_reads[1] as f64 / frames,
                     journal_reads[2] as f64 / frames
+                );
+            }
+            #[cfg(feature = "diagnostics")]
+            if wrote_fast[0] + wrote_fast[1] > 0 {
+                tracing::info!(
+                    "title-copy journal notes: {:.1} a frame took the no-asking fast path, {:.1} rechecked under the write lock (GTA6_JOURNAL_WROTE_FAST=1)",
+                    wrote_fast[0] as f64 / frames,
+                    wrote_fast[1] as f64 / frames
                 );
             }
             if crate::shadow::cards() {

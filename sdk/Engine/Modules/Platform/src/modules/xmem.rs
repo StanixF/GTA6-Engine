@@ -1504,6 +1504,8 @@ pub extern "system" fn XMemTransferMemory(kind: u32, size: usize) -> BOOL {
         return 0;
     };
     let standard = gta6_graphics::console::current().title_memory().1;
+    // `try_update` is newer than the crate's Rust 1.88 floor.
+    #[allow(deprecated)]
     let moved = kind == TITLE_TO_SYSTEM
         && TRANSFERRED
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |t| {

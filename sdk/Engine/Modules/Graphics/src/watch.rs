@@ -81,6 +81,108 @@ static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     kept: false,
 });
 
+/// Mirror of `Journal::kept` for the title-copy hot path. A copy made while
+/// no asking stands has nothing to tell the journal; checking this first
+/// avoids thousands of exclusive lock acquisitions a frame. The journal is
+/// still rechecked under its lock whenever the flag says an asking stands.
+static ASKING_STANDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Title copies that saw no asking and are still running. An asking publishes
+/// its flag first, then waits for this count to reach zero before its first
+/// kernel call. A copy that arrives after the publication takes the journal's
+/// lock instead. Together the two atomics close the start-of-asking race.
+static COPYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Whether title copies use the lock-free "no asking stands" check
+/// (`GTA6_JOURNAL_WROTE_FAST=1`; off until an in-game A/B proves it). The
+/// submission-wide asking must be on: without it, a kernel asking can start
+/// without publishing [`ASKING_STANDS`].
+fn wrote_fast() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var_os("GTA6_JOURNAL_WROTE_FAST").is_some_and(|v| v == "1") && once()
+    })
+}
+
+/// Enters the title-copy fast path. True means the caller may skip the journal
+/// if no asking stands when the copy ends. False means it must use the lock.
+fn copy_enter(
+    asking: &std::sync::atomic::AtomicBool,
+    copying: &std::sync::atomic::AtomicUsize,
+) -> bool {
+    use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+    copying.fetch_add(1, AcqRel);
+    if asking.load(Acquire) {
+        copying.fetch_sub(1, Release);
+        return false;
+    }
+    true
+}
+
+/// Publishes an asking and waits for copies that entered while idle. Copies
+/// that arrive after the publication do not increment the count and note
+/// themselves under the journal lock.
+fn asking_enter(asking: &std::sync::atomic::AtomicBool, copying: &std::sync::atomic::AtomicUsize) {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    asking.store(true, Release);
+    while copying.load(Acquire) != 0 {
+        std::thread::yield_now();
+    }
+}
+
+/// A title copy in progress. Dropping it lets a waiting asking start.
+pub(crate) struct TitleCopy {
+    idle: bool,
+}
+
+impl TitleCopy {
+    /// Whether the copy entered before an asking was published.
+    pub(crate) fn idle(&self) -> bool {
+        self.idle
+    }
+}
+
+impl Drop for TitleCopy {
+    fn drop(&mut self) {
+        if self.idle {
+            COPYING.fetch_sub(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+/// An asking published to title copies. It stays published only when the
+/// journal keeps it for the submission; otherwise dropping it clears the flag.
+struct Asking {
+    kept: bool,
+}
+
+impl Asking {
+    fn enter() -> Self {
+        asking_enter(&ASKING_STANDS, &COPYING);
+        Self { kept: false }
+    }
+
+    fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        if !self.kept {
+            ASKING_STANDS.store(false, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+/// Must be called before a copy into title memory and kept until [`wrote`]
+/// has run. With the fast path off it does nothing.
+pub(crate) fn title_copy_begin() -> TitleCopy {
+    TitleCopy {
+        idle: wrote_fast() && copy_enter(&ASKING_STANDS, &COPYING),
+    }
+}
+
 fn journal_write() -> RwLockWriteGuard<'static, Journal> {
     JOURNAL.write().unwrap_or_else(|e| e.into_inner())
 }
@@ -106,6 +208,17 @@ static JOURNAL_READS: [std::sync::atomic::AtomicU64; 3] =
 #[cfg(feature = "diagnostics")]
 pub(crate) fn journal_read_stats() -> [u64; 3] {
     [0, 1, 2].map(|i| JOURNAL_READS[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(feature = "diagnostics")]
+static WROTE_FAST: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Title copies that took the no-asking fast path, and those that still had
+/// to recheck the journal under its write lock.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn wrote_fast_stats() -> [u64; 2] {
+    [0, 1].map(|i| WROTE_FAST[i].swap(0, std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Ranges of one submission closer than this are asked about together:
@@ -214,8 +327,8 @@ pub(crate) fn ask_ahead_done() {
 }
 
 /// Whether a submission asks the kernel once, before its first refresh,
-/// about every range its lists refresh (`GTA6_ASK_ONCE=1`; off by
-/// default).
+/// about every range its lists refresh (`GTA6_ASK_ONCE=1`, the default;
+/// `GTA6_ASK_ONCE=0` restores per-range asking).
 ///
 /// A submission's refreshes are done in groups, between the title's own
 /// buffer copies (each copy flushes the refreshes recorded before it), and
@@ -245,6 +358,10 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
         return;
     }
     ask_once_end();
+    // Publish before the first kernel call and wait for copies that entered
+    // while idle. A copy arriving after publication notes itself under the
+    // journal lock, so it cannot be cleared by this asking without a trace.
+    let asking = Asking::enter();
     ask_ahead(ranges);
     let mut j = journal_write();
     let j = &mut *j;
@@ -277,6 +394,9 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
         }
     }
     j.kept = !j.ahead.is_empty();
+    if j.kept {
+        asking.keep();
+    }
 }
 
 /// The submission's one asking stands no longer: its refreshes are done,
@@ -287,14 +407,17 @@ pub(crate) fn ask_once_end() {
         j.kept = false;
         j.ahead.clear();
     }
+    // The published asking no longer stands. A copy that enters after this
+    // store is before the next asking's kernel call.
+    ASKING_STANDS.store(false, std::sync::atomic::Ordering::Release);
 }
 
-/// We wrote title memory `[at, at + len)` while a submission's one asking
-/// stands (the title's buffer copies, done at submission): its pages count
-/// as written after that asking, so the refreshes that follow copy them.
-pub(crate) fn wrote(at: usize, len: usize) {
-    let mut j = journal_write();
-    if !j.kept || len == 0 {
+/// Records a title copy for a standing asking, or for the asking currently
+/// being prepared on another thread. The caller holds the journal's write
+/// lock, so a prepared asking cannot clear the copy's write-watch bits in the
+/// gap between its kernel calls and publishing `kept`.
+fn journal_wrote(j: &mut Journal, at: usize, len: usize, asking: bool) {
+    if len == 0 || (!j.kept && !asking) {
         return;
     }
     j.asked += 1;
@@ -308,6 +431,31 @@ pub(crate) fn wrote(at: usize, len: usize) {
     for page in at / PAGE..at.saturating_add(len).div_ceil(PAGE) {
         j.written.insert(page, now);
     }
+}
+
+/// We wrote title memory `[at, at + len)` while a submission's one asking
+/// stands (the title's buffer copies, done at submission): its pages count
+/// as written after that asking, so the refreshes that follow copy them.
+/// `idle` says the copy entered before an asking was published; such a copy
+/// may skip the lock when none stands, because a new asking waits for it.
+pub(crate) fn wrote(at: usize, len: usize, idle: bool) {
+    if len == 0 {
+        return;
+    }
+    if idle && !ASKING_STANDS.load(std::sync::atomic::Ordering::Acquire) {
+        #[cfg(feature = "diagnostics")]
+        if wrote_fast() {
+            WROTE_FAST[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        return;
+    }
+    #[cfg(feature = "diagnostics")]
+    if wrote_fast() && idle {
+        WROTE_FAST[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let mut j = journal_write();
+    let asking = ASKING_STANDS.load(std::sync::atomic::Ordering::Acquire);
+    journal_wrote(&mut j, at, len, asking);
 }
 
 /// We wrote the 64 KiB page numbered `page` of title memory through a
@@ -1350,6 +1498,77 @@ mod tests {
         assert_eq!(ahead_answer(&j, 10, 16), Some((8, vec![(12, 4), (14, 9)])));
         assert_eq!(ahead_answer(&j, 9, 15), None);
         assert_eq!(ahead_answer(&j, 11, 17), None);
+    }
+
+    #[test]
+    fn an_asking_waits_for_a_copy_that_entered_while_idle() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let asking = AtomicBool::new(false);
+        let copying = AtomicUsize::new(0);
+        assert!(copy_enter(&asking, &copying));
+        let done = Arc::new(AtomicBool::new(false));
+        let finished = done.clone();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                asking_enter(&asking, &copying);
+                finished.store(true, Ordering::Release);
+            });
+            while !asking.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            assert_eq!(copying.load(Ordering::Acquire), 1);
+            assert!(!done.load(Ordering::Acquire), "the asking must still wait");
+            copying.fetch_sub(1, Ordering::Release);
+        });
+        assert!(done.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn a_copy_after_the_asking_is_published_takes_the_locked_path() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        let asking = AtomicBool::new(true);
+        let copying = AtomicUsize::new(0);
+        assert!(!copy_enter(&asking, &copying));
+        assert_eq!(copying.load(std::sync::atomic::Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn title_copy_notes_respect_a_standing_or_prepared_asking() {
+        let mut j = Journal {
+            asked: 9,
+            written: BTreeMap::from([(12, 4)]),
+            found: Vec::new(),
+            ahead: vec![(10, 16)],
+            ahead_asked: 8,
+            kept: false,
+        };
+        // No asking stands or is being prepared: a title copy needs no note.
+        journal_wrote(&mut j, 11 * PAGE + 7, PAGE + 3, false);
+        assert_eq!(j.asked, 9);
+        assert_eq!(j.written, BTreeMap::from([(12, 4)]));
+
+        // The kernel asking has started but `kept` is not published yet. A
+        // copy finishing now must still be noted, across both touched pages.
+        journal_wrote(&mut j, 11 * PAGE + 7, PAGE + 3, true);
+        assert_eq!(j.asked, 10);
+        assert_eq!(j.ahead_asked, 10);
+        assert_eq!(j.written, BTreeMap::from([(11, 10), (12, 10)]));
+
+        // The journal remains authoritative when the fast path is off or a
+        // recheck sees a standing asking.
+        j.kept = true;
+        journal_wrote(&mut j, 14 * PAGE, PAGE, false);
+        assert_eq!(j.asked, 11);
+        assert_eq!(j.ahead_asked, 11);
+        assert_eq!(j.written.get(&14), Some(&11));
+
+        // An empty copy never creates an asking or a page note.
+        journal_wrote(&mut j, 15 * PAGE, 0, true);
+        assert_eq!(j.asked, 11);
+        assert!(!j.written.contains_key(&15));
     }
 
     #[test]

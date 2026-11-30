@@ -1,5 +1,6 @@
-//! Fences: a 64-bit value and the events waiting for it. Nothing runs on a
-//! GPU yet, so only signals (the title's, later our queues') move one.
+//! Title fences: a 64-bit value and the events waiting for it. The title's
+//! signals advance these values on the host; the D3D12 queue has its own
+//! fences, so a null-event wait cannot assume the host GPU will advance one.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::c_void;
@@ -115,8 +116,9 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
             tracing::warn!(value, "blocking fence wait not implemented");
             return E_NOTIMPL;
         }
-        // shortcut: a null event means "block until reached"; nothing can
-        // reach it while no GPU work runs, so fail instead of hanging.
+        // shortcut: a null event means "block until reached". This title
+        // fence advances through host signals, not a D3D12 wait, so fail
+        // rather than hang when no host signal can reach the value.
         tracing::warn!(value, "blocking fence wait not implemented");
         return E_NOTIMPL;
     }

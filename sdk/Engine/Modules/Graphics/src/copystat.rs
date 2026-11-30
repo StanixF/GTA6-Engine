@@ -133,8 +133,22 @@ pub(crate) enum C {
     /// `watch::writes` askings not made because the range's first block is
     /// already known to be guarded view memory (no kernel call).
     WatchKnownView,
+    /// Consecutive independent scratch fills prepared together: groups,
+    /// fills, bytes, wall microseconds, and groups left in order because a
+    /// destination could alias another fill's source or destination.
+    FillParallelRuns,
+    FillParallelFills,
+    FillParallelBytes,
+    FillParallelUs,
+    FillParallelFallbacks,
+    /// Dynamic descriptor retirement grouped by heap: calls, input ranges,
+    /// allocator locks taken, and nanoseconds sorting and releasing them.
+    DescriptorBatchCalls,
+    DescriptorBatchRanges,
+    DescriptorBatchLocks,
+    DescriptorBatchNs,
 }
-const COUNTERS: usize = 80;
+const COUNTERS: usize = 89;
 static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
 pub(crate) fn add(c: C, n: u64) {
@@ -1197,7 +1211,9 @@ pub(crate) fn log(frames: f64) {
          {:.0} skipped {:.1} MB; {:.0} runs {:.1} ms; {:.0} queries {:.2} ms, moves {:.2} ms, \
          {:.2} MB unmapped; {:.0} page faults; {:.0} watches {:.2} ms, {:.1} MB checked, {:.1} MB \
          unchanged; {:.1} fallbacks; {:.0} guard faults; textures {:.1} MB watched and \
-         changed, {:.1} MB hashed, {:.1} MB of them changed",
+         changed, {:.1} MB hashed, {:.1} MB of them changed; parallel scratch fills: {:.1} groups, \
+         {:.0} fills {:.1} MB in {:.2} ms, {:.0} groups kept in order; descriptor retirement: \
+         {:.1} batch calls, {:.0} ranges, {:.1} locks, {:.2} ms",
         c[C::Submissions as usize],
         c[C::Copies as usize],
         mb(c[C::CopyBytes as usize]),
@@ -1221,6 +1237,15 @@ pub(crate) fn log(frames: f64) {
         mb(c[C::TexWatched as usize]),
         mb(c[C::TexHashed as usize]),
         mb(c[C::TexChanged as usize]),
+        c[C::FillParallelRuns as usize],
+        c[C::FillParallelFills as usize],
+        mb(c[C::FillParallelBytes as usize]),
+        ms(c[C::FillParallelUs as usize]),
+        c[C::FillParallelFallbacks as usize],
+        c[C::DescriptorBatchCalls as usize],
+        c[C::DescriptorBatchRanges as usize],
+        c[C::DescriptorBatchLocks as usize],
+        ms(c[C::DescriptorBatchNs as usize]),
     );
     tracing::info!(
         "recording per frame ({frames:.0} frames): {:.0} list calls {:.1} ms (all recording \

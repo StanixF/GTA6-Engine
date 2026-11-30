@@ -1,11 +1,11 @@
-# État de session — GTA VI (couche traduction Rust) — 29/11/2026
+# État de session — GTA VI (couche traduction Rust) — 30/11/2026
 
-## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, fenêtre 280-350, RT_SCALE libre). Autonomie totale.
+## But actif (goal-a0238c363374676c) : ≥ 15 fps EN JEU (médiane ≤ 67 ms, vraie 4K, sans baisse de qualité). Autonomie totale.
 
-## main @ a220afb ; travail des 28-29/11 porté par les commits `a220afb` (journal partagé) et celui du 29/11 soir
+## main @ d151171 ; travail des 28-30/11 porté par les commits `a220afb` (journal partagé), `97ef766` (touches scriptées hors diagnostic), `ad0c555` (tour des textures + captures) et `d151171` (pipeline mesh vers cible entière)
 - a220afb feat: shared journal read + the title's real 2560x1440 grid · a83cafc docs: résidence stable en jeu, knobs preload −22 %, carte 122 ms de listes
 - f6f4f9b docs: TEXTURE_NO_WAIT plat + décomposition bind · f2d98b2 feat: EARLY_SIGNAL (plat, OFF) · 98c9180 feat: STALE_RISK (paie −22 ms, env-gated OFF)
-- Gates rejouées le 29/11 sur le binaire mesuré : fmt 0 différence, clippy workspace `-D warnings` 0 avertissement, **725 tests verts / 0 échec / 13 ignorés** sur 23 suites (`--test-threads=1 --skip 'queue2::tests::warp'`), dont 127 côté plateforme.
+- Portes fraîches du 30/11 sur le travail non commité : fmt sans différence, `cargo check --release` sans diagnostics, clippy diagnostics `-D warnings` sans avertissement, build diagnostic réussi ; **284 tests graphiques + 129 tests plateforme + 1 test d'intégration passent, 0 échec, 6 tests graphiques ignorés**. Le test groupé des descripteurs a d'abord échoué parce qu'il exigeait que l'allocateur rembobine son curseur annulaire ; corrigé pour vérifier les slots libres et l'idempotence, sans changer l'allocateur.
 
 ## ÉTAT MESURÉ DU 29/11 — remappage démonté et partagé par appelant : la moitié est notre copie, le regroupement est **adopté** (paire 360 s), la cible est la carte (208 ms de listes) ; objectif non atteint
 - **La moitié du remappage est notre copie, pas le titre** (correction du 29/11 après-midi). `GTA6_XMEM_METER=1`
@@ -232,6 +232,41 @@
    `sdk/Tools/Build/render-reference/jeu-livre-20261129.*` (commit `1c7948a`).
 4. Ne pas désactiver globalement les readbacks ou le copy-back : le large copy-back est déjà delta-aware et préserve les écritures concurrentes du titre.
 5. Gardes fill_ahead en réserve (correctitude, ~150 lignes).
+6. **Préparation locale parallèle, commit toujours ordonné (30/11).** `GTA6_FILL_PARALLEL=1` traite les suites
+   consécutives de `Step::Fill` sur le pool large déjà existant, mais seulement à partir de 8 fills et 32 Kio.
+   L'analyse par balayage de plages refuse toute la suite si une destination recouvre une autre destination ou
+   une source ; les sources partagées restent permises. `wide_run` attend tous les travaux avant de rendre la
+   main : textures, snapshots, préludes, écritures GPU, refresh et `ExecuteCommandLists` gardent leur ordre.
+   Compteurs par image : groupes, fills, Mo, temps mur et groupes repliés en ordre. Portes locales du lot :
+   **284 tests graphiques passent, 0 échec, 6 ignorés ; 129 tests plateforme + 1 intégration passent ;
+   clippy diagnostics `-D warnings` et `cargo check --release` sans diagnostics sont verts**. Le même lot corrige la course de
+   `GTA6_JOURNAL_WROTE_FAST` : une nouvelle demande write-watch publie son drapeau puis attend les copies
+   entrées pendant l'inactivité ; une copie arrivée après publication passe par le verrou du journal. Deux
+   tests de synchronisation couvrent les deux sens. **Mesure en jeu pas encore rendue ; aucun défaut activé.**
+7. **Foxhound : comparaison faite, pas une preuve locale.** Le dépôt `readmet3xt-lab/foxhound` dit que les huit fils
+   de traduction sont largement inactifs et que son fil de soumission prend 32-37 ms sur son RTX 4070 SUPER ; sa
+   prochaine piste est une soumission en deux étapes ordonnées, la suivante étant demandée pendant l'envoi de la
+   courante. Il regroupe aussi les retraits de descripteurs et les copies de tables. Sa PR #36 proposait pools
+   d'upload, envoi AVX2 non temporaire et lots CPU ; au moment de la lecture, elle n'était pas fusionnée. Ses
+   chiffres sur d'autres machines ne sont pas les nôtres, et DLSS/Frame Generation/natif 1440p ne satisfont pas la
+   vraie 4K sans perte. **Appliqué ici sans changer l'ordre :** `GTA6_DESCRIPTOR_BATCH=1` fusionne les plages
+   contiguës ou chevauchantes et rend les tables dynamiques sous un verrou par groupe de heap ; compteurs
+   appels/plages/verrous/temps ajoutés et enregistrés par `run-direct-diag.ps1`. Tests de fusion et
+   d'idempotence verts. **Désactivé par défaut, aucun A/B en jeu rendu.** Le pool d'upload et la déstructuration
+   d'objets hors du chemin chaud restent à faire, pas à prétendre acquis.
+8. **Entrée scriptée : préflights r62 et r64 invalides, tous deux restés à 10-12 draws/frame sur l'écran-titre.**
+   Un pad hôte apparu en course supprimait le pad clavier de secours. Le parcours scripté le conserve maintenant
+   même avec un pad hôte, et chaque slot XInput journalise une fois son acceptation ou son refus avec type, flags
+   et boutons. Test pur vert. **Nouveau préflight requis avant toute paire fills/descripteurs ; exiger
+   `draws/frame > 2 000`, sinon aucun chiffre de performance.**
+9. **README public refondu le 30/11 comme document d'état, pas comme archive de courses.** Il annonce
+   clairement l'objectif manqué, la référence r59, la différence entre 4K de sortie et passes internes non
+   auditées, les options adoptées/refusées/non mesurées, la construction d'un clone neuf et l'absence du jeu
+   dans Git. Compteur réel du paquet local corrigé : **119 fichiers, 224 002 894 190 octets**. Le dépôt conserve
+   l'illustration officielle et les captures de référence, mais aucun exécutable, archive RPF/XVD, sauvegarde ou
+   donnée de cache. `run-direct-diag.ps1` déduit sa racine du dépôt et accepte `-GameDir` pour un paquet externe ;
+   le commentaire de `GTA6_ASK_ONCE` est corrigé (activé par défaut). Liens du README et syntaxe PowerShell
+   vérifiés ; `cargo fmt --check` et `cargo check --release` rejoués verts.
 
 ## Run dirs du jour (cache/perf-test/, gitignorés) — fenêtre 280-350
 **29/11 :** 130013-balayage-plancher-par-defaut-r31a (154,0 en jeu, base livrée) · 134704-xmem-meter-jeu-r32a ·

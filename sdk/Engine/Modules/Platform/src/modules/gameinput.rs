@@ -124,6 +124,11 @@ static MOUSE_LOOK: std::sync::Mutex<(f32, f32)> = std::sync::Mutex::new((0.0, 0.
 /// Mouse buttons as triggers (left trigger: right button, right trigger: left button).
 static MOUSE_TRIGGERS: std::sync::Mutex<(f32, f32)> = std::sync::Mutex::new((0.0, 0.0));
 
+/// Whether the keyboard stand-in should answer alongside host pads.
+fn fallback_wanted(any_pad: bool, scripted_course: bool) -> bool {
+    !any_pad || scripted_course
+}
+
 fn fallback(keys: &[KeyState]) -> PadState {
     let mouse = *MOUSE_LOOK.lock().unwrap_or_else(|e| e.into_inner());
     let (rmb, lmb) = *MOUSE_TRIGGERS.lock().unwrap_or_else(|e| e.into_inner());
@@ -417,7 +422,12 @@ impl Hub {
             let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
             (pads, source.keys())
         };
-        let events = self.state().poll(&self.devices, pads, keys);
+        let events = self.state().poll(
+            &self.devices,
+            pads,
+            keys,
+            std::env::var_os("GTA6_KEYS").is_some(),
+        );
         self.deliver(events);
     }
 
@@ -462,6 +472,7 @@ impl State {
         devices: &[Device; DEVICES],
         pads: [Option<PadState>; PADS],
         keys: Vec<KeyState>,
+        scripted_course: bool,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
@@ -469,7 +480,12 @@ impl State {
         for (slot, pad) in pads.into_iter().enumerate() {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys)));
+        // A measured course must keep its stand-in pad even if a host driver
+        // answers as a pad mid-run. Otherwise the title can select that new
+        // device and stop hearing the scripted button, leaving the course on
+        // the title screen. Ordinary play still follows the connected pads.
+        let fallback =
+            fallback_wanted(any_pad, scripted_course).then(|| Value::Pad(fallback(&keys)));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
@@ -1092,12 +1108,12 @@ mod host {
         GetAsyncKeyState, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW,
     };
     use windows_sys::Win32::UI::Input::XboxController::{
-        XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_BACK,
-        XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT,
-        XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_LEFT_THUMB,
-        XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_START,
-        XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XINPUT_VIBRATION, XInputGetState,
-        XInputSetState,
+        XINPUT_CAPABILITIES, XINPUT_GAMEPAD, XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B,
+        XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT,
+        XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER,
+        XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_RIGHT_THUMB,
+        XINPUT_GAMEPAD_START, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y, XINPUT_STATE, XINPUT_VIBRATION,
+        XInputGetCapabilities, XInputGetState, XInputSetState,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetCursorPos, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, SetCursorPos,
@@ -1145,6 +1161,8 @@ mod host {
     #[derive(Default)]
     pub(super) struct Host {
         empty_until: [Option<Instant>; PADS],
+        /// What each slot last answered: 1 refused, 2 accepted; said once.
+        said: [u8; PADS],
     }
 
     impl Source for Host {
@@ -1157,6 +1175,45 @@ mod host {
             if unsafe { XInputGetState(slot as u32, &mut state) } != 0 {
                 self.empty_until[slot] = Some(Instant::now() + EMPTY_SLOT_RECHECK);
                 return None;
+            }
+            // A virtual XInput driver can answer the state query without being
+            // a gamepad the title can move. The provider chooser already refuses
+            // that reading; the stand-in hub must refuse it too, or slot zero
+            // appears mid-session and suppresses the keyboard's fallback pad.
+            let mut capabilities = XINPUT_CAPABILITIES::default();
+            // SAFETY: room for the capabilities; the slot just answered XInput.
+            let capabilities_ok =
+                unsafe { XInputGetCapabilities(slot as u32, 0, &mut capabilities) } == 0;
+            let believable = capabilities_ok
+                && crate::host::believable_pad(
+                    capabilities.Type,
+                    capabilities.Flags.into(),
+                    capabilities.Gamepad.wButtons,
+                );
+            if !believable {
+                if self.said[slot] != 1 {
+                    tracing::info!(
+                        slot,
+                        capabilities_ok,
+                        kind = capabilities.Type,
+                        flags = capabilities.Flags,
+                        buttons = capabilities.Gamepad.wButtons,
+                        "host pad refused"
+                    );
+                    self.said[slot] = 1;
+                }
+                self.empty_until[slot] = Some(Instant::now() + EMPTY_SLOT_RECHECK);
+                return None;
+            }
+            if self.said[slot] != 2 {
+                tracing::info!(
+                    slot,
+                    kind = capabilities.Type,
+                    flags = capabilities.Flags,
+                    buttons = capabilities.Gamepad.wButtons,
+                    "host pad accepted"
+                );
+                self.said[slot] = 2;
             }
             self.empty_until[slot] = None;
             #[allow(unused_mut)]
@@ -1435,6 +1492,13 @@ mod tests {
             (none.left_trigger, none.right_trigger, none.buttons),
             (0.0, 0.0, 0)
         );
+    }
+
+    #[test]
+    fn a_scripted_course_keeps_the_fallback_beside_host_pads() {
+        assert!(!fallback_wanted(true, false));
+        assert!(fallback_wanted(false, false));
+        assert!(fallback_wanted(true, true));
     }
 
     #[test]
