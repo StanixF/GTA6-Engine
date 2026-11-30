@@ -18,9 +18,11 @@ Set-Content -Path $marker -Value "start $(Get-Date -Format o)"
 # No resolution, texture, synchronization or title input setting changes.
 # The candidate gets a solo preflight first so its cold shader
 # and pipeline cache cannot be mistaken for steady-state performance.
+$saveRoot = Join-Path $root 'saves-test'
+$source = Join-Path $saveRoot 'saves-r59'
 foreach ($side in @('preflight', 'a', 'b')) {
-    $clone = Join-Path $root "saves-shader-opt-$stamp-$side"
-    Copy-Item -LiteralPath (Join-Path $root 'saves') -Destination $clone -Recurse
+    $clone = Join-Path $saveRoot "saves-shader-opt-$stamp-$side"
+    Copy-Item -LiteralPath $source -Destination $clone -Recurse
 }
 
 function Wait-Quiescent {
@@ -61,7 +63,7 @@ function Read-CheckedRun([string]$Label) {
 try {
     $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 180 -Label 'shader-opt-r73-preflight' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-preflight") -CaptureAt @(150, 170) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $preflight = Read-CheckedRun 'shader-opt-r73-preflight'
     Add-Content -Path $marker -Value "preflight-done $(Get-Date -Format o) source=$($preflight.Source) output=$($preflight.Output)"
@@ -69,7 +71,7 @@ try {
 
     $env:GTA6_SHADER_OPT = '0'
     & $harness -Seconds 300 -Label 'shader-opt-r73a-off' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-a") -CaptureAt @(160, 250) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-a") -CaptureAt @(160, 250) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $off = Read-CheckedRun 'shader-opt-r73a-off'
     if ($off.Engine -ne $preflight.Engine -or $off.Settings -ne $preflight.Settings -or $off.Output -ne $preflight.Output) {
@@ -80,7 +82,7 @@ try {
 
     $env:GTA6_SHADER_OPT = '47'
     & $harness -Seconds 300 -Label 'shader-opt-r73b-on' -Keys $keys -Engine $engine `
-        -DataDir (Join-Path $root "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250) `
+        -DataDir (Join-Path $saveRoot "saves-shader-opt-$stamp-b") -CaptureAt @(160, 250) `
         -DisplayMode '3840x2160' -RequireGameplayAfter 120 -MinimumDraws 2000
     $on = Read-CheckedRun 'shader-opt-r73b-on'
     if ($on.Engine -ne $off.Engine -or $on.Settings -ne $off.Settings -or $on.Output -ne $off.Output) {
