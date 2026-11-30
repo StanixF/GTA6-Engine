@@ -166,6 +166,7 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | --- | --- |
 | `GTA6_INDIRECT_WINDOW` | **Activé par défaut après mesure.** Fenêtre d'indirect appariée : 357,3 → 289,4 ms, draws et jets égaux ; 800 145 draws servis par la fenêtre vérifiés sans désaccord. |
 | `GTA6_TEX_TURN` | **Activé par défaut après mesure.** Préparation 169,2 → 111,4 ms dans la comparaison appariée ; frame 286,7 → 279,3 ms. Une course de défaut ultérieure a mesuré 282,2 ms. |
+| `GTA6_SHADER_OPT` | `0` par défaut ; `63` est un candidat d'optimisation exacte, pas encore adopté. Sur le compute dominant, le DXIL passe de 20 096 à 13 976 octets (−30,5 %) et de 309 à 234 appels, avec les deux atomics, trois écritures UAV et l'opération de vague conservés. Validation D3D12 et création du pipeline réussies ; 11 tests ciblés passent, dont 400 programmes aléatoires comparés avant/après. Aucun gain gameplay mesuré ; les tests différentiels de rendu ont été ignorés faute de compilateur Xbox. |
 | `GTA6_JOURNAL_SHARED` | **Activé par défaut après mesure.** Frame appariée 326,70 → 312,05 ms, soit −4,49 %. `0` rétablit le verrou exclusif. |
 | `GTA6_ASK_ONCE` | **Activé par défaut.** Une demande write-watch couvre les plages de la soumission ; `0` rétablit les demandes par plage. |
 | `GTA6_FILL_PARALLEL` | **Codé et testé, désactivé.** Parallélise seulement des fills locaux consécutifs, après refus des alias de destination et destination/source. r66 confirme l'exécution (environ 18 groupes, 171 fills, 0,8 Mo et 0,74-0,89 ms par image), mais pas un gain : scènes différentes et panne du titre des deux côtés. |
@@ -181,6 +182,8 @@ Le plein écran est le défaut. `GTA6_FULLSCREEN=0` ouvre une fenêtre de diagno
 | `GTA6_KEYS` | Touches scriptées des builds de diagnostic : `<secondes>:<touche>[:<maintien>],...`. Exemple : `150:Enter,180:W:2`. Ce n'est pas une garantie d'atteindre une scène donnée. |
 
 Les gains de ces lignes viennent de courses différentes. **Ils ne doivent pas être additionnés** pour estimer la frame actuelle.
+
+Les barrières enhanced du titre deviennent des barrières UAV globales, mais leur coût direct mesuré dans la fin de r24 n'est que de **0,73 ms par image** pour les listes sans pipeline ; les supprimer pour gagner du temps n'est pas un correctif admissible. Le constructeur BVH du titre reste désactivé : r24 refuse des centaines de ses dispatchs par image, tandis que les programmes de ray tracing continuent de parcourir des structures non construites. C'est une limite de correction et de stabilité, pas un interrupteur de performance.
 
 ### 5.3 Profilage
 

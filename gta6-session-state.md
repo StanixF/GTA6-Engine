@@ -139,7 +139,20 @@
    réécriture équivalente. `00e6aef268b1ef81` et `03e3e26783a5799b` sont absents des 120 lignes coûteuses et ne
    sont plus des cibles immédiates. **Ne pas répéter la paire groupe-64 telle quelle** : elle a utilisé
    `GTA6_REFRESH_ONCE=1` et un ancien diagnostic ; chercher un gain dans la masse compute restante ou dans
-   l'ordonnancement des listes, sans réduire une grille par heuristique.
+   l'ordonnancement des listes, sans réduire une grille par heuristique. **Barrières jugées sur r24 :** les
+   listes sans pipeline coûtent **0,73 ms/image** en médiane après 150 s, malgré ~677 appels non vides de
+   barrier groups/frame ; le compteur compte des appels, pas les groupes du payload. Leur coût direct n'est
+   donc pas une cible majeure. `GTA6_BARRIER_TEST` retire des attentes et reste un diagnostic de temps,
+   jamais un correctif de production. **Constructeur BVH :** désactivé par défaut ; r24 refuse 220 à plus de
+   1 300 dispatchs/frame de ses étapes, alors que les programmes RT parcourent encore des structures non
+   construites. C'est un risque de correction/stabilité (blocage GPU déjà observé en amont), pas un levier
+   de performance. **Candidat suivant, tâche #41 :** `GTA6_SHADER_OPT=63` active les passes exactes. Sur
+   `cb6adcc6da2613ff`, DXIL **20 096→13 976 octets (−30,5 %)**, appels **309→234**, désassemblage
+   **2 997→1 876 lignes** ; les 2 atomics, 3 stores UAV et 1 opération de vague restent. Les deux versions
+   passent le validateur et créent leur pipeline D3D12. Les 11 tests du module passent, dont 400 programmes
+   aléatoires × 6 jeux d'entrées comparés avant/après ; les deux tests différentiels de rendu se sont
+   **ignorés faute de compilateur Xbox**, ils ne comptent pas comme une preuve visuelle. Le défaut du jeu
+   reste `0` jusqu'à un A/B gameplay valide en 4K, avec captures et scène tenue.
 3b. **Le jeu livré est un autre binaire que celui mesuré — et il ne se laissait pas mener.** Les courses tournaient
    sur le build diagnostic ; la `GTA6.exe` de la racine est un build release, et sa première minute au menu montre
    **1 370-1 556 pipelines hôtes « being made » contre 0 côté diagnostic** (cache de pipelines keyed par identité
