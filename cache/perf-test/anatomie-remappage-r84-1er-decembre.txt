@@ -1,0 +1,112 @@
+ANATOMIE DE MON REMAPPAGE DE MEMOIRE DU TITRE — binaire livre, sonde GTA6_XMEM_METER=1
+Marche r84, 1er decembre 2026, 11:30. Dossier de course : 20261201-113022-compteur-remappage-r84.
+Binaire joue : celui de la racine (8f0b20bd2f5bafd2, 8 685 056 octets), copie verifiee a
+l'empreinte avant lancement, et le commutateur lu deux fois dans ses octets. Aucune autre
+variable que la sonde : c'est une ouverture d'anatomie, pas une comparaison.
+Lecteur : cache/perf-test/xmem-meter-read.py.
+
+=====================================================================
+1. D'ABORD LE PRIX DE LA SONDE — je le mesure, sinon tout le reste est faux
+=====================================================================
+ meme binaire, meme graine de sauvegarde, meme cache, 300 s :
+                              sans sonde (r81c-sans)   avec sonde (r84)
+ mediane de mes images                    433,8 ms          493,1 ms   (+13,6 %)
+ mediane des images tenues (>= 2 000)     491,6 ms          592,1 ms   (+20,4 %)
+ mediane d'une image longue               786,5 ms          935,5 ms   (+18,9 %)
+ remappage dans l'image longue            403,5 ms          490,2 ms   (+21,5 %)
+Donc : mes valeurs ABSOLUES avec sonde sont gonflees d'environ un cinquieme, parce que
+chaque appel parcourt page par page ce que la sonde veut connaitre. Ce qui reste valide,
+c'est la REPARTITION (quelles parts, quels appels) et les DENOMBREMENTS. Les chiffres de
+temps que je cite comme reels viennent du paragraphe 5, sans sonde.
+
+=====================================================================
+2. CE QUE LA SONDE REND (course de 300 s, 6 851 lots)
+=====================================================================
+ appels remportes                    438 464
+ temps total sous mon verrou         112,6 s   (0,257 ms l'appel en moyenne)
+ sur la fenetre de mes lignes d'image (237 s) : 416 512 appels, 112,2 s, soit 47,3 % du
+   temps reel — valeur gonffee, voir 1.
+ mes lignes d'image sur la meme fenetre : 241 830 appels, 78,2 s (attente 144,6 ms = 0,185 %)
+ ecart sonde/image : -30,3 % — la sonde compte des appels hors fenetre d'image (le titre
+   remappe pendant le chargement, avant ma premiere image) et paie sa propre visite.
+
+LA QUEUE FAIT LE TEMPS, PAS LA MASSE :
+ prix moyen par appel, selon les lots : mediane 0,021 ms | 75e 0,243 | 95e 1,320 |
+   99e 2,453 | max 7,621
+ la moitie de mon temps de remappage tient dans 484 lots sur 6 851 (7,1 %).
+
+DECOMPOSITION (sommees sur la course) :
+ les appels d'hote            104,0 s   92,4 %
+   reprendre les vues          60,0 s   53,3 %   (UnmapViewOfFile de chaque vue genee)
+   poser la vue                39,4 s   35,0 %   (MapViewOfFile3)
+   prevenir le cote GPU         4,4 s    3,9 %
+   decomposer le blanc          3,4 s    3,0 %
+   engager la vue               0,4 s    0,4 %
+   lister mes pages             0,2 s    0,2 %
+ reste (mon code, hors hote)     8,5 s    7,6 %
+Mes pages ne sont pas le probleme : les operations de translation du systeme en sont.
+
+DENOMBREMENTS :
+ vues reprises                208 136   (0,47 par appel)
+ pages non listees            208 136
+ pages demandees une par une  203 139   (97,6 % des vues reprises viennent d'une demande
+                                          page a page, pas d'un lot)
+ poses deja engagees          319 192   (0,73 par appel)
+ pages rendues au titre                0  — le titre ne rend jamais une page : son pool est
+                                          plein et reste plein
+ vues laissees posees    mediane 119 481 (max 139 943)
+ pages physiques tenues           114 096 = 7,13 Gio (mediane = max : plateau atteint)
+ plus large appel               1 205 KiB en moyenne des lots
+
+=====================================================================
+3. CE QUE JE VENAISS CHERCHER : la redondance. Elle n'existe pas.
+=====================================================================
+ appels ayant trouve une vue montree a cette adresse :      0 sur 438 464  (0,00 %)
+ appels montrant deja exactement les pages demandees :      0 sur 438 464  (0,00 %)
+ mes copies de pages redemandant ce que la destination montre deja : 0
+Le probe est bien en place (view_at tient compte des vues plus larges que l'adresse ; une
+version precedente, aveugle a cela, rendait deja zero — la correction est testee dans
+xmem.rs, tests « a_remapping_of_the_same_pages_is_recognised »). Donc ce zero-la est un
+resultat : le titre remappe toujours une adresse que j'avais videe avant.
+Consequence immediate : il n'y a AUCUN « saute si deja fait » a ecrire. Le early-out le
+plus tentant de cette piste est mort, et c'est la marche r84 qui l'a tue.
+
+=====================================================================
+4. LA PART QUI M'APPARTIENT
+=====================================================================
+ ma propre copie de pages (map_alias, file CopyPageMappingsBatchX) :
+   181 268 appels = 41,3 % de mes remappages
+    56,6 s       = 50,3 % de mon temps de remappage
+Moitie de mon remappage vient donc d'un mecanisme QUE JE CHOISIS : je fais copier des
+pages par la carte en lui posant des vues, au lieu de deplacer des octets. Le titre, lui,
+demande 257 196 remappages (58,7 %) que je ne peux pas refuser.
+
+=====================================================================
+5. CE QUI EST VRAI SANS SONDE — binaire livre, quatre dossiers r81, 545 images longues
+=====================================================================
+ temps d'image cumule                  438,6 s
+ temps sous mon verrou de remappage    269,4 s  = 61,4 % de ces images
+ appels                            843 967  (0,319 ms l'appel en moyenne)
+ attente dans le verrou                 189,3 ms = 0,070 % du temps compte
+ les images longues elles-memes font 48,5 % du temps reel des quatre courses (438,6 s sur
+ 903,3 s) ; mes images pavent le temps reel a 100 % (somme des images = fenetre, verifie
+   sur les quatre dossiers : 229,1/224,8/225,4/224,0 s contre 229,3/225,5/225,4/224,1 s).
+Le verrou etant d'ecriture exclusive et ses proprietaires n'attendant jamais (0,07 %), deux
+remappages ne peuvent pas se chevaucher : leur somme est aussi du temps reel. Mais cela ne
+dit pas si MON IMAGE attend : un lecteur bloque, lui, n'etait compte nulle part.
+
+=====================================================================
+6. CE QUE J'EN TIRE, ET LA MARCHE QUI SUIT
+=====================================================================
+ - Mon remappage est la plus grosse masse que j'aie nommee dans une image longue : 61,4 %
+   de leur temps, contre 7 % pour mon temps carte nomme et 0,6 % pour mon horloge.
+ - Il n'est pas redondant (paragraphe 3), il est CHEr : 92,4 % du temps est dans les
+   appels de translation du systeme, et 53 % de ce temps est a DEMOLIR des vues d'une
+   page (le titre demande 97,6 % de ses vues page par page).
+ - La moitie est ma propre copie de pages, donc decidable par moi.
+ - Ce qui reste avant toute solution : prouver que ce temps est sur le chemin critique de
+   l'image et pas seulement sur le fil qui le fait — c'est exactement la lecon du
+   regroupement refuse (r83 : 30 ms de travail evite, 0 ms d'image). Marche r85 : quatre
+   compteurs de LECTEURS (ReadWaits, ReadStalls, ReadWaitUs, ReadTurned) poses sur
+   title_memory_reading et title_memory_reading_now, livres avec les six portes, joues 300 s
+   sans sonde sur le binaire livre.
