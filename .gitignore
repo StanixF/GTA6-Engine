@@ -35,3 +35,7 @@ __pycache__/
 .vscode/
 Thumbs.db
 Desktop.ini
+
+# Ghidra dump of the retail title (585 MB project + decompiled console code).
+# Local analysis material only: never published, the repository stays code-only.
+/xbox-scarlett/
