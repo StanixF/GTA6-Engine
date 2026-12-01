@@ -1989,6 +1989,82 @@ mod tests {
         title_memory_remapped(view, 2 * BLOCK);
     }
 
+    /// The width the kernel's watch really tracks at, by size of the
+    /// write-watched commit (`GTA6_TEX_PAGEHASH` decides unit by unit, so a
+    /// commit watched coarser than my 64 KiB unit would name one unit for a
+    /// write that landed in another, and a refresh would pass over bytes it
+    /// was never told about).
+    ///
+    /// The delivered path cannot be hurt by this: any named unit sends it
+    /// over the whole texture, and the whole hash sees the un-named bytes of
+    /// the same block. Only the page-by-page check trusts the width.
+    ///
+    /// Play it out loud:
+    /// `cargo test -p gta6-graphics --release --features diagnostics -- --ignored --test-threads=1 --nocapture the_write_watch_granularity`
+    #[test]
+    #[ignore = "bench: la largeur vraie du surveillant du noyau, par taille de commit"]
+    fn the_write_watch_granularity_by_commit_size() {
+        use windows_sys::Win32::System::Memory::GetWriteWatch;
+        const WRITE_WATCH_FLAG_RESET: u32 = 1;
+        // 16 KiB (the unit test's size) up to 2 GiB (xmem commits heaps by
+        // the gigabyte: r70's course asked over 4 772 MB an image).
+        for kib in [16usize, 1024, 65_536, 524_288, 2_097_152] {
+            let size = kib * 1024;
+            // SAFETY: our own write-watched commit, released below.
+            let at = unsafe {
+                VirtualAlloc(
+                    std::ptr::null(),
+                    size,
+                    MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+                    PAGE_READWRITE,
+                )
+            } as usize;
+            if at == 0 {
+                println!("  commit {size:>12} o : VirtualAlloc a échoué");
+                continue;
+            }
+            // One write, deep in the commit and off a page edge.
+            let off = (size / 2) & !(4096 - 1);
+            // SAFETY: committed memory of ours.
+            unsafe { ((at + off + 8) as *mut u8).write(7) };
+            let mut found = vec![0usize; 64];
+            let mut count = found.len();
+            let mut granularity = 0;
+            // SAFETY: `found` holds `count` entries and the range is this commit.
+            let failed = unsafe {
+                GetWriteWatch(
+                    WRITE_WATCH_FLAG_RESET,
+                    at as *const _,
+                    size,
+                    found.as_mut_ptr().cast(),
+                    &mut count,
+                    &mut granularity,
+                )
+            } != 0;
+            if failed {
+                println!("  commit {size:>12} o : le surveillant a refusé cette mémoire");
+            } else {
+                // What the asking answers in my unit, and whether the written
+                // unit is among it.
+                let named: Vec<usize> = found[..count].iter().map(|&a| (a - at) / PAGE).collect();
+                println!(
+                    "  commit {size:>12} o ({:>5} KiB) : granularite {:>7} o ({:>4} KiB), \
+                     {:>2} adresse(s), ecart {} o | unite ecrite {:>6}, designee(s) {named:?}",
+                    size / 1024,
+                    granularity,
+                    granularity / 1024,
+                    count,
+                    found
+                        .first()
+                        .map_or(0, |&a| a as isize - at as isize - off as isize),
+                    off / PAGE,
+                );
+            }
+            // SAFETY: our allocation.
+            unsafe { VirtualFree(at as *mut _, 0, MEM_RELEASE) };
+        }
+    }
+
     #[test]
     fn writes_in_partly_committed_view_blocks_are_reported() {
         use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
