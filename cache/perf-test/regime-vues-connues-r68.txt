@@ -1,0 +1,51 @@
+Paire r68 : le commutateur GTA6_VIEW_KNOWN jugé sur le binaire joué — REFUSÉ
+
+Courses : 20261201-053046-regime-vues-inconnues-r68 (A, sans) et
+20261201-053527-regime-vues-connues-r68 (B, avec)
+Binaire joué : sdk\Build\rust-diag\diag\GTA6.exe, 10 445 312 octets,
+SHA-256 156f79b0b284b918921478d7de91cf9d6bd0885b43b2723145e213fdf756dd9e (gates-r66.log 05:06)
+Réglages identiques sauf le commutateur : 330 s, cache chaud, graine
+saves-optiscaler-gameplay-preflight, Entrée toutes les 200 présentations jusqu'à l'entrée
+en jeu, GTA6_REFRESH_SPLIT=1, captures exactes 4K RGBA, source 3840×2160.
+Lectures : pair-summary.py seuil 2 000 dessins. 24 rafales tenues en A, 21 en B.
+Captures rendues : #1504 OK des deux côtés.
+
+La parité des dessins est tenue (−1,3 %), contrairement à r67 : cette paire se juge.
+
+  poste                    A (sans)     B (avec)    écart
+  image                   432,2 ms     497,2 ms    +15,0 %
+  préparation             213,4 ms     229,7 ms     +7,6 %
+  copies                  115,1 ms     116,6 ms     +1,3 %
+  dont lire la mémoire     54,5 ms      69,2 ms    +26,9 %
+  dont recopier            82,6 ms      98,3 ms    +19,1 %
+  carte                   104,8 ms      91,2 ms    −12,9 %
+  dessins/image            4 104,5      4 051,0     −1,3 %
+
+  ce que le commutateur déplace               A          B         écart
+  demander au surveillant (fente 0)         39,6 ms     41,2 ms     +1,6 ms
+  appels du noyau réussis                  1 961,5     1 853,0     −108,5
+  leur prix                                   43,4 ms     46,6 ms     +3,2 ms
+  demandes échouées dans le noyau             365,5       284,0      −81,5
+  demandes non faites (range su = vue)      1 668,0     1 588,0      −80,0
+  gardes                                    30,1 ms     34,6 ms      +4,5 ms
+  demandes répétées / en tout              229,5/392,0  210,0/323,0
+
+Verdict. Le commutateur refuse bien ~80 demandes par image (365,5 → 284,0 échecs) et
+~108 appels du noyau, et son propre poste ne bouge pas (39,6 → 41,2 ms). L'image
+d'après est plus chère de 65 ms (+15,0 %), portée par la lecture de la mémoire du titre
+(+26,9 %) et la recopie (+19,1 %), tandis que la carte descend (−12,9 %), ce qui est un
+déplacement de file et non un gain. Sur les deux courses jouées — r67 (image +131 ms,
+parité de dessins non tenue) et r68 (image +65 ms, parité tenue) — la direction est la
+même : GTA6_VIEW_KNOWN reste éteint.
+
+Ce que cette paire ferme. La piste « ne plus demander ce qui est su refusé » est jugée et
+refusée : les 354 demandes échouées par image ne sont pas des répétitions à supprimer, ce
+sont
+des premiers contacts sur de la mémoire mappée que le noyau ne sait pas surveiller. Le
+rappel de r66 — 25,0 ms de proie dans les répétitions — reste ouvert, mais ne se joue que
+par l'union d'appels, jamais par le saut d'appel.
+
+LIMITE : une seule paire de cours, médianes sur 24 et 21 rafales. L'écart d'image est six
+fois le seuil de bruit que je m'impose (5 %), la direction est la même que r67, mais le
+mécanisme exact du surcoût (pourquoi refuser un appel du noyau rallonge la lecture de la
+mémoire du titre) n'est pas mesuré — il est nommé, pas expliqué.
