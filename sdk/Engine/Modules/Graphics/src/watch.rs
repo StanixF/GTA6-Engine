@@ -54,6 +54,7 @@ pub(crate) fn track(start: usize, len: usize, views: bool) -> Option<Tracked> {
     })
 }
 
+#[derive(Default)]
 struct Journal {
     /// Numbers the askings; 0 is "never".
     asked: u64,
@@ -70,6 +71,41 @@ struct Journal {
     /// other ahead asking is made, and `ahead` stays, until
     /// [`ask_once_end`].
     kept: bool,
+    /// Diagnostics (`GTA6_REFRESH_SPLIT=1`): the frame whose kernel askings
+    /// are recorded below, and that frame's askings merged into page windows
+    /// (start → end). A window found inside one of them is an answer paid for
+    /// twice, and a page found inside one is work a wider asking could have
+    /// covered in the same call.
+    #[cfg(feature = "diagnostics")]
+    ask_frame: u64,
+    #[cfg(feature = "diagnostics")]
+    ask_windows: BTreeMap<usize, usize>,
+}
+
+/// A journal for the tests: the fields they set, the rest empty. A function
+/// rather than a literal because the diagnostic fields below exist in only
+/// one build flavour, and a literal with `#[cfg]` on its fields would read
+/// worse in every test.
+#[cfg(test)]
+fn test_journal(
+    asked: u64,
+    written: BTreeMap<usize, u64>,
+    ahead: Vec<(usize, usize)>,
+    ahead_asked: u64,
+    kept: bool,
+) -> Journal {
+    Journal {
+        asked,
+        written,
+        found: Vec::new(),
+        ahead,
+        ahead_asked,
+        kept,
+        #[cfg(feature = "diagnostics")]
+        ask_frame: 0,
+        #[cfg(feature = "diagnostics")]
+        ask_windows: BTreeMap::new(),
+    }
 }
 
 static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
@@ -79,6 +115,10 @@ static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     ahead: Vec::new(),
     ahead_asked: 0,
     kept: false,
+    #[cfg(feature = "diagnostics")]
+    ask_frame: 0,
+    #[cfg(feature = "diagnostics")]
+    ask_windows: BTreeMap::new(),
 });
 
 /// Mirror of `Journal::kept` for the title-copy hot path. A copy made while
@@ -208,6 +248,70 @@ static JOURNAL_READS: [std::sync::atomic::AtomicU64; 3] =
 #[cfg(feature = "diagnostics")]
 pub(crate) fn journal_read_stats() -> [u64; 3] {
     [0, 1, 2].map(|i| JOURNAL_READS[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Since the last frame line, with `GTA6_REFRESH_SPLIT=1`: `[askings fully
+/// re-asked, askings, pages asked, pages already asked in the frame, separate
+/// windows asked]`. A call
+/// that resets the write watch costs the same whatever its range, so the only
+/// saving a grouping can make is fewer calls, which is what these count:
+/// an asking whose whole window was already asked is one call too many, a
+/// page asked twice is a piece of a call that could have joined another, and
+/// the separate windows are what a per-window asking would make calls of.
+#[cfg(feature = "diagnostics")]
+static REPEAT_ASKS: [std::sync::atomic::AtomicU64; 5] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 5];
+
+/// [`REPEAT_ASKS`], taken.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn repeat_asks() -> [u64; 5] {
+    [0, 1, 2, 3, 4].map(|i| REPEAT_ASKS[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Records that a kernel asking of `[first, last)` ran in frame `frame`, and
+/// how much of it that frame had already asked (the caller holds the journal's
+/// lock; only called while `GTA6_REFRESH_SPLIT=1`).
+#[cfg(feature = "diagnostics")]
+fn note_asking(j: &mut Journal, frame: u64, first: usize, last: usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    if j.ask_frame != frame {
+        j.ask_frame = frame;
+        // The frame being closed keeps its window count: that is how many
+        // calls a per-window asking would have made instead.
+        REPEAT_ASKS[4].fetch_add(j.ask_windows.len() as u64, Relaxed);
+        j.ask_windows.clear();
+    }
+    // Pages of this window inside a window the frame already asked (which is
+    // merged and disjoint, so each page counts once).
+    let mut covered = 0usize;
+    for (start, end) in j
+        .ask_windows
+        .range(..last)
+        .map(|(start, end)| (*start, *end))
+    {
+        if end > first {
+            covered += end.min(last) - first.max(start);
+        }
+    }
+    REPEAT_ASKS[0].fetch_add(u64::from(covered == last - first), Relaxed);
+    REPEAT_ASKS[1].fetch_add(1, Relaxed);
+    REPEAT_ASKS[2].fetch_add((last - first) as u64, Relaxed);
+    REPEAT_ASKS[3].fetch_add(covered as u64, Relaxed);
+    // Merge [first, last) into the frame's windows, touching ones included.
+    let merged: Vec<usize> = j
+        .ask_windows
+        .iter()
+        .filter(|(start, end)| **start <= last && **end >= first)
+        .map(|(start, _)| *start)
+        .collect();
+    let (mut low, mut high) = (first, last);
+    for start in merged {
+        if let Some(end) = j.ask_windows.remove(&start) {
+            low = low.min(start);
+            high = high.max(end);
+        }
+    }
+    j.ask_windows.insert(low, high);
 }
 
 #[cfg(feature = "diagnostics")]
@@ -624,6 +728,14 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     // kernel asking would only fail. Copies of it are flushed many times a
     // frame, each time paying that failed call before the guards answer.
     let known_view = guarded && known_view(first * PAGE);
+    // Diagnostics: of the askings that really reach the kernel here, how many
+    // ask again about a window already asked in this frame. Nothing changes
+    // for the copy, and with `GTA6_REFRESH_SPLIT=1` off this is one atomic
+    // read on a path that is about to call the kernel.
+    #[cfg(feature = "diagnostics")]
+    if crate::shadow::refresh_split() && !known_view {
+        note_asking(j, crate::frame::current(), first, last);
+    }
     // SAFETY: the answer buffer holds `count` entries.
     let failed = known_view
         || unsafe {
@@ -1486,14 +1598,13 @@ mod tests {
 
     #[test]
     fn ahead_answer_keeps_the_standing_asking_and_page_order() {
-        let j = Journal {
-            asked: 9,
-            written: BTreeMap::from([(12, 4), (14, 9), (20, 3)]),
-            found: Vec::new(),
-            ahead: vec![(10, 16)],
-            ahead_asked: 8,
-            kept: true,
-        };
+        let j = test_journal(
+            9,
+            BTreeMap::from([(12, 4), (14, 9), (20, 3)]),
+            vec![(10, 16)],
+            8,
+            true,
+        );
         assert_eq!(ahead_answer(&j, 11, 15), Some((8, vec![(12, 4), (14, 9)])));
         assert_eq!(ahead_answer(&j, 10, 16), Some((8, vec![(12, 4), (14, 9)])));
         assert_eq!(ahead_answer(&j, 9, 15), None);
@@ -1537,14 +1648,7 @@ mod tests {
 
     #[test]
     fn title_copy_notes_respect_a_standing_or_prepared_asking() {
-        let mut j = Journal {
-            asked: 9,
-            written: BTreeMap::from([(12, 4)]),
-            found: Vec::new(),
-            ahead: vec![(10, 16)],
-            ahead_asked: 8,
-            kept: false,
-        };
+        let mut j = test_journal(9, BTreeMap::from([(12, 4)]), vec![(10, 16)], 8, false);
         // No asking stands or is being prepared: a title copy needs no note.
         journal_wrote(&mut j, 11 * PAGE + 7, PAGE + 3, false);
         assert_eq!(j.asked, 9);
@@ -1569,6 +1673,30 @@ mod tests {
         journal_wrote(&mut j, 15 * PAGE, 0, true);
         assert_eq!(j.asked, 11);
         assert!(!j.written.contains_key(&15));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn a_re_asked_window_is_noted_with_the_pages_it_repeats() {
+        let mut j = Journal::default();
+        note_asking(&mut j, 7, 10, 20);
+        // The same window again: one call too many, all of its pages repeated.
+        note_asking(&mut j, 7, 10, 20);
+        // A window overlapping the merged one by three pages.
+        note_asking(&mut j, 7, 17, 30);
+        assert_eq!(
+            repeat_asks(),
+            [1, 3, 33, 13, 0],
+            "1 fully re-asked of 3 askings, 13 of 33 pages, the frame not closed yet"
+        );
+        // The frame's windows stay merged and disjoint.
+        assert_eq!(j.ask_frame, 7);
+        assert_eq!(j.ask_windows, BTreeMap::from([(10, 30)]));
+        // The next frame starts over: the same window is a fresh ask, and the
+        // closed frame hands over its one merged window.
+        note_asking(&mut j, 8, 10, 20);
+        assert_eq!(repeat_asks(), [0, 1, 10, 0, 1]);
+        assert_eq!(j.ask_windows, BTreeMap::from([(10, 20)]));
     }
 
     #[test]

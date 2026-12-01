@@ -1,0 +1,69 @@
+Course 20261201-050840-repetitions-de-mes-demandes-r66
+Binaire joué : sdk\Build\rust-diag\diag\GTA6.exe, 10 445 312 octets,
+SHA-256 156f79b0b284b918921478d7de91cf9d6bd0885b43b2723145e213fdf756dd9e
+(portes fraîches : fmt 0, clippy workspace 0, clippy gta6-graphics saveur diagnostics 0,
+cargo test workspace 0, cargo test --release --features diagnostics 0 — gates-r66.log 05:06)
+Régime : cache chaud, graine saves-optiscaler-gameplay-preflight, Entrée toutes les 200
+présentations jusqu'à l'entrée en jeu (frame 1 844), GTA6_REFRESH_SPLIT=1, captures exactes
+4K RGBA aux présentations 1 904 et 2 004, source 3840×2160.
+25 rafales tenues à 2 000 dessins et plus sur 41 ; médianes par image.
+
+Ce que mes demandes au surveillant d'écriture coûtent, et ce qu'elles répètent
+
+  demandes au noyau (mon compteur)            381 par image
+  dont fenêtre déjà demandée dans l'image     221 (58,0 %)
+  pages demandées                             8 057 par image
+  dont déjà demandées dans l'image            4 503 (55,9 %)
+  fenêtres séparées derrière ces demandes     122
+  appels économés si un appel par fenêtre      ×3,1 → 25,0 ms sur les 36,8 ms « demander »
+
+  image                                       380,5 ms
+  préparation                                 205,3 ms
+  copies                                      111,8 ms   176,6 MB
+  demander au surveillant (fente 0)            36,8 ms
+  décider quelles pages                         1,3 ms
+  lire la mémoire du titre                     41,9 ms   (1 483 lectures)
+  marquer ma copie                              0,0 ms
+  demander d'avance                             0,1 ms
+  carte                                        103,4 ms
+  recopie                                       83,5 ms
+  dessins                                        5 035 par image
+
+Les autres compteurs de la MÊME course, pour que les chiffres d'en haut aient un bord
+
+  appels du noyau réussis (toutes portes)     1 920 par image pour 41,7 ms (21,7 µs l'appel)
+  demandes échouées dans le noyau               354 par image
+  demandes non faites (première page = vue)   1 622 par image
+  ranges laissés hors des envois d'avance     3 011 par image
+  lectures du journal sous verrou partagé    5 038 par image, 3 021 répondues là
+  gardes (la marche qui recompose)             30,3 ms par image
+  demandes d'une milliseconde et plus           3,7 par image pour 6,3 ms
+
+Ce que cette lecture établit, et ce qu'elle ne dit pas
+
+1. Le regroupement a une proie : plus de la moitié de mes demandes au noyau portent sur
+   une fenêtre déjà demandée dans la même image. L'appel coûte le même prix quelle que
+   soit la taille de la fenêtre, donc la seule économie est d'en faire moins — 25,0 ms
+   sur 36,8 ms, soit 6,6 % de l'image.
+
+2. La moitié du prix n'est pas le regroupement : 354 de mes 381 demandes échouent dans le
+   noyau, et chacune est payée deux fois — l'appel qui ne répond pas, puis les gardes
+   (30,3 ms par image) qui recomposent la réponse à la main. Un range qui échoue ici
+   échouerait aussi dans la demande d'avance de la même soumission. Le levier mesuré est
+   donc aussi « ne plus demander ce qui est su refusé » — c'est le commutateur
+   GTA6_VIEW_KNOWN, déjà écrit, jamais jugé qu'en menu. Course r67 (20 s avec, 20 s sans,
+   même scène) rendue à part.
+
+3. 1 920 appels réussis par image ne viennent PAS du chemin des rafraîchissements : le
+   chemin des rafraîchissements n'en réussit que 27. Les autres sortent des demandes
+   d'avance des soumissions (watch.rs, ask_kernel), qui se dédoublent quand un range
+   s'étend sur plusieurs réservations. Cette course ne compte pas ces dédoublements —
+   non mesuré, à nommer avant d'en faire un correctif.
+
+4. Les chiffres ne se lisent pas contre r65 : r65 rendait 50,6 ms « demander » et
+   2 047 watches, r66 36,8 ms et 1 920. Même binaire, même graine, même script d'entrées —
+   la scène n'est pas identique d'une course à l'autre (porte A/A cross-processus non
+   tenue), donc seule la structure (qui paie quoi) se compare, pas les médianes.
+
+LIMITE : la ligne de stats ne tombe qu'une fenêtre de compteur sur ~4 ; les fenêtres sans
+jumelle ne sont pas comptées ici.

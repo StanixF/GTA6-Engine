@@ -9754,6 +9754,25 @@ impl Meter {
                 direct / 1e3,
                 notes / 1e3
             );
+            // Who pays that asking slot: a window already asked in the frame is
+            // a call too many, and a page asked twice is a call that could have
+            // joined its neighbour — the kernel price does not follow the range.
+            let [full, asks, pages, again, windows] =
+                crate::watch::repeat_asks().map(|v| v as f64 / frames);
+            if asks > 0.0 {
+                tracing::info!(
+                    "of those askings: {:.0} a frame asked a window already asked in the same \
+                     frame, of {:.0} a frame in all; {:.0} of {:.0} pages a frame had been asked \
+                     already ({:.1} % of the pages), and those askings fell in {:.0} separate \
+                     windows",
+                    full,
+                    asks,
+                    again,
+                    pages,
+                    100.0 * again / pages,
+                    windows
+                );
+            }
         }
         let dropped_total = crate::draw::take_dropped();
         let builder_dropped = crate::draw::take_builder_dropped();

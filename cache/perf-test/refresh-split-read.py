@@ -23,6 +23,12 @@ pour 128,2 ms). On garde l'ordre du journal : une ligne de partage n'est
 appariee qu'a la ligne de stats de la MEME rafale, c'est-a-dire a celle qui la
 suit immediatement sans autre ligne de partage entre les deux.
 
+Ce que la course rend aussi (des qu'elle a joue l'instrument de la marche A) : la ligne
+« of those askings » dit ce qu'un regroupement de mes demandes economierait — les demandes
+porteant entierement sur une fenetre deja demandee dans la meme image (un appel de trop), et
+la part des pages demandees deux fois dans l'image (un appel qui aurait pu rejoindre son
+voisin, l'appel coutant le meme prix quelle que soit sa taille).
+
 Usage : python refresh-split-read.py <dossier-de-course>
 """
 
@@ -46,6 +52,11 @@ STATS = re.compile(
     r"copies ([\d.]+) ms ([\d.]+) MB, textures ([\d.]+) ms ([\d.]+) MB; ([\d.]+) on the GPU; "
     r"([\d.]+) copying back ([\d.]+) MB\), (\d+) draws/frame"
 )
+REPET = re.compile(
+    r"of those askings: ([\d.]+) a frame asked a window already asked in the same frame, of "
+    r"([\d.]+) a frame in all; ([\d.]+) of ([\d.]+) pages a frame had been asked already "
+    r"\(([\d.]+) % of the pages\), and those askings fell in ([\d.]+) separate windows"
+)
 NAMES = [
     "demander au surveillant", "decider quelles pages", "lire la memoire du titre",
     "marquer ma copie", "demander d'avance", "copies propres des listes", "notes avec",
@@ -53,6 +64,8 @@ NAMES = [
 STAT_NAMES = ["image", "preparation", "copies ms", "copies MB", "textures ms", "carte",
               "recopie ms", "recopie MB", "dessins"]
 STAT_IDX = [2, 3, 4, 5, 6, 8, 9, 10, 11]
+REPET_NAMES = ["demandes entierement redemandees", "demandes au noyau",
+               "pages deja demandees", "pages demandees", "% des pages", "fenetres separees"]
 MIN_DRAWS = 2000
 
 
@@ -70,9 +83,10 @@ def main(run: str) -> int:
 
     # Une seule passe dans le journal : la ligne de partage en attente n'est
     # gardee que si la ligne de stats qui suit est celle de sa rafale.
-    pairs: list[tuple[list[float], list[float], float]] = []
+    pairs: list[tuple[list[float], list[float], float, list[float]]] = []
     pending: list[float] | None = None
-    n_split = n_stats = n_held = 0
+    repet: list[float] | None = None
+    n_split = n_stats = n_held = n_repet = 0
     for line in lines:
         if (m := SPLIT.search(line)) is not None:
             n_split += 1
@@ -80,6 +94,12 @@ def main(run: str) -> int:
             # d'avance, 6 copies des listes, 7 notes.
             parts = [float(m.group(k)) for k in range(1, 9)]
             pending = parts
+            repet = None
+            continue
+        if (m := REPET.search(line)) is not None:
+            n_repet += 1
+            # La ligne suit immediatement le partage : elle va avec sa fenetre.
+            repet = [float(m.group(k)) for k in range(1, 7)]
             continue
         if (m := STATS.search(line)) is None:
             continue
@@ -91,20 +111,21 @@ def main(run: str) -> int:
                 reads = pending[4]
                 parts = [pending[0], pending[1], pending[2], pending[3], pending[5],
                          pending[6], pending[7]]
-                pairs.append((parts, stats, reads))
+                pairs.append((parts, stats, reads, repet or []))
         pending = None
+        repet = None
 
     print(f"course {root.name}")
-    print(f"{n_split} fenetres partagees, {n_stats} lignes de stats ({n_held} tenues a "
-          f"{MIN_DRAWS} dessins et plus) ; la ligne de stats est retenue a 5 s au moins, "
-          f"le partage sort a chaque fenetre.")
+    print(f"{n_split} fenetres partagees ({n_repet} avec leur ligne de repetitions), "
+          f"{n_stats} lignes de stats ({n_held} tenues a {MIN_DRAWS} dessins et plus) ; la ligne "
+          f"de stats est retenue a 5 s au moins, le partage sort a chaque fenetre.")
     if not pairs:
         print("AUCUN partage apparie a une fenetre tenue de la meme rafale.")
         return 1
 
-    cols = list(zip(*[p for p, _, _ in pairs]))
-    reads = [r for _, _, r in pairs]
-    st = list(zip(*[s for _, s, _ in pairs]))
+    cols = list(zip(*[p for p, _, _, _ in pairs]))
+    reads = [r for _, _, r, _ in pairs]
+    st = list(zip(*[s for _, s, _, _ in pairs]))
     named = NAMES
     print(f"\n--- {len(pairs)} fenetres tenues et partagees (meme rafale)")
     tot = sum(med(c) for c in cols)
@@ -132,6 +153,35 @@ def main(run: str) -> int:
     print(f"  mes {copies_mb:.1f} Mio de copies partent a "
           f"{copies_mb / max(read / 1000.0, 0.001) / 1000:.2f} Go/s pendant la lecture, et a "
           f"{copies_mb / max(copies / 1000.0, 0.001) / 1000:.2f} Go/s sur la ligne entiere.")
+    reps = [rp for _, _, _, rp in pairs if rp]
+    print()
+    if not reps:
+        print("  REPETITIONS : aucune ligne « of those askings » appariee a une fenetre tenue — "
+              "l'instrument n'a rien rendu dans cette course.")
+    else:
+        rc = list(zip(*reps))
+        print(f"--- {len(reps)} fenetres avec leur ligne de repetitions")
+        for name, v in zip(REPET_NAMES, rc):
+            print(f"  {name:30s} mediane {med(v):9.1f}   min {min(v):9.1f}   max {max(v):9.1f}")
+        full, asks, again, pages = (med(rc[0]), med(rc[1]), med(rc[2]), med(rc[3]))
+        pshare = 100.0 * again / max(pages, 0.001)
+        print(f"  sur {asks:.0f} demandes au noyau par image, {full:.0f} "
+              f"({100.0 * full / max(asks, 0.001):.1f} %) portaient entierement sur une fenetre "
+              f"deja demandee dans la meme image : un appel de trop.")
+        print(f"  sur {pages:.0f} pages demandees par image, {again:.0f} ({pshare:.1f} %) "
+              f"l'etaient deja dans la meme image : de l'appel qui aurait pu rejoindre son "
+              f"voisin.")
+        prey = pshare >= 25.0
+        verdict = ("le regroupement a une proie" if prey
+                   else "le regroupement n'a presque rien a regrouper")
+        print(f"  verdict de la marche A : {verdict} ({pshare:.1f} % des pages, seuil 25 %).")
+        win = med(rc[5])
+        if win > 0:
+            print(f"  ces {asks:.0f} demandes tombent dans {win:.0f} fenetres separees : un appel "
+                  f"par fenetre diviserait le nombre d'appels par {asks / win:.1f}, soit "
+                  f"{ask * (1.0 - win / max(asks, 0.001)):.1f} ms economes sur les {ask:.1f} ms "
+                  f"demander au surveillant.")
+
     print("\n  LIMITE : la ligne de stats ne tombe qu'une fenetre sur ~4 ; les fenetres "
           "sans jumelle ne sont pas comptees ici.")
     return 0
