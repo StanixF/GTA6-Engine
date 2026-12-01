@@ -1,0 +1,62 @@
+# r69 — ce qu'un saut d'appel manquerait, et le prix du noyau selon la taille de la fenêtre
+
+Course du 1er décembre 2026, dossier `cache/perf-test/20261201-061133-prix-et-saut-r69`
+(300 s, binaire mesuré `sdk\Build\rust-diag\diag\GTA6.exe`, graine
+`saves-optiscaler-gameplay-preflight`, cache chaud `cache-pref-cut`, `Entrée` toutes les
+200 présentations jusqu'à l'entrée en jeu, captures exactes aux présentations 60 et 160,
+`GTA6_REFRESH_SPLIT=1`). **39 lignes de stats, 21 rafales tenues à 2 000 dessins et plus,
+21 avec leur ligne de répétitions, 21 avec leur prix par taille.**
+
+## Ce que sauter une demande coûterait à l'image (médianes par image)
+
+| Ce que je compte | valeur |
+| --- | --- |
+| image | 458,1 ms |
+| dessins | 3 312 |
+| demander au surveillant | 35,8 ms |
+| demandes répétant une fenêtre vidée dans la même image | 29,0 |
+| pages que ces demandes rapportent | 0,0 |
+| **pages qu'un saut laisserait de côté** | **0,000** |
+| demandes sans rien de nouveau | 29,0 (100,0 %) |
+
+`max de pages manquantes dans une fenêtre tenue : 0.0, sur 21 fenêtres, 0 non nulle.`
+Donc sauter ces appels **ne change aucune image** : c'est la condition que je m'étais posée,
+et elle est remplie.
+
+## Le prix du noyau selon la taille de la fenêtre
+
+Rafraîchissements : 1 page → 36 appels, 0,2 ms, 5 µs l'appel (n = 21) ; 17-64 → 1 appel,
+22 µs (n = 8). **Pas assez de tailles différentes pour juger la forme sur ce chemin.**
+
+Envois d'avance : 1 page → 90 appels, 2 µs ; 2-4 → 13, 4 µs ; 5-16 → 21, 5 µs ;
+17-64 → 28, 14 µs ; 65-256 → 53, 1,7 ms, 33 µs ; 257+ → 23, 3,7 ms, **156 µs**.
+Du plus petit au plus grand : **×78,0 → proportionnel à la taille.**
+
+## Verdict
+
+Le prix du noyau suit la largeur de la fenêtre, pas le nombre d'appels. Joindre mes fenêtres
+en un seul appel large paierait ce que paient les petits : **l'union ne rapporte rien.** Ce
+qui rapporte, c'est de ne plus faire l'appel — et là, la borne est petite : 29 demandes
+répétées par image au prix moyen de 6 µs = **0,2 ms (borne haute)**, au prix du plus petit
+appel vu (2 µs) = **0,1 ms (borne basse)**, sur 35,8 ms à demander et 458,1 ms d'image,
+soit **0,0 à 0,0 % de l'image**. **Marche A fermée : le regroupement de mes demandes au
+surveillant est une impasse mesurée, pas une piste en attente.**
+
+## Ce que ça déplace
+
+Les colonnes de taille ne décrivent que 265 appels et 6,3 ms sur les 381 demandes et 35,8 ms
+que r66 a comptés par image. **Le reste — environ 29,5 ms — n'est pas de la répétition** : il
+correspond aux 354 demandes qui échouent dans le noyau, c'est-à-dire aux premiers contacts
+sur de la mémoire mappée en lecture-écriture, que le noyau refuse de surveiller. C'est
+cohérent avec l'échec de `GTA6_VIEW_KNOWN` (+15,0 % d'image pour 81 échecs de moins) :
+supprimer ces demandes-là ne peut pas se faire en demandant moins, seulement en ne demandant
+plus du tout — donc en obtenant la liste des blocs modifiés par un autre moyen. C'est la
+tâche #14 : faire dire à ma MMU quels blocs le titre a écrits.
+
+## Limites que je garde écrites
+
+La ligne de stats ne tombe qu'une fenêtre de compteur sur ~4 ; les fenêtres sans jumelle ne
+sont pas comptées ici. Une médiane de pages manquantes peut être nulle alors que la
+distribution ne l'est pas — j'ai lu le maximum pour cette raison, et il est nul aussi. Cette
+course juge mes compteurs, pas mes pixels : aucune image n'a été comparée ici, parce qu'aucun
+changement d'image n'était possible (0,000 page laissée de côté).
