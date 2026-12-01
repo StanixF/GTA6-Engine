@@ -10177,7 +10177,7 @@ impl Meter {
             let held = crate::pipeline::WALKS_HELD.swap(0, Ordering::Relaxed);
             if held > 0 {
                 tracing::info!(
-                    "dispatches of programs that walk ray-tracing structures held back per frame (GTA6_BVH_HOLD=1; the                      builder has not built them): {:.1}",
+                    "dispatches of programs that walk ray-tracing structures held back per frame (held by default; the builder has not built them): {:.1}",
                     held as f64 / frames
                 );
             }

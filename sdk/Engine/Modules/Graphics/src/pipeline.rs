@@ -430,8 +430,9 @@ fn code_walks(code: &[u8]) -> bool {
 pub(crate) static WALKS_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Whether a dispatch with the title's pipeline `this` is held back
-/// because its program walks ray-tracing structures nothing has built
-/// (`GTA6_BVH_HOLD=1`; off by default).
+/// because its program walks ray-tracing structures nothing has built.
+/// **Held by default since the 1st of December** (`GTA6_BVH_HOLD=0` allows
+/// the walk, which is what every run did before; `=alt` measures both).
 ///
 /// The structure builder does not run (see [`Builder`]: only with
 /// `GTA6_BVH_BUILDER=1`, and then only whole, which a host of 32-lane
@@ -448,9 +449,11 @@ pub(crate) static WALKS_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::
 /// fixed (runs 208 and 224) came within a second of the first use of the
 /// programs that shade those rays' hits (`CS_RaytracingResolve`).
 ///
-/// With the switch such a dispatch is dropped until the builder has run
-/// whole. What the passes would have written stays as the title left it
-/// (their targets are not cleared by us): the picture has to be looked at.
+/// Such a dispatch is therefore dropped until the builder has run whole.
+/// What the passes would have written stays as the title left it (their
+/// targets are not cleared by us): the picture has to be looked at. The
+/// default is hold because the walk's cost is unbounded — a hung card, not
+/// a slow frame — while the held pass only fails to contribute.
 ///
 /// `GTA6_BVH_HOLD=alt`: twenty seconds held, twenty not, in turn, each
 /// change said in the log — the same walk measures both, which two runs
@@ -460,11 +463,11 @@ pub(crate) static WALKS_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::
 #[cfg(windows)]
 pub(crate) fn walk_held(this: This) -> bool {
     static MODE: OnceLock<u8> = OnceLock::new();
-    // 0 not held, 1 held, 2 in turn.
+    // 0 not held, 1 held, 2 in turn. Held unless the run says otherwise.
     let holding = match *MODE.get_or_init(|| match std::env::var("GTA6_BVH_HOLD").as_deref() {
-        Ok("1") => 1,
+        Ok("0") => 0,
         Ok("alt") => 2,
-        _ => 0,
+        _ => 1,
     }) {
         0 => false,
         1 => true,
@@ -496,7 +499,7 @@ pub(crate) fn walk_held(this: This) -> bool {
         ONCE.call_once(|| {
             tracing::info!(
                 shaders = ?p.shaders,
-                "a dispatch of a program that walks ray-tracing structures is held back: the structure builder has not                  built them (GTA6_BVH_HOLD=1); the first one"
+                "a dispatch of a program that walks ray-tracing structures is held back: the structure builder has not                  built them (held by default; GTA6_BVH_HOLD=0 allows it); the first one"
             );
         });
     }

@@ -2946,7 +2946,7 @@ impl State {
         if crate::pipeline::walk_held(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_why_named(
-                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)",
+                "a walk of ray-tracing structures that are not built (held by default; GTA6_BVH_HOLD=0 allows it)",
                 self.pipeline as This,
             );
             return;
@@ -3960,7 +3960,7 @@ impl State {
         if crate::pipeline::walk_held(self.pipeline as This) {
             #[cfg(feature = "diagnostics")]
             crate::pipeline::note_why(
-                "a walk of ray-tracing structures that are not built (GTA6_BVH_HOLD=1)",
+                "a walk of ray-tracing structures that are not built (held by default; GTA6_BVH_HOLD=0 allows it)",
             );
             return false;
         }
