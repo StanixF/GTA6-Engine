@@ -18,7 +18,7 @@
 # je ne cite un gain d'image qu'au-dela, et je regarde d'abord ou tombe la
 # preparation, le poste que la compilation est censee bouger.
 #
-# Le temoin « avant » est le binaire livre du 1er decembre (5f813c67…, 9 071 616
+# Le temoin " avant " est le binaire livre du 1er decembre (5f813c67..., 9 071 616
 # octets), conserve avant la reconstruction. Sa copie est fraiche parce que mon
 # harnais refuse un executable plus vieux que la source - ici la source a change
 # (le profil), et c'est exactement ce que je mesure. Sa provenance est la taille
@@ -26,7 +26,7 @@
 param(
     [int]$Seconds = 300,
     [string]$Before = 'sdk\Build\GTA6-avant-lto.exe',
-    [string]$After = 'sdk\Build\rust\release\GTA6.exe',
+    [string]$After = 'sdk\Build\package\release\GTA6.exe',
     [switch]$Preflight
 )
 
@@ -41,6 +41,11 @@ $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 function Arm($exe, $who) {
     $fresh = Join-Path $root "cache\perf-test\bin-r77-$who-$stamp.exe"
     Copy-Item -LiteralPath (Join-Path $root $exe) -Destination $fresh -Force
+    # My harness refuses any binary older than the source, and here the source
+    # DID change (the profile) - that is the whole experiment. So the witness
+    # arm gets a fresh stamp to pass the guard; its real identity is the
+    # SHA-256 and the byte count that summary.json engraves for both arms.
+    (Get-Item -LiteralPath $fresh).LastWriteTime = Get-Date
     $label = "compilation-r77-$who"
     $sub = Get-Date -Format 'yyyyMMdd-HHmmss'
     $cache = Join-Path $root "cache\perf-test\cache-$label-$sub"

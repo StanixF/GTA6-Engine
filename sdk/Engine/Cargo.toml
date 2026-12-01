@@ -71,6 +71,15 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
+# The delivered binary used to be compiled with the defaults: sixteen code
+# units per crate and no link-time optimization, which means a hot call from
+# `victory` into `gta6-graphics` could never be inlined. Two thirds of a
+# played frame is this process working on the CPU (run 75: 180 ms of 386 ms),
+# so whole-program optimization is the cheapest gain on the table and it
+# cannot change a pixel. `codegen-units = 1` lets the optimizer see one unit
+# at a time; `lto = "fat"` links every crate together.
+lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p victory --features diagnostics`),

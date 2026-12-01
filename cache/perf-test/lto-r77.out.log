@@ -1,0 +1,60 @@
+=== r77 commence 20261201-091342 (seconds 300, avant sdk\Build\GTA6-avant-lto.exe, apres sdk\Build\package\release\GTA6.exe)
+avant : lance D:\Grand Theft Auto VI\cache\perf-test\bin-r77-avant-20261201-091342.exe (9071616 octets) 2026-12-01T09:13:45.6096822+01:00
+MARQUEUR ARRETE : Binaire plus vieux que la source : D:\Grand Theft Auto VI\cache\perf-test\bin-r77-avant-20261201-091342.exe (2026-12-01 09:06:00) contre D:\Grand Theft Auto VI\sdk\Engine\Cargo.toml (2026-12-01 09:06:29). Reconstruire le diagnostic ou passer -Engine.
+=== r77 commence 20261201-091453 (seconds 300, avant sdk\Build\GTA6-avant-lto.exe, apres sdk\Build\package\release\GTA6.exe)
+avant : lance D:\Grand Theft Auto VI\cache\perf-test\bin-r77-avant-20261201-091453.exe (9071616 octets) 2026-12-01T09:14:56.0809817+01:00
+MARQUEUR ARRETE : Exact capture missing for play offset(s): 60, 160, 260. Evidence: D:\Grand Theft Auto VI\cache\perf-test\20261201-091457-compilation-r77-avant
+=== r77 bras 2 20261201-092042
+avant : 5f813c67430f460f (9071616 octets)
+apres : ca208fdb9da87f62 (8685056 octets)
+apres : lance (fraction) D:\Grand Theft Auto VI\cache\perf-test\bin-r77-apres-20261201-092042.exe 8685056 octets 2026-12-01T09:20:45.4254076+01:00
+apres : jete comme attendu au moment des captures (Exact capture missing for play offset(s): 60, 160, 260)
+avant : D:\Grand Theft Auto VI\cache\perf-test\20261201-091457-compilation-r77-avant
+apres : D:\Grand Theft Auto VI\cache\perf-test\20261201-092046-compilation-r77-apres
+=== jugement 2026-12-01T09:25:20.2823852+01:00
+
+=== 20261201-091457-compilation-r77-avant
+  21 ligne(s) pour budget :
+                       fps : 2.00
+                  image ms : 507.80
+            preparation ms : 236.30
+                 copies ms : 114.70
+                 copies MB : 140.10
+               textures ms : 44.40
+               textures MB : 60.50
+                  carte ms : 181.90
+                 retour ms : 115.30
+                 retour MB : 84.60
+             dessins/image : 3 128.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== 20261201-092046-compilation-r77-apres
+  21 ligne(s) pour budget :
+                       fps : 2.20
+                  image ms : 444.90
+            preparation ms : 253.90
+                 copies ms : 135.30
+                 copies MB : 167.70
+               textures ms : 61.40
+               textures MB : 88.20
+                  carte ms : 63.90
+                 retour ms : 119.40
+                 retour MB : 78.50
+             dessins/image : 3 200.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== ecart (deuxieme moins premier)
+                      budget.fps : 2.00 -> 2.20  (+10.0 %)
+                 budget.image ms : 507.80 -> 444.90  (-12.4 %)
+           budget.preparation ms : 236.30 -> 253.90  (+7.4 %)
+                budget.copies ms : 114.70 -> 135.30  (+18.0 %)
+                budget.copies MB : 140.10 -> 167.70  (+19.7 %)
+              budget.textures ms : 44.40 -> 61.40  (+38.3 %)
+              budget.textures MB : 60.50 -> 88.20  (+45.8 %)
+                 budget.carte ms : 181.90 -> 63.90  (-64.9 %)
+                budget.retour ms : 115.30 -> 119.40  (+3.6 %)
+                budget.retour MB : 84.60 -> 78.50  (-7.2 %)
+            budget.dessins/image : 3 128.00 -> 3 200.00  (+2.3 %)
+=== r77 done 2026-12-01T09:25:20.6089838+01:00

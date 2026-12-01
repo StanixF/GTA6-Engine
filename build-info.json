@@ -1,7 +1,7 @@
 {
     "schemaVersion":  1,
     "configuration":  "release",
-    "createdUtc":  "2026-11-29T15:25:58.3784388Z",
+    "createdUtc":  "2026-12-01T08:13:28.6490593Z",
     "runtime":  "GTA VI engine and native runtime",
     "icon":  {
                  "schemaVersion":  1,
@@ -18,11 +18,18 @@
                  "iconSha256":  "999ef27eb71fab2b4dfc743e1aaa686069179d740f0aead08881298e5abbae5e",
                  "sourceSha256":  "d71f59291d36edfe3a684e73bcae8d89252a832de9286f846fd00aa66d96b882"
              },
+    "optiscaler":  {
+                       "schemaVersion":  1,
+                       "version":  "0.9.5-final",
+                       "release":  "v0.9.5",
+                       "sourceUrl":  "https://github.com/optiscaler/OptiScaler/releases/download/v0.9.5/Optiscaler_0.9.5-final.20261116.7z",
+                       "archiveSha256":  "77e3ed76bed04e1fb32bacb5a72799ff172f3da22ed5231c0cf3e84fe6761662"
+                   },
     "artifacts":  [
                       {
                           "path":  "GTA6.exe",
-                          "bytes":  8989696,
-                          "sha256":  "5fa9ee8ecfb9d80180584a57d7f402568533374c4ab19a2bfc6375cc5ba16047",
+                          "bytes":  8685056,
+                          "sha256":  "ca208fdb9da87f628707b4059d526982db0faccbbb077fcf37b854007cd9f9c5",
                           "peMachine":  "0x8664"
                       },
                       {
@@ -30,6 +37,60 @@
                           "bytes":  649216,
                           "sha256":  "2b8d1bf7c1f82a18740514ca9530fa058ce18d5e3b5320800617cbce5a1f33f0",
                           "peMachine":  "0x8664"
+                      },
+                      {
+                          "path":  "OptiScaler.dll",
+                          "bytes":  26052912,
+                          "sha256":  "e2300905b2b7e6e14c8c4b02c0c555c4582fafc92a2e36e117ce027b7e259d59",
+                          "peMachine":  "0x8664"
+                      },
+                      {
+                          "path":  "amd_fidelityfx_dx12.dll",
+                          "bytes":  39184,
+                          "sha256":  "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+                          "peMachine":  "0x8664"
+                      },
+                      {
+                          "path":  "amd_fidelityfx_upscaler_dx12.dll",
+                          "bytes":  57664272,
+                          "sha256":  "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+                          "peMachine":  "0x8664"
+                      },
+                      {
+                          "path":  "libxess.dll",
+                          "bytes":  77795704,
+                          "sha256":  "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+                          "peMachine":  "0x8664"
+                      },
+                      {
+                          "path":  "Licenses\\FidelityFX_v1_LICENSE.md",
+                          "bytes":  1142,
+                          "sha256":  "a335c2bb2bd28184b9a30b6e35b0c7e4aa7826abd1c388fc2aa02405e9d04f03",
+                          "peMachine":  null
+                      },
+                      {
+                          "path":  "Licenses\\FidelityFX_v2_LICENSE.md",
+                          "bytes":  61784,
+                          "sha256":  "f0da09d71ad5c82759a179e774535d4a829e5c96c49294167c1152402b2cb400",
+                          "peMachine":  null
+                      },
+                      {
+                          "path":  "Licenses\\XeSS_LICENSE.txt",
+                          "bytes":  4194,
+                          "sha256":  "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+                          "peMachine":  null
+                      },
+                      {
+                          "path":  "Licenses\\DirectX_LICENSE.txt",
+                          "bytes":  13147,
+                          "sha256":  "5239850894610071566f7ecee0b751fde43c862032d92b99d7d0f596b3433ebd",
+                          "peMachine":  null
+                      },
+                      {
+                          "path":  "OptiScaler.ini",
+                          "bytes":  521,
+                          "sha256":  "52e73a929452955214ae481b324412718754fffba1be4a3e002b8c2023212fc5",
+                          "peMachine":  null
                       },
                       {
                           "path":  "licenses\\GPL-3.0.txt",
@@ -47,18 +108,21 @@
     "keyInputs":  {
                       "assets\\GTA6-official-cover.jpg":  "d71f59291d36edfe3a684e73bcae8d89252a832de9286f846fd00aa66d96b882",
                       "tools\\apply-icon.ps1":  "3973124084dffd70f39e8b62ceffbeb3e5a5231f3b8c480794bdd69d94dbb3a3",
+                      "tools\\optiscaler.ps1":  "21252f8c6cb9f6ec511a39f1091bb3ebff688669ad88384a67558b91cd1ab411",
+                      "tools\\optiscaler\\source.json":  "4b69939dc90c4d0019c24c328758f6d21b86234d19fb4ebc38dd2402cc549060",
+                      "tools\\optiscaler\\OptiScaler.ini":  "52e73a929452955214ae481b324412718754fffba1be4a3e002b8c2023212fc5",
                       "rust-toolchain.toml":  "8acc19cc0cfc3ea88541de758d7f1a877c282d656174373c35d96dbd0dacd77c",
                       "engine.lock":  "89d62be6908d37c32538730ffe7ab008cbe5d7ba7924015da5d20914c670806c",
-                      "engine.manifest":  "2c9b508a9f6f3eaeaa241755448e7d0ed21c1bebeef00e02c9c31098ea274021",
+                      "engine.manifest":  "f95c5677c44944db730f77c4bc79432c10a67e0dd416ef7262730a6e4f90e81e",
                       "native.manifest":  "d59f16bed9a8167681a69a4930f6457b0de3287225e459d2c249654280ff2215",
                       "native.launcher":  "6c63412e4def024a59fd3fe97d4b584a63b81014358520e453c4c79ca0b219b9",
-                      "engine.entry":  "6906da33f68367c68cc695a02a94e6a05c4082ebf7a2c842b90d047e079c836a",
-                      "engine.exit":  "da679811d97dbbb73c66f77ca6ee17d9aaedc8f944b4d51086a09684e7cfd8ff",
+                      "engine.entry":  "eeb25cfb306ca52e852ffc6eb7773f32f55ca070925f00cbe0ae1ec44ca3556a",
+                      "engine.exit":  "702e642ed3974942398b122529e0502268c4b13f922e1b4e01b5ace1d553c9de",
                       "engine.kernel-exit":  "10bb92e7f5f03f79767ac82749e302c599fc4511ffe59e996e92f4ae1d55c899",
                       "engine.thread-cleanup":  "20a1f9f0dfad40fc42ec816d0997e1ba3ee5afe9b1a7adb18f0268b94d600fbc",
-                      "tools\\build-for-install.ps1":  "18a2cb28585c10a5a21b5259e81318c4c4d9a507338d922076b1650dae39d032",
+                      "tools\\build-for-install.ps1":  "cde91e05c9aa5e407f605cdc26776756055d4dd460f6105e721dccc5902c3d77",
                       "tools\\build_runtime.ps1":  "61192d88d5469314366c019a947402f75ca9ea7eae2f389df0ca56b956edecd3",
-                      "tools\\package.ps1":  "f0b611601477551928684ff73820df37236227c6a8b1027f6a39d302866ba87d",
+                      "tools\\package.ps1":  "2765f249d4348d5663b0192a5e06c749a4ee44e3e47fd7765be5cc984bc98492",
                       "tools\\play.ps1":  "09ce5b7f875efe6e02e0281b92f28b476553032ac5cdb41760abb4e10ab3c27f",
                       "tools\\profile.ps1":  "460ed329a57c11058acb5b78846585c8c63ccfc18684ae070adb767408ebcf76",
                       "tools\\runtime.ps1":  "81b326be48de7d8feb618611f3072174edc8e5618f1e903d420d0cba6c5c1985",
