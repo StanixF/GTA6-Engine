@@ -1,0 +1,91 @@
+TROIS COURS A-B-A r93 — le prix du hasard est dans ma carte, pas dans mes copies
+(1er decembre 2026, 14:24-14:38)
+
+CE QUE J'AI JOUE
+  Trois cours du MEME binaire diagnostique (empreinte 8307740bf69224cf gravee dans les
+  trois summary.json, 11 168 256 octets), AUCUNE variable de rendu entre eux, chacun
+  parti de sa propre copie du cache chaud laisse par r92 cote A (4 690 pieces, fin
+  4 750 / 4 702 / 4 700), chacun avec son propre dossier de sauvegarde. Porte d'entree
+  relevee a 200 s (au lieu des 120 s de r92), filtre de log laisse au defaut, 420 s
+  demandees. Aucun .rs ne bouge pendant la marche. Ordre : A, B, A.
+  Dossiers : 20261201-142441-aa-trois-r93-1-A, 20261201-142932-...-2-B,
+  20261201-143405-...-3-A.
+
+RESULTAT 1 — LES TROIS ONT PASSE MA PORTE, ET AUCUN N'A TENU 420 s.
+                 1-A     2-B     3-A
+  lignes lues     40      39      39
+  1re qualifiee    98      63      62  s
+  entree du titre  75.8    65.6    65.2 s   (1re ligne du titre a >= 2 000 dessins)
+  max de dessins 12 119  6 722  7 054
+  rendu          passe   passe   passe   arret = process-exited
+  captures        2       2       2     (90 s et 200 s ; celle de 320 s n'a jamais eu lieu)
+  Le titre tombe seul entre 273 et 291 s : c'est son mur (point d'arret pose dans son
+  propre code), pas ma porte. « A/B >= 300 s » se lit donc « jusqu'a ce que le titre
+  tombe », et mes cours valables font ~280 s.
+
+RESULTAT 2 — A VOLUME DE DESSINS EGAL, MA CARTE OSCILLE DE 1 A 2,7.
+  Medianes « en jeu » de mon journal (>= 2 000 dessins) :
+                 1-A      2-B      3-A     etendue
+    dessins     3928.0   3845.0   3792.5   3,6 %
+    image (ms)    739.3    422.0    509.5  75 %
+    preparation   313.5    217.7    240.4  44 %
+    copies (ms)   128.0    120.8    121.4  6 %
+    textures       43.6     43.5     61.0  40 %
+    carte (ms)    250.3    120.7     93.0  169 %
+  Deux cours identiques portent donc la MEME quantite de dessins (+/- 4 %) et une carte
+  2,7 fois plus chere. Le hasard n'est pas reparti partout : mes copies tiennent a 6 %,
+  ma preparation a ~20 %, ma carte a un facteur 2,7.
+  Piege vu dans le meme cours : le titre a affiche jusqu'a 10 326 ms pour UNE image
+  chez 1-A (etendue 334,6-10 326,1), contre 283-691 chez 2-B. Ma variance a une forme
+  d'arret, pas de bruit regulier.
+
+RESULTAT 3 — MON APPARIEMENT PAR VOLUME DE DESSINS NE REND QU'UNE IMAGE PAR COUPLE.
+  phase-paire.py apparie les lectures « en jeu calme » (>= 2 000 dessins ET file de
+  programmes silencieuse) a +/- 5 dessins pres :
+    1-A contre 2-B : 0 paire — « les deux cotes ne se croisent jamais dans la meme phase »
+    2-B contre 3-A : 1 paire — 422,0 -> 492,1 ms, +16,6 % (1 case)
+    1-A contre 3-A : 1 paire — 759,6 -> 802,5 ms, +5,6 % (1 case)
+  Une paire de cases ne prouve rien. Mon instrument ne sait donc pas comparer deux cours
+  image par image en regime de jeu.
+
+RESULTAT 4 — MES DEUX HORLOGES DE CADENCE S'ACCORDENT ; LE CHAMP « window » MENTAIT.
+  La ligne que le TITRE affiche lui-meme, relevee a chaque echantillon de samples.csv
+  (91-95 lignes par cours), rend sur les memes lectures >= 2 000 dessins :
+                 1-A     2-B     3-A
+    titre (ms)   708.3   390.2   446.0
+    journal (ms) 739.3   422.0   509.5
+    dessins      3941.0  3808.0  3664.5
+  Ecart 4 a 13 % dans le MEME sens (mon journal est le plus haut), et MEME classement
+  des cours. Le troisieme chiffre que je citais, 628,7 / 229,4 / 312,8, vient du champ
+  `window` de summary.json : c'est UNE lecture instantanee, pas une mediane. Ma
+  contradiction des trois horloges (tache 36) etait donc en partie ma lecture : deux
+  horloges sur trois disent la meme chose, la troisieme n'etait pas une mediane. Je ne
+  cite plus le champ `window` comme mesure de cadence.
+
+RESULTAT 5 — LE REGIME DE CE MATIN N'EST PAS CELUI DE CET APRES-MIDI.
+  En rejouant phase-paire.py sur deux paires du matin (le diviseur r79 et la
+  confirmation r81c, binaire livre), ma file de programmes ne s'y est JAMAIS tue :
+  474 a 885 « host pipelines being made » en mediane, donc zero lecture calme, zero
+  paire possible. Mes cours d'apres-midi, eux, tombent a 0 et rendent 17 a 23 lectures
+  calmes. Le meme moteur n'etait pas dans le meme regime ; la difference connue la plus
+  proche est mon cache (4 690 pieces chaudes). Je ne compare plus un chiffre d'un regime
+  a un chiffre de l'autre, et je nomme le regime a chaque fois.
+
+CE QUE JE CHANGE
+  - Tout chiffre de carte se cite sur TROIS cours au moins, pas sur une paire.
+  - Un levier ne s'accepte que s'il bouge la carte de plus de ~40 % ou mes copies de
+    plus de ~15 % : en dessous, mon instrument ne voit pas la difference.
+  - Je ne pose plus GTA6_LOG=2 sur une course de cadence (prouve ce midi).
+  - Ma porte d'entree reste a 200 s et je m'arrete quand le titre tombe.
+  - Je ne cite plus summary.window comme cadence ; je mediane la ligne du titre sur
+    samples.csv.
+  - Le but reste 67 ms par image. J'en suis a 390-740 ms. Il me faut un facteur 6 a 11 :
+    les leviers a 5-20 % ne peuvent pas atteindre l'objectif, meme s'ils etaient
+    mesurables. Je cesse d'en jouer.
+
+CE QUI RESTE NON MESURE
+  POURQUOI la carte coute 250 ms chez 1-A et 93 ms chez 3-A a dessins egaux : file
+  d'attente GPU plus profonde ? arret de traduction d'un programme ? echantillon
+  nvidia-smi a 3 s ne me le dit pas. C'est la prochaine question nommee (tache 37), et
+  ma seule piste instrumentee est la jauge de carte (CARD_METER_ROWS / CARD_METER_PIPELINES)
+  posee sur TROIS cours.
