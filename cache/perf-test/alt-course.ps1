@@ -18,7 +18,9 @@ param(
     [Parameter(Mandatory = $true)][string]$Var,
     [string]$Label = '',
     [int]$Seconds = 200,
-    [string]$BaseCache = 'cache\perf-test\cache-pref-cut'
+    [string]$BaseCache = 'cache\perf-test\cache-pref-cut',
+    [string[]]$Extra = @(),
+    [int]$GateAfter = 150
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,10 +42,10 @@ $EnterPresses = @(for ($n = 100; $n -le 7000; $n += 200) { "$n`:Enter" })
     -DataDir $data `
     -CacheMode 'warm' `
     -CacheDir $cache `
-    -RequireGameplayAfter 150 `
+    -RequireGameplayAfter ([Math]::Min($GateAfter, $Seconds - 30)) `
     -MinimumDraws 2000 `
     -KeysFrames ($EnterPresses -join ',') `
     -ExactCapture `
     -RelativeCapture `
     -CaptureFrames @(60, 160) `
-    -Variables @("$Var=alt", 'GTA6_KEYS_STOP_AT_ENTRY=1')
+    -Variables (@("$Var=alt", 'GTA6_KEYS_STOP_AT_ENTRY=1') + $Extra)

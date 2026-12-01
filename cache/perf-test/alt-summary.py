@@ -24,6 +24,7 @@ Usage : python alt-summary.py <dossier-de-course> [draws minimum]
 """
 from __future__ import annotations
 
+import random
 import re
 import statistics
 import sys
@@ -61,6 +62,23 @@ def moment(raw: str) -> datetime:
 
 def med(values: list[float]) -> float:
     return statistics.median(values) if values else float("nan")
+
+
+def q(values: list[float], part: float) -> float:
+    """Quantile interpole : la dispersion d'une case compte autant que sa mediane.
+
+    Deux cases peuvent avoir la meme mediane et un signal oppose : l'une serre, l'autre
+    s'etale de 300 ms. Sans l'intervalle, l'ecart des medians se lit comme un gain.
+    """
+    if not values:
+        return float("nan")
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    position = (len(ordered) - 1) * part
+    low = int(position)
+    high = min(low + 1, len(ordered) - 1)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
 
 
 def lines(path: Path):
@@ -209,6 +227,127 @@ def main(run: str, floor: int = 2000) -> int:
         print("\nSi `copies` et `MB` ne bougent pas entre OFF et ON, le commutateur ne recopie "
               "rien de moins : le bloc qu'il visait n'est pas la, ou ne se declenche pas sur "
               "cette marche.")
+
+    # Comparaison APPAREE par poids de scene : la scene se charge pendant la course, ses
+    # dessins grimpent, et `ms/1000 dessin` linearise mal un cout qui ne l'est pas. On range
+    # donc les images de chaque etat dans des cases de 500 dessins, on ne compare que les cases
+    # ou les deux etats ont assez d'images, et on pondere par la plus petite des deux populations.
+    print("\nAPPAREILLEMENT PAR POIDS DE SCENE (cases de 500 dessins, >= 5 images des deux cotes)")
+    bins: dict[int, dict[str, list[float]]] = {}
+    for win in windows:
+        cut = win["start"] + WARMUP
+        for when, ms, draws in frames:
+            if cut <= when < win["end"] and draws >= floor:
+                slot = bins.setdefault(draws // 500, {"on": [], "off": []})
+                slot["on" if win["on"] else "off"].append(ms)
+    deltas: list[tuple[int, float, int]] = []
+    comparable: dict[int, dict[str, list[float]]] = {}
+    print("  cases      images      OFF [q1-q3]              ON [q1-q3]                ecart")
+    for key in sorted(bins):
+        slot = bins[key]
+        if len(slot["on"]) < 5 or len(slot["off"]) < 5:
+            continue
+        comparable[key] = slot
+        o, n = med(slot["off"]), med(slot["on"])
+        deltas.append((key, n - o, min(len(slot["on"]), len(slot["off"]))))
+        print(f"  {key * 500:5d}-{key * 500 + 499} {len(slot['off']):4d}/{len(slot['on']):4d}"
+              f" {o:8.1f} [{q(slot['off'], .25):6.1f}-{q(slot['off'], .75):6.1f}]"
+              f" {n:8.1f} [{q(slot['on'], .25):6.1f}-{q(slot['on'], .75):6.1f}] {n - o:+8.1f}")
+    if deltas:
+        total = sum(weight for _, _, weight in deltas)
+        weighted = sum(delta * weight for _, delta, weight in deltas) / total
+        better = sum(1 for _, delta, _ in deltas if delta < 0)
+        print(f"  -> {len(deltas)} cases comparees, {better}/{len(deltas)} en faveur de ON ; "
+              f"ecart pondere {weighted:+.1f} ms, mediane des ecarts {med([d for _, d, _ in deltas]):+.1f} ms")
+
+        # Le tableau precede montre des cases ou l'ecart interquartiles depasse l'ecart des
+        # medians : la scene pese pareil, mais l'affluence du poste non. Une moyenne de cases
+        # ne dit donc pas si le signal depasse le bruit -> epreuve par permutation : dans chaque
+        # case on melange les etiquettes ON/off des memes images (le meme poids de scene, le meme
+        # ordre d'arrivee) et on recalcule l'ecart pondere. `p` est la part de melanges qui font
+        # au moins aussi bien que l'observation. p grand = ce que la course raconte pourrait etre
+        # le hasard des fenetres. Graine fixe : la meme lecture rend le meme chiffre.
+        rng = random.Random(20261201)
+        trials = 4000
+        worse = 0
+        null: list[float] = []
+        pools = [(list(s["on"]) + list(s["off"]), len(s["on"]), len(s["off"])) for s in comparable.values()]
+        weights = [min(len(s["on"]), len(s["off"])) for s in comparable.values()]
+        wsum = sum(weights)
+        for _ in range(trials):
+            acc = 0.0
+            for (pool, n_on, n_off), weight in zip(pools, weights):
+                shuffled = pool[:]
+                rng.shuffle(shuffled)
+                acc += weight * (med(shuffled[n_on:]) - med(shuffled[:n_on]))
+            null.append(acc / wsum)
+            if acc / wsum <= weighted:
+                worse += 1
+        null.sort()
+        print(f"  epreuve ({trials} melanges) : ecart attendu par hasard {null[0]:+.1f} a {null[-1]:+.1f} ms, "
+              f"95e percentile rapide {null[int(.05 * trials)]:+.1f} ms ; "
+              f"p = {worse / trials:.4f} pour 'ON est plus vite'")
+        print("  " + ("SIGNAL AU-DESSUS DU BRUIT (p < 0,05)" if worse / trials < 0.05
+                      else "BRUIT : l'ecart observe est dans ce que le melange produit -- rien n'est retenu"))
+    else:
+        print("  AUCUNE case comparable : les deux etats n'ont jamais rendu le meme poids de scene.")
+
+    # L'anatomie, apparee ligne a ligne. Les lignes de stats tombent toutes les cinq secondes :
+    # rangees en cases de 500 dessins, elles ne laissent qu'une ou deux cases avec assez de monde
+    # des deux cotes, et la table reste muette. L'appariement 1-a-1 fait le meme travail avec peu de
+    # lignes : chaque ligne ON est mariee a la ligne off la plus proche en poids de scene (<= 400
+    # dessins d'ecart, une ligne mariee une seule fois), et chaque colonne se juge sur la suite des
+    # ecarts apparies. L'epreuve est un retournement de signe : dans une paire, permuter ON et off
+    # ne change rien si le commutateur ne change rien.
+    print("\nANATOMIE APPAREE (paires ON/off a 400 dessins pres, retournement de signe)")
+    rows: list[tuple[bool, float, dict]] = []
+    for win in windows:
+        cut = win["start"] + WARMUP
+        for when, vals in stats:
+            if cut <= when < win["end"] and vals["draws"] >= floor:
+                rows.append((win["on"], vals["draws"], vals))
+    ons = [r for r in rows if r[0]]
+    offs = [r for r in rows if not r[0]]
+    taken: set[int] = set()
+    pairs: list[tuple[dict, dict, float]] = []
+    for anchor in sorted(ons, key=lambda r: -r[1]):
+        best = None
+        for index, other in enumerate(offs):
+            if index in taken:
+                continue
+            gap = abs(other[1] - anchor[1])
+            if gap <= 400 and (best is None or gap < best[0]):
+                best = (gap, index)
+        if best:
+            taken.add(best[1])
+            pairs.append((anchor[2], offs[best[1]][2], best[0]))
+    ANATOMY = ("frame", "prep", "copies", "copiesmb", "textures", "gpu", "back", "heap")
+    if len(pairs) < 3:
+        print(f"  {len(pairs)} paire seulement : les lignes de stats ne se marient pas --")
+        print("   aucune colonne ne peut etre confirmee sur cette course (allonger la course, pas le juge).")
+    else:
+        print(f"  {len(pairs)} paires sur {len(ons)} lignes ON et {len(offs)} lignes off, "
+              f"gap de poids median {med([gap for _, _, gap in pairs]):.0f} dessins")
+        print("  colonne      OFF       ON     ecart       p   sens")
+        rng = random.Random(20261201)
+        trials = 4000
+        for column in ANATOMY:
+            diffs = [a[column] - b[column] for a, b, _ in pairs]
+            obs = statistics.fmean(diffs)
+            worse = 0
+            for _ in range(trials):
+                acc = 0.0
+                for value in diffs:
+                    acc += value if rng.getrandbits(1) else -value
+                if acc / len(diffs) <= obs:
+                    worse += 1
+            p = worse / trials
+            print(f"  {column:>9} {statistics.fmean(b[column] for _, b, _ in pairs):8.1f} "
+                  f"{statistics.fmean(a[column] for a, _, _ in pairs):8.1f} {obs:+8.1f} {p:7.3f}   "
+                  f"{sum(1 for d in diffs if d < 0)}/{len(diffs)} vers ON")
+        print("  (p par retournement de signe dans la paire ; p petit = la colonne bouge vraiment.")
+        print("   `draws` sert a marier, pas a juger. Une image plus vite sans colonne qui baisse")
+        print("   n'est pas un mecanisme prouve : c'est l'affluence du poste qui a change.)")
 
     print("\nCette lecture dit l'ampleur du bloc, rien n'est retenu : la confirmation se joue "
           "sur le binaire livre, et la porte A/A doit tomber a zero avant qu'un gain se cite.")
