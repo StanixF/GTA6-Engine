@@ -36,15 +36,27 @@ Patch r73 — la porte du tour avant la relecture entiere (deux moitiés, meme f
     if turn_first()
         && !watched
         && turn_unwatched()
-        && !crate::frame::current()
-            .wrapping_add((start >> 16) as u64)
-            .is_multiple_of(hash_every())
+        && !due(crate::frame::current(), start, hash_every())
     {
         return 0;
     }
 
-La porte du bas (ligne ~2119) RESTE : sans le commutateur, rien ne change ; avec, elle ne
-retrouve que les textures dont c'est le tour.
+La porte du bas RESTE : sans le commutateur, rien ne change ; avec, elle ne retrouve que les
+textures dont c'est le tour. Elle s'ecrit avec la meme fonction pour qu'une seule formulation du
+tour existe dans le module :
+
+    /// Whether a texture based at `start` is due for its whole hash on frame
+    /// `now`. The texture's address shifts the phase, so unwatched textures
+    /// take turns instead of all being re-read on the same frame.
+    fn due(now: u64, start: usize, every: u64) -> bool {
+        now.wrapping_add((start >> 16) as u64).is_multiple_of(every)
+    }
+
+        if !watched && turn_unwatched() && !due(crate::frame::current(), start, hash_every()) {
+            return 0;
+        }
+
+et celle de la garde (~2058) aussi : `turn = due(crate::frame::current(), start, hash_every());`.
 
 ## Ce que la porte de r71 a rendu, et pourquoi r73 vise plus juste
 
@@ -59,17 +71,19 @@ tour avant cette sortie, donc sur la majorite.
 
 
 
-Affirmation : `GTA6_TEX_TURN_FIRST=1` fait sortir un rafraichissement non du AVANT toute
-lecture de la memoire du titre. Le test joue la porte elle-meme, sans titre :
+## Test a ecrire avec le patch (regle : un mecanisme = une affirmation = un test)
 
-- construire un texture sans detecteur (ni surveille ni garde) dont la carte est pleine ;
-- `crate::frame::current()` hors tour, et le verrou de lecture de la memoire du titre PRI
-  (comme pendant un remappage) : la sortie doit etre 0 octets rafraichis ;
-- sur le tour : la sortie doit etre la taille du texture.
+Affirmation 1 (arithmetique, test unitaire dans texture.rs — le module `mod tests` n'y existe pas
+encore) : `due` rend vrai une image sur `every` et ne depend que de l'adresse de la texture. Trois
+cas : `due(0, 0, 8)` vrai et `due(1, 0, 8)` faux ; deux adresses differentes de 64 KiB ne tombent
+pas sur la meme image ; sur 8 images consecutives, une seule est vraie.
 
-Si le verrou ne peut pas etre pris dans un test unitaire, l'affirmation se prouve par le
-compteur : la course r73 rend `lectures noyau entieres` par image, qui doit tomber d'environ
-209 a environ 26 — c'est la porte qui parle, pas ma foi.
+Affirmation 2 (l'ordre, celui qui rend le fps) : avec `GTA6_TEX_TURN_FIRST=1`, une image qui n'est
+pas le tour d'un texture sans detecteur ne lit **pas** la memoire du titre, meme pendant un
+remappage. Aucun test unitaire ne peut jouer la porte sans titre : elle lit `MAPPING` et
+`self.memory`. Elle se prouve a la course, par la colonne `{through:.1} read through the kernel`
+(host.rs ~10224) : la mediane doit tomber d'environ 200 par image a environ un huitieme. C'est la
+porte du prefiltre r73 (`relectures noyau/image <= 100`), pas ma foi.
 
 ## Ce que le patch ne pretend pas corriger
 
