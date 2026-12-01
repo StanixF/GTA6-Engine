@@ -1,0 +1,17 @@
+test modules::clock::tests::the_price_of_one_clock_read ... Un pas de chaine vaut 0.11 ns, donc 7921 visent ~890 ns entre deux lectures — le rythme mesure d'une course.
+
+Une course = 4303767714 lectures comptees, 2027 s de processeur mesurees le 30/11 (1 897,8 et 2 027,0 dans ses samples.csv).
+Une thread seule (le plancher sans contention) :
+- la porte de Windows               21.1 ns la lecture       91 s par course
+- notre porte, eteint               23.8 ns la lecture      103 s par course
+- notre porte, allume               28.8 ns la lecture      124 s par course
+Douze threads, lectures collees (pire contention possible) :
+- la porte de Windows               23.1 ns la lecture       99 s par course
+- notre porte, eteint               27.0 ns la lecture      116 s par course
+- notre porte, allume              362.3 ns la lecture     1559 s par course
+
+Douze threads au rythme de la course (890 ns entre deux lectures, chaine de travail comprise dans les trois) : Windows 1035 ns, eteint 1036 ns, allume 1207 ns.
+Le recensement coute +5.0 ns la lecture seul sur une thread = +21 s par course (1.1 % du budget) ; +335 ns colle sur douze threads = +1443 s par course (71 %) ; +171 ns au rythme de la course = +735 s (36 %).
+Aucun plafond arithmetique n'est pose : le budget mesure de 2027 s pour 4303767714 lectures ne plafonne que 471 ns la lecture pour TOUT le travail du procede. La course lit 13.4 millions de fois par seconde de mur sur ~7 coeurs, ce qui est le rythme du banc calibre : son prix est l'estimation haute, le prix d'un fil seul est le plancher. Ce qui departage n'est pas mesure ici : combien de fils du titre lisent l'horloge au meme instant. Une paire appariee avec et sans recensement tranche, et ne peut changer un pixel parce que compter n'ecrit rien dans l'image.
+Les 430376 lignes d'une course entiere, sur une thread : 0.8 s pour les batir, 3.4 s pour les batire et les ecrire (105442120 octets). Le stderr.log du 30/11 pesait 181 454 835 octets pour 430 377 lignes, parce que chaque ligne porte aussi l'horodatage, le niveau et la cible.
+ok

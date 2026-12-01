@@ -1,0 +1,79 @@
+Prix d'une lecture d'horloge — banc `the_price_of_one_clock_read`
+================================================================
+
+Joué le 1er décembre 2026, machine seule au moment des passes (aucune course en
+parallèle, aucun GTA6.exe vivant). Trois passes : une en profil release (le
+binaire livré) et deux en profil diag (le binaire mesuré).
+
+Commande (identique, seul le profil change) :
+
+    RUSTUP_TOOLCHAIN=1.98.1 CARGO_TARGET_DIR=sdk/Build/rust-diag \
+    cargo test -p gta6-platform --features diagnostics --release \
+      -- the_price_of_one_clock_read --ignored --test-threads=1 --nocapture
+
+(sorti complete de la passe diag gardee a cote :
+ `cache/perf-test/clock-read-price-diag-raw.txt`)
+
+Échelle prise sur une course réelle : run 20261130-225120 a rendu
+`clock reads so far` = 4 303 767 714 lectures sur 320 s de mur, et son
+`samples.csv` a compté 1 897,8 puis 2 027,0 secondes de processeur — c'est ce
+budget de 2 027 s que le prix doit tenir dedans, pas les 320 s de mur. Rythme de
+la course : 13,4 millions de lectures par seconde de mur sur ~7 cœurs.
+
+ns par lecture            release    diag (sortie complete)
+  1 fil, porte Windows      21,2      21,1
+  1 fil, notre porte eteint 24,0      23,8
+  1 fil, notre porte allume 28,9      28,8
+  12 fils colles, Windows   23,1      23,1
+  12 fils colles, eteint    26,7      27,0
+  12 fils colles, allume   366,9     362,3
+  12 fils au rythme, W     1007      1035
+  12 fils au rythme, et.   1008      1036
+  12 fils au rythme, all.  1128      1207
+
+La deuxieme passe diag (dont la sortie n'a ete relevee qu'en partie) a donne
+29,1 ns allume sur un fil, 22,8 / 26,7 / 364,1 ns colles, et 969 / 980 / 1089 ns
+au rythme : a moins de 1 ns sur les phases stables, et +100 a +170 ns sur la
+phase rythme e.
+
+Prix du recensement (`GTA6_CLOCK_CENSUS=1`), rapporte a la course de
+4 303 767 714 lectures et a son budget mesure de 2 027 s de processeur :
+
+    fils isoles (1 fil, sans contention)  +4,9 a +5,0 ns  = +21 a +22 s   =  1,0 %
+    colles (12 fils, pire cas)          +335 a +340 ns    = +1 443 s     = 71 %
+    au rythme de la course              +109 a +171 ns    = +467 a +735 s = 23 a 36 %
+
+Le dernier rang est le seul instable d'une passe a l'autre (23 % puis 36 %) : la
+phase « au rythme » insere une chaine de multiplies dependants calibre a ~890 ns
+(7 698 pas une passe, 7 921 la suivante, un pas valant 0,11-0,12 ns), donc son
+prix du recensement se lit comme une plage, pas comme un chiffre.
+
+Ecrire les 430 376 lignes d'une course complete coute 0,8 a 0,9 s pour les batir
+et 3,4 a 4,7 s pour les batir et les ecrire (105 442 120 octets sans horodatage ;
+le stderr.log reel du 30/11 pesait 181 454 835 octets parce que chaque ligne porte
+aussi l'horodatage, le niveau et la cible).
+
+Ce que ces chiffres décident
+---------------------------
+
+1. Intercepter l'horloge n'est pas le mur. Notre porte, recensement eteint, coute
+   23,8 a 24,0 ns la lecture contre 21,1 a 21,2 ns a celle de Windows : +2,7 ns
+   sur 4,3 milliards de lectures = ~12 s de processeur par course, soit 0,6 % des
+   2 027 s brulees. Rien a recuperer de ce cote.
+
+2. Le titre, lui, paie 91 s de processeur par course juste a lire l'heure
+   (21,2 ns x 4,3 milliards), quelle que soit la porte qui repond. C'est 4,5 % de
+   son budget CPU pour un usage qui ressemble a une boucle d'attente, pas a un
+   calcul.
+
+3. Le recensement n'est jamais gratuit : entre 1 % et 36 % du budget CPU selon le
+   nombre de fils qui lisent au meme instant, et 71 % si les douze tapent sur les
+   deux lignes cache sans pause. C'est pour cela que la comparaison des medianes
+   de course avec/sans recensement est sortie a l'envers le 1er decembre
+   (530,0 ms avec, 603,2 et 671,6 ms sans) : le prix depend de la concurrence des
+   fils et se melange a une variation de charge de +/-15 %. Aucun chiffre de gain
+   n'en est tire.
+
+4. Le point qui departage n'est pas mesure ici : combien de fils du titre lisent
+   l'horloge au meme instant. Une paire appariee census allume/eteint le tranche,
+   et ne peut changer un pixel parce que compter n'ecrit rien dans l'image.
