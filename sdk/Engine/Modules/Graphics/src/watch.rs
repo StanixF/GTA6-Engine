@@ -1639,7 +1639,19 @@ pub struct Reading(#[allow(dead_code)] std::sync::RwLockReadGuard<'static, ()>);
 /// Not to be taken twice by one thread, nor held across anything that
 /// maps title memory.
 pub fn title_memory_reading() -> Reading {
-    Reading(MAPPING.read().unwrap_or_else(|e| e.into_inner()))
+    // Whether a frame's own readers stall behind a remap. The writer totals
+    // say writers never queue; they say nothing about this side, and this side
+    // is what a submission waits on. Two instants, ~5 ns, on a path that is
+    // already taking a lock.
+    let asked = std::time::Instant::now();
+    let guard = MAPPING.read().unwrap_or_else(|e| e.into_inner());
+    let waited = asked.elapsed().as_micros() as u64;
+    crate::framelog::add(crate::framelog::T::ReadWaits, 1);
+    if waited > 0 {
+        crate::framelog::add(crate::framelog::T::ReadStalls, 1);
+        crate::framelog::add(crate::framelog::T::ReadWaitUs, waited);
+    }
+    Reading(guard)
 }
 
 /// [`title_memory_reading`] if it can be had at once: `None` while the
@@ -1649,7 +1661,13 @@ pub fn title_memory_reading_now() -> Option<Reading> {
     match MAPPING.try_read() {
         Ok(guard) => Some(Reading(guard)),
         Err(std::sync::TryLockError::Poisoned(e)) => Some(Reading(e.into_inner())),
-        Err(std::sync::TryLockError::WouldBlock) => None,
+        // Turned away by a remap in progress: this reader takes the slower way
+        // instead of waiting. How often that happens is part of the price of
+        // remapping, so it is counted.
+        Err(std::sync::TryLockError::WouldBlock) => {
+            crate::framelog::add(crate::framelog::T::ReadTurned, 1);
+            None
+        }
     }
 }
 

@@ -1,0 +1,19 @@
+=== r85 commence 20261201-114125
+=== fmt start 2026-12-01T11:41:25.9362318+01:00
+=== fmt exit 0 end 2026-12-01T11:41:28.3595383+01:00
+=== clippy-workspace start 2026-12-01T11:41:28.3595383+01:00
+=== clippy-workspace exit 0 end 2026-12-01T11:41:34.3507936+01:00
+=== clippy-workspace-diag start 2026-12-01T11:41:34.3517929+01:00
+=== clippy-workspace-diag exit 0 end 2026-12-01T11:41:40.5594784+01:00
+=== clippy-graphics-diag start 2026-12-01T11:41:40.5594784+01:00
+=== clippy-graphics-diag exit 0 end 2026-12-01T11:41:45.5082415+01:00
+=== test-workspace start 2026-12-01T11:41:45.5103488+01:00
+=== test-workspace exit 0 end 2026-12-01T11:44:48.8222387+01:00
+=== test-graphics-diag start 2026-12-01T11:44:48.8242407+01:00
+=== test-graphics-diag exit 0 end 2026-12-01T11:48:19.0538839+01:00
+portes vertes et marquees : 6/6
+=== build-release start 2026-12-01T11:48:19.0631997+01:00
+=== build-release exit 0 end 2026-12-01T11:51:00.7365749+01:00
+livre f7d02d95d051a998 8687104 octets (predicesseur 8f0b20bd2f5bafd2 conserve 8685056 octets)
+ma clause de lecture dans le binaire livre : 1 fois
+R85-LIVRE

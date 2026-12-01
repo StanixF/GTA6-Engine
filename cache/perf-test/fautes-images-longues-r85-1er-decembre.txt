@@ -1,0 +1,79 @@
+MES FAUTES DE PAGE SONT LA MEILLEURE COPIE DU TEMPS D'IMAGE, ET JE NE SAIS PAS ENCORE QUI LES PAIE
+Marche r85-bis, 1er decembre 2026, 11:50. Lues dans les lignes « long frame » de mon journal
+framelog sur le binaire LIVRE (les quatre dossiers r81, aucune sonde) : 502 images longues.
+Lecteur : cache/perf-test/fautes-r85.py. La colonne « faults: N page » est PageFaultCount du
+PROCEDE sur la fenetre de l'image — tous fils confondus, y compris ceux du titre.
+
+=====================================================================
+1. CE QUE REND LA LIGNE SUR LES 502 IMAGES LONGUES
+=====================================================================
+ poste                     mediane    1er quart     3e quart          max
+ duree de l'image             734          489          932         6782 ms
+ fautes de page             57970        22257       107584      1662209
+ fautes de garde              501          332          840         1535
+ temps processeur du      5148 user      3238         6594        42625 ms
+   procede               781 kernel       469         1078         5078 ms
+ remappage                  503          227          698         6739 ms
+ copies                     163           55          250         1156 ms   (212 MB mediane)
+ carte inactive             406          222          577         6652 ms
+
+Le poste « fautes de garde » reste petit : mes garde-fous ne sont pas la tempete.
+
+=====================================================================
+2. LA CORRELATION : LES FAUTES SUIVENT MON IMAGE MIEUX QUE MON REMAPPAGE
+=====================================================================
+ correlation de r avec la duree de l'image (502 images) :
+   processeur (user)            +0,953   — evidemment : c'est la somme du travail
+   processeur (kernel)          +0,913
+   FAUTES DE PAGE               +0,778
+   remappage en millisecondes   +0,601
+   copies en megaoctets         +0,481
+   carte inactive               +0,473
+   uploads                      +0,469
+   tampons d'attente faits      +0,427
+   preparation                  +0,325
+   APPELS de remappage          +0,160
+ correlation des fautes avec :
+   remappage en ms +0,305 | appels +0,093 | copies MB +0,431 | uploads +0,401
+
+Ce que j'allais conclure trop vite : « mediane 57 970 fautes pour 212 MB copies = 3,84 ko par
+faute, donc UNE FAUTE PAR PAGE DE 4 KO QUE JE COPIE ». Le rapprochement des mediantes est
+frappant et FAUX. Rejet des moindres carres sur 502 images, fautes ~ a x pages copiees +
+b x (appels x 16 pages) + c x pages recopiees :
+
+   fautes ~= 1,633 x pages copiees + 0,257 x pages de remappage - 1,170 x pages recopiees
+   R2 = 0,206
+
+Un modele qui explique un cinquieme de la variance ne designe pas la cause. Le coefficient
+negatif sur la recopie dit la collinearite, pas un mecanisme. Donc :
+
+VERDICT HONNETE : mes fautes de page sont la meilleure copie UNIQUE du temps d'image que j'aie
+dans le journal livre (mieux que mon remappage), mais elles ne sont PAS expliquees par mes
+copies ni par mes remappages. La masse est ailleurs — vraisemblablement dans le trafic propre
+du titre sur sa memoire (il tient 7,13 Gio de pages posees et 2 × 24 Go reserves), et je n'ai
+aucun compteur par FIL pour le savoir.
+
+=====================================================================
+3. CE QUE CELA CHANGE A LA MARCHE EN COURS
+=====================================================================
+ - La marche r85 (quatre compteurs de LECTEURS poses sur title_memory_reading, livree a
+   l'instant) ne change pas : elle doit dire si MON verrou de remappage borne l'image. Ce
+   paragraphe ne prouve ni qu'il la borne, ni qu'il ne la borne pas.
+ - Elle interdit en revanche deux solutions que j'allais proposer sans les tenir :
+     a) prefauter mes destinations de copie (le 1 faute / 4 ko n'existe pas) ;
+     b) compter sur la baisse des fautes pour gagner des images : je ne sais pas encore
+        lesquelles je peux baisser.
+ - Ce qu'il faut poser avant toute solution sur ce poste : un compteur de fautes PAR FIL, ou
+   le nom du fil qui paie. Sans lui, « 58 000 fautes par image » reste un symptome.
+
+=====================================================================
+4. LE CHIFFRE BRUT QUE JE GARDE, SANS EN FAIRE UNE PREUVE
+=====================================================================
+ 11,56 microsecondes de temps noyau du procede par faute a la mediane (781 ms de noyau pour
+ 57 970 fautes). Le noyau etant compte sur tous les fils de la fenetre, comme les fautes, ce
+ rapport est une ECHELLE : meme a 3 microsecondes la faute, 58 000 fautes valent ~174 ms sur
+ une image de 734 ms. C'est la taille du gain potentiel, pas un gain mesure.
+
+Aussi : 5 148 ms de temps processeur (user) + 781 ms (noyau) dans une fenetre de 734 ms =
+environ huit coeurs occupes pendant mes images longues, sur les douze du poste. Mes images
+longues ne sont pas des images ou la machine attend : ce sont des images ou la machine travaille.
