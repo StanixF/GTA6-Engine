@@ -1,0 +1,63 @@
+PAIRE A/A r92 — verdict (1er decembre 2026, 14:07-14:19)
+
+CE QUE J'AI JOUE
+  Deux cours de 300 s, MEME binaire diagnostique (11 168 256 octets, empreinte
+  8307740bf69224cf gravee dans les deux summary.json), AUCUNE variable de rendu
+  entre les deux cotes, deux copies du meme cache sature (4 684 pieces, laisse par
+  r91 cote pleine), deux copies du meme dossier de sauvegarde. Aucun .rs ne bouge
+  pendant la marche. Le binaire a ete rebati d'abord (la source avait bouge a 13:47)
+  et verifie plus recent qu'elle : zero source plus recente.
+  Dossier : 20261201-141109-aa-cadence-r92-a et 20261201-141605-aa-cadence-r92-b.
+
+RESULTAT 1 — MA PORTE DE CADENCE N'ETAIT PAS LE PROBLEME, C'ETAIT MA VARIABLE.
+  r92 (filtre par defaut 'info') : 40 lignes de cadence lues cote A, 21 cote B.
+  r91 (je passais GTA6_LOG=2) : 0 ligne lue, alors que le journal ne contient que 2 lignes
+  de cadence. Avec 'info', le meme journal en contient 263 (A) et 59 (B).
+  Donc : GTA6_LOG=2 fait taire la ligne par seconde que ma porte lit. Les « 0 lecture »
+  de r90 et r91 venaient de mon Reglage, pas du titre. Regle retenue : ne jamais poser
+  GTA6_LOG=2 sur une course dont je veux la cadence.
+
+RESULTAT 2 — LE VRAI BRUIT EST L'ENTREE EN JEU, ET IL EST PLUS GRAND QUE MA PORTE.
+  Le titre journalise son entree :
+    cote A : « play entry seen ... frame=1597 draws=8174 » a 13:13:06Z, soit ~118 s
+             apres son depart (14:11:08 local) ;
+    cote B : « play entry seen ... frame=2233 draws=2003 » a 13:18:44Z, soit ~159 s
+             apres son depart (14:16:05 local).
+  Quarante et une secondes d'ecart entre deux cours identiques. Ma porte exigeait
+  2 000 dessins avant 120 s : B entrait a 159 s, il a donc ete coupe alors qu'il entrait (stopReason=gameplay-timeout, passed=False, observedMaxDraws=1926).
+  A est passe (firstQualifiedSecond=81, observedMaxDraws=6314, passed=True) mais son
+  processus est mort avant la fin de ses 300 s (stopReason=process-exited), comme
+  dans les cours precedents.
+
+RESULTAT 3 — L'APPARIEMENT « EN JEU CALME » NE REND RIEN SUR CETTE PAIRE.
+  Nouveau lecteur phase-paire.py (il ne garde que les lectures a draws >= 2 000 ET
+  « 0 host pipelines being made », c'est-a-dire quand ma file de programmes s'est tue) :
+    A : 40 lignes, 20 en jeu, 17 en jeu calme ; mediane calme = image 465,5 ms pour
+        3 490 dessins, preparation 272,8 ms, copies 145,6 ms, textures 92,8 ms,
+        carte 106,5 ms. La mediane « en jeu » (462,9) et « en jeu calme » (465,5) ne
+        different que de 0,6 % : la phase n'etait donc pas ce qui faussait mes medians.
+    B : 21 lignes, 0 en jeu, 0 en jeu calme ; sur ses 21 lectures le titre est encore
+        a 11 dessins par image avec 1 137 programmes en cours de fabrication.
+  Paire appariee : 0. Je n'ai donc PAS encore le chiffre cherche (l'ecart entre deux
+  cours sans variable). Ce que j'ai, c'est la cause de son absence.
+
+TROIS CHIFFRES POUR LA MEME IMAGE (cote A, a relire pour la tache #36)
+  Ma mediane appariee : 462,9 ms. Ma colonne frame_ms du meme dossier : 728,35 ms.
+  La ligne que le titre affiche dans sa fenetre : « 3 fps 322,6 ms/frame 2400
+  draws/frame ». Trois mesures, un meme cours. Je ne cite toujours pas l'une sans
+  nommer les deux autres.
+
+CE QUE JE CHANGE
+  1. Porte d'entree a 200 s au lieu de 120 s, cours de 420 s au lieu de 300 s.
+  2. Aucun cours ne se cite sur une porte passee : l'empreinte, la ligne d'entree et le
+     nombre de lectures en jeu calme sont relus dans le dossier avant tout chiffre.
+  3. r93 joue TROIS cours du meme binaire dans l'ordre A-B-A. Si mes deux A s'ecartent
+     autant que A de B, le bruit vient de la position dans la sequence (le deuxieme
+     cours lit un disque dont le cache systeme a ete vide par le premier), pas de ma
+     variable. Le lecteur de phase tourne sur les trois et sur chaque paire.
+
+CE QUI RESTE NON MESURE
+  Le prix du hasard sur la cadence calme (l'objet meme de r92) n'est pas encore rendu.
+  La ligne « hits= misses= » du cache de programmes n'apparait dans aucun des trois
+  journaux (0 occurrence) : la question « mon cache rend-il son coup ? » attend encore
+  son interrupteur, et n'est pas repondue ici.
