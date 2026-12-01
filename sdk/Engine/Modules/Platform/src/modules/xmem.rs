@@ -1156,7 +1156,9 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
         let base = addrs[i] as usize;
         let clear = clearing(i);
         let mut run = 1;
-        while i + run < n && addrs[i + run] as usize == base + run * PAGE && clearing(i + run) == clear
+        while i + run < n
+            && addrs[i + run] as usize == base + run * PAGE
+            && clearing(i + run) == clear
         {
             run += 1;
         }
