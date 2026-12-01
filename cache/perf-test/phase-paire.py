@@ -120,7 +120,11 @@ def pair(a_rows, b_rows, seuil, tol):
     neg = sum(1 for d in diffs if d < 0)
     print("    mediane A %.1f ms | mediane B %.1f ms | ecart median %.1f ms (%.1f %%)"
           % (med_a, med_a + med_diff, med_diff, 100.0 * med_diff / med_a if med_a else 0.0))
-    print("    sens: B plus lent %d fois / B plus rapide %d fois sur %d" % (neg, len(diffs) - neg, len(diffs)))
+    # neg = paires ou B est plus RAPIDE (diff < 0) ; les etiquettes etaient inversees
+    # le 1er decembre, ce qui faisait lire « B plus lent 0 fois » sur une paire ou B
+    # etait plus lent sur les deux.
+    print("    sens: B plus lent %d fois / B plus rapide %d fois sur %d"
+          % (len(diffs) - neg, neg, len(diffs)))
 
 
 def main():
