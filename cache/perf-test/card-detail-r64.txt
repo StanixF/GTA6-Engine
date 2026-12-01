@@ -1,0 +1,1145 @@
+course 20261201-041411-detail-listes-et-traduction-r64
+1824 lignes d'image, 39 lignes de stats : dessins de 0 a 12654, mediane 11
+image : mediane 33.3 ms sur toute la course, 725.0 ms sur les 168 images a 2 000 dessins et plus (39 lignes de stats)
+
+--- listes sur 64 images : 0.1 ms par image dans 2 (3 sortes), 3 lignes rendues
+    COUVERTURE 0.1 sur 0.1 ms = 140.0 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.0 ms/image, 2 appels/image
+    cumul : 
+       0.06 ms      0.1 appels    600.0 us  3 pipelines: [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495] / [vertex 58d92
+       0.06 ms      0.3 appels    200.0 us  1 pipeline: [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.02 ms      1.8 appels     11.1 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 0.1 ms par image dans 1 (3 sortes), 3 lignes rendues
+    COUVERTURE 0.1 sur 0.1 ms = 100.0 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 0 appels/image
+    cumul : 
+       0.06 ms      0.4 appels    150.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.02 ms      0.1 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.02 ms      0.1 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+    par nature :
+          0.1 ms  100 %  draws of vertex and pixel
+
+--- listes sur 64 images : 0.8 ms par image dans 5 (3 sortes), 3 lignes rendues
+    COUVERTURE 0.8 sur 0.8 ms = 102.5 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 4 appels/image
+    cumul : 
+       0.71 ms      1.0 appels    710.0 us  3 pipelines: [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495] / [vertex 58d92
+       0.06 ms      4.4 appels     13.6 us  no pipeline (copies, clears, barriers)
+       0.05 ms      0.1 appels    500.0 us  4 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+
+--- pipelines sur 64 images : 0.6 ms par image dans 3 (4 sortes), 4 lignes rendues
+    COUVERTURE 0.6 sur 0.6 ms = 106.7 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 4 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 3 lignes, 0.4 ms/image, 2 appels/image
+    cumul : 
+       0.23 ms      1.1 appels    209.1 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.21 ms      1.1 appels    190.9 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.20 ms      1.1 appels    181.8 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.00 ms      0.1 appels      0.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          0.6 ms  100 %  draws of vertex and pixel
+          0.0 ms    0 %  compute dispatches
+
+--- listes sur 64 images : 0.7 ms par image dans 5 (2 sortes), 2 lignes rendues
+    COUVERTURE 0.7 sur 0.7 ms = 98.6 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 4 appels/image
+    cumul : 
+       0.64 ms      0.9 appels    711.1 us  4 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.05 ms      3.6 appels     13.9 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 0.6 ms par image dans 4 (4 sortes), 4 lignes rendues
+    COUVERTURE 0.6 sur 0.6 ms = 103.3 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 4 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 2 lignes, 0.3 ms/image, 2 appels/image
+    cumul : 
+       0.18 ms      0.9 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.18 ms      0.9 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.17 ms      0.9 appels    188.9 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.09 ms      0.9 appels    100.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          0.5 ms   85 %  draws of vertex and pixel
+          0.1 ms   15 %  compute dispatches
+
+--- listes sur 64 images : 1.1 ms par image dans 6 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.1 sur 1.1 ms = 103.6 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 5 appels/image
+    cumul : 
+       0.68 ms      0.8 appels    850.0 us  4 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.40 ms      0.3 appels   1333.3 us  5 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.06 ms      5.3 appels     11.3 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.0 ms par image dans 5 (6 sortes), 6 lignes rendues
+    COUVERTURE 1.0 sur 1.0 ms = 96.0 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 6 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.8 ms/image, 4 appels/image
+    cumul : top 5 = 0.9 ms (95 %)
+       0.22 ms      1.1 appels    200.0 us  [compute 052a2316a03b9ba1]
+       0.21 ms      1.1 appels    190.9 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.21 ms      1.1 appels    190.9 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.1 appels    181.8 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.11 ms      0.3 appels    366.7 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.01 ms      0.0 appels  10000.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+    par nature :
+          0.7 ms   77 %  draws of vertex and pixel
+          0.2 ms   23 %  compute dispatches
+
+--- listes sur 64 images : 1.2 ms par image dans 6 (2 sortes), 2 lignes rendues
+    COUVERTURE 1.2 sur 1.2 ms = 97.5 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.1 ms (93 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 5 appels/image
+    cumul : 
+       1.11 ms      0.9 appels   1233.3 us  5 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.06 ms      5.4 appels     11.1 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 0.9 ms par image dans 5 (5 sortes), 5 lignes rendues
+    COUVERTURE 0.9 sur 0.9 ms = 105.6 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 5 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 2 lignes, 0.2 ms/image, 2 appels/image
+    cumul : top 5 = 0.9 ms (106 %)
+       0.38 ms      0.9 appels    422.2 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.18 ms      0.9 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.18 ms      0.9 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.17 ms      0.9 appels    188.9 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      0.9 appels     44.4 us  [compute 052a2316a03b9ba1]
+    par nature :
+          0.9 ms   96 %  draws of vertex and pixel
+          0.0 ms    4 %  compute dispatches
+
+--- listes sur 64 images : 1.6 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.7 sur 1.6 ms = 103.1 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.0 ms (64 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 1.0 ms/image, 0.5 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.03 ms      0.5 appels   2060.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.56 ms      0.5 appels   1120.0 us  5 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.06 ms      5.6 appels     10.7 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.4 ms par image dans 6 (8 sortes), 8 lignes rendues
+    COUVERTURE 1.4 sur 1.4 ms = 99.3 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 8 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.0 ms/image, 1 appels/image
+    cumul : top 5 = 1.2 ms (88 %)
+       0.37 ms      0.9 appels    411.1 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.31 ms      0.5 appels    620.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.19 ms      0.9 appels    211.1 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.18 ms      0.9 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.18 ms      0.9 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.11 ms      0.5 appels    220.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.04 ms      0.9 appels     44.4 us  [compute 052a2316a03b9ba1]
+       0.01 ms      0.0 appels  10000.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+    par nature :
+          1.3 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 2.1 ms par image dans 8 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.1 sur 2.1 ms = 101.0 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 2.0 ms (98 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       2.05 ms      1.1 appels   1863.6 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      6.5 appels     10.8 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.8 ms par image dans 8 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 101.1 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.7 ms/image, 4 appels/image
+    cumul : top 5 = 1.6 ms (86 %)
+       0.44 ms      1.1 appels    400.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.42 ms      1.1 appels    381.8 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.26 ms      1.1 appels    236.4 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.22 ms      1.1 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.21 ms      1.1 appels    190.9 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.21 ms      1.1 appels    190.9 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.06 ms      1.1 appels     54.5 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.8 ms   97 %  draws of vertex and pixel
+          0.1 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 2.2 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.2 sur 2.2 ms = 99.1 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 2.1 ms (95 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 2.1 ms/image, 1.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       2.10 ms      1.0 appels   2100.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.3 appels     12.7 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.8 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.9 sur 1.8 ms = 102.8 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 1 appels/image
+    cumul : top 5 = 1.6 ms (88 %)
+       0.46 ms      1.0 appels    460.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.44 ms      1.0 appels    440.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.26 ms      1.0 appels    260.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.22 ms      1.0 appels    220.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.20 ms      1.0 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.07 ms      1.0 appels     70.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.8 ms   96 %  draws of vertex and pixel
+          0.1 ms    4 %  compute dispatches
+
+--- listes sur 64 images : 2.0 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.0 sur 2.0 ms = 99.0 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.9 ms (95 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.90 ms      1.0 appels   1900.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.0 appels     13.3 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.6 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 101.9 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 3 lignes, 0.4 ms/image, 3 appels/image
+    cumul : top 5 = 1.4 ms (88 %)
+       0.40 ms      1.0 appels    400.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.36 ms      1.0 appels    360.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.24 ms      1.0 appels    240.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.6 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 2.0 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.0 sur 2.0 ms = 101.5 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.9 ms (98 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.95 ms      1.0 appels   1950.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.1 appels     13.1 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.7 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.7 sur 1.7 ms = 101.2 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 2 lignes, 0.2 ms/image, 2 appels/image
+    cumul : top 5 = 1.5 ms (88 %)
+       0.41 ms      1.0 appels    410.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.41 ms      1.0 appels    410.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.25 ms      1.0 appels    250.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.22 ms      1.0 appels    220.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.7 ms   98 %  draws of vertex and pixel
+          0.0 ms    2 %  compute dispatches
+
+--- listes sur 64 images : 2.2 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.1 sur 2.2 ms = 97.7 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 2.1 ms (94 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 2.1 ms/image, 1.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       2.07 ms      1.0 appels   2070.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.1 appels     13.1 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.7 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.8 sur 1.7 ms = 102.9 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 2 lignes, 0.2 ms/image, 2 appels/image
+    cumul : top 5 = 1.5 ms (89 %)
+       0.44 ms      1.0 appels    440.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.41 ms      1.0 appels    410.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.25 ms      1.0 appels    250.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.22 ms      1.0 appels    220.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.7 ms   98 %  draws of vertex and pixel
+          0.0 ms    2 %  compute dispatches
+
+--- listes sur 64 images : 1.8 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 101.1 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.8 ms (98 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.76 ms      1.0 appels   1760.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.06 ms      5.8 appels     10.3 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.6 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 98.1 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.6 ms/image, 4 appels/image
+    cumul : top 5 = 1.4 ms (84 %)
+       0.39 ms      1.0 appels    390.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.35 ms      1.0 appels    350.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.23 ms      1.0 appels    230.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.19 ms      1.0 appels    190.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.18 ms      1.0 appels    180.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.5 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 2.1 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 2.1 sur 2.1 ms = 99.0 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 2.0 ms (96 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 2.0 ms/image, 1.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       2.02 ms      1.0 appels   2020.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.06 ms      6.3 appels      9.5 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.8 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 100.6 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.0 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.0 ms/image, 1 appels/image
+    cumul : top 5 = 1.6 ms (87 %)
+       0.50 ms      1.0 appels    500.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.42 ms      1.0 appels    420.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.24 ms      1.0 appels    240.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.20 ms      1.0 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+    par nature :
+          1.8 ms   98 %  draws of vertex and pixel
+          0.0 ms    2 %  compute dispatches
+
+--- listes sur 64 images : 1.6 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 99.4 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.5 ms (93 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.49 ms      0.9 appels   1655.6 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      5.8 appels     12.1 us  no pipeline (copies, clears, barriers)
+       0.03 ms      0.0 appels  30000.0 us  4 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+
+--- pipelines sur 64 images : 1.5 ms par image dans 8 (10 sortes), 10 lignes rendues
+    COUVERTURE 1.5 sur 1.5 ms = 98.0 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 10 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 5 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 6 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.4 ms (91 %), top 10 = 1.5 ms (98 %)
+       0.60 ms      1.8 appels    333.3 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.20 ms      1.0 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      0.9 appels    211.1 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.18 ms      1.0 appels    180.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.06 ms      1.0 appels     60.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      0.9 appels     44.4 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.01 ms      0.0 appels  10000.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+       0.00 ms      0.0 appels      0.0 us  [vertex f7f331c8c5b3a0d8, pixel 3bfe730f7e24ee1a]
+       0.00 ms      0.0 appels      0.0 us  [vertex 80cb958cde505e15, pixel f9bf13c6c099ccec]
+    par nature :
+          1.4 ms   96 %  draws of vertex and pixel
+          0.1 ms    4 %  compute dispatches
+
+--- listes sur 64 images : 1.6 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 97.5 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.2 ms (75 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.20 ms      0.8 appels   1500.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.28 ms      0.2 appels   1400.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.0 appels     13.3 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.4 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.4 sur 1.4 ms = 100.7 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.3 ms (95 %)
+       0.62 ms      2.0 appels    310.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.12 ms      1.0 appels    120.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.04 ms      0.2 appels    200.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+    par nature :
+          1.3 ms   91 %  draws of vertex and pixel
+          0.1 ms    9 %  compute dispatches
+
+--- listes sur 64 images : 1.4 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.4 sur 1.4 ms = 101.4 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.3 ms (94 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.32 ms      1.0 appels   1320.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.0 appels     13.3 us  no pipeline (copies, clears, barriers)
+       0.02 ms      0.0 appels  20000.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+
+--- pipelines sur 64 images : 1.3 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.3 sur 1.3 ms = 99.2 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 5 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.2 ms (96 %)
+       0.62 ms      2.0 appels    310.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.00 ms      0.0 appels      0.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+    par nature :
+          1.3 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 1.6 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 101.2 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.6 ms (97 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.55 ms      1.0 appels   1550.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      6.0 appels     11.7 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.5 ms par image dans 8 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.5 sur 1.5 ms = 100.0 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.4 ms (95 %)
+       0.62 ms      2.0 appels    310.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.21 ms      1.0 appels    210.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+    par nature :
+          1.5 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 1.4 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.4 sur 1.4 ms = 101.4 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.3 ms (93 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.1 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.30 ms      1.0 appels   1300.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      6.0 appels     11.7 us  no pipeline (copies, clears, barriers)
+       0.05 ms      0.0 appels  50000.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+
+--- pipelines sur 64 images : 1.3 ms par image dans 8 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.3 sur 1.3 ms = 100.8 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.2 ms (95 %)
+       0.44 ms      2.0 appels    220.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+    par nature :
+          1.3 ms   97 %  draws of vertex and pixel
+          0.0 ms    3 %  compute dispatches
+
+--- listes sur 64 images : 1.2 ms par image dans 7 (2 sortes), 2 lignes rendues
+    COUVERTURE 1.2 sur 1.2 ms = 102.5 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 2 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.2 ms (97 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.16 ms      1.0 appels   1160.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      6.0 appels     11.7 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.1 ms par image dans 7 (6 sortes), 6 lignes rendues
+    COUVERTURE 1.1 sur 1.1 ms = 100.9 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 6 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.5 ms/image, 4 appels/image
+    cumul : top 5 = 1.1 ms (97 %)
+       0.44 ms      2.0 appels    220.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.21 ms      1.0 appels    210.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.19 ms      1.0 appels    190.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.04 ms      1.0 appels     40.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+    par nature :
+          1.1 ms   96 %  draws of vertex and pixel
+          0.0 ms    4 %  compute dispatches
+
+--- listes sur 64 images : 1.4 ms par image dans 7 (5 sortes), 5 lignes rendues
+    COUVERTURE 1.4 sur 1.4 ms = 102.9 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 5 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 2 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 1 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : top 5 = 1.4 ms (103 %)
+       0.89 ms      0.8 appels   1112.5 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.33 ms      0.2 appels   1650.0 us  9 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.11 ms      0.1 appels   1100.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.3 appels     12.7 us  no pipeline (copies, clears, barriers)
+       0.03 ms      0.0 appels  30000.0 us  8 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+
+--- pipelines sur 64 images : 1.3 ms par image dans 8 (10 sortes), 10 lignes rendues
+    COUVERTURE 1.3 sur 1.3 ms = 99.2 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 10 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 6 lignes sous 0,1 ms font 0.2 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 7 lignes, 0.6 ms/image, 5 appels/image
+    cumul : top 5 = 1.1 ms (88 %), top 10 = 1.3 ms (99 %)
+       0.46 ms      2.1 appels    219.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.22 ms      1.0 appels    220.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.21 ms      1.1 appels    190.9 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.20 ms      1.1 appels    181.8 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.06 ms      0.3 appels    200.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.05 ms      0.4 appels    125.0 us  [compute 4c0ac499ad613809]
+       0.05 ms      1.1 appels     45.5 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.00 ms      0.4 appels      0.0 us  [compute a133bf0a24aff410]
+       0.00 ms      0.0 appels      0.0 us  [vertex ea212fca1f658aef, pixel 1579833b3d76cfb1]
+    par nature :
+          1.2 ms   92 %  draws of vertex and pixel
+          0.1 ms    8 %  compute dispatches
+
+--- listes sur 64 images : 1.7 ms par image dans 7 (5 sortes), 5 lignes rendues
+    COUVERTURE 1.8 sur 1.7 ms = 102.9 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 5 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.4 ms (85 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.2 ms au total
+    appels a 2 ms et plus PIECE : 2 lignes, 0.1 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : top 5 = 1.8 ms (103 %)
+       1.44 ms      0.8 appels   1800.0 us  9 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.15 ms      0.1 appels   1500.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      5.9 appels     11.9 us  no pipeline (copies, clears, barriers)
+       0.06 ms      0.0 appels  60000.0 us  10 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.03 ms      0.0 appels  30000.0 us  11 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+
+--- pipelines sur 64 images : 1.6 ms par image dans 10 (11 sortes), 11 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 98.1 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 11 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 5 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 7 lignes, 0.5 ms/image, 5 appels/image
+    cumul : top 5 = 1.3 ms (81 %), top 10 = 1.6 ms (98 %)
+       0.51 ms      2.0 appels    255.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.20 ms      1.0 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.20 ms      1.0 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.19 ms      1.0 appels    190.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.17 ms      1.0 appels    170.0 us  [compute 4c0ac499ad613809]
+       0.05 ms      1.0 appels     50.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.01 ms      1.0 appels     10.0 us  [compute a133bf0a24aff410]
+       0.00 ms      0.0 appels      0.0 us  [vertex ea212fca1f658aef, pixel 1579833b3d76cfb1]
+       0.00 ms      0.0 appels      0.0 us  [vertex d166c341988178de, pixel e370f602fa0db9b2]
+    par nature :
+          1.3 ms   85 %  draws of vertex and pixel
+          0.2 ms   15 %  compute dispatches
+
+--- listes sur 64 images : 1.8 ms par image dans 7 (7 sortes), 7 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 101.1 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 7 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.2 ms (64 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 5 lignes sous 0,1 ms font 0.2 ms au total
+    appels a 2 ms et plus PIECE : 5 lignes, 0.6 ms/image, 0.2 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : top 5 = 1.8 ms (99 %)
+       1.16 ms      0.6 appels   1933.3 us  9 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.43 ms      0.2 appels   2150.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.07 ms      5.6 appels     12.5 us  no pipeline (copies, clears, barriers)
+       0.07 ms      0.0 appels  70000.0 us  8 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.05 ms      0.0 appels  50000.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.03 ms      0.0 appels  30000.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.01 ms      0.0 appels  10000.0 us  3 pipelines: [compute 13dfdd3b1136e407] / [compute 6c4160eab4a573bb]
+
+--- pipelines sur 64 images : 1.8 ms par image dans 9 (15 sortes), 15 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 102.2 % -> table complete : chaque milliseconde a un nom
+    les 3 premieres lignes sur 15 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 8 lignes sous 0,1 ms font 0.2 ms au total
+    appels a 2 ms et plus PIECE : 3 lignes, 0.2 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 6 lignes, 0.1 ms/image, 3 appels/image
+    cumul : top 5 = 1.4 ms (76 %), top 10 = 1.8 ms (100 %)
+       0.60 ms      1.9 appels    315.8 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.20 ms      1.0 appels    200.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.20 ms      1.0 appels    200.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.19 ms      0.9 appels    211.1 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.18 ms      0.9 appels    200.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.15 ms      0.7 appels    214.3 us  [compute 4c0ac499ad613809]
+       0.12 ms      0.0 appels  120000.0 us  [mesh d4111a6e6ea49d91, pixel c0a7fe77b1862e10]
+       0.07 ms      1.0 appels     70.0 us  [compute 052a2316a03b9ba1]
+       0.05 ms      0.0 appels  50000.0 us  [compute 95988cc1e16f1d89]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.01 ms      0.1 appels    100.0 us  [compute 6c4160eab4a573bb]
+       0.01 ms      0.7 appels     14.3 us  [compute a133bf0a24aff410]
+       0.01 ms      0.0 appels  10000.0 us  [compute dc33a831d92addd1]
+       0.01 ms      0.1 appels    100.0 us  [compute 13dfdd3b1136e407]
+    par nature :
+          1.4 ms   77 %  draws of vertex and pixel
+          0.3 ms   17 %  compute dispatches
+          0.1 ms    7 %  mesh programs, which the card cannot run
+
+--- listes sur 64 images : 1.8 ms par image dans 7 (3 sortes), 3 lignes rendues
+    COUVERTURE 1.8 sur 1.8 ms = 97.2 % -> table complete : chaque milliseconde a un nom
+    les 1 premieres lignes sur 3 font la moitie du temps
+    GROS APPELS : 1 lignes font 1.2 ms (67 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : 
+       1.21 ms      0.7 appels   1728.6 us  8 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.46 ms      0.3 appels   1533.3 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.1 appels     13.1 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.6 ms par image dans 9 (8 sortes), 8 lignes rendues
+    COUVERTURE 1.6 sur 1.6 ms = 101.2 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 8 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.2 ms/image, 3 appels/image
+    cumul : top 5 = 1.5 ms (93 %)
+       0.67 ms      2.1 appels    319.0 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.28 ms      1.0 appels    280.0 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.22 ms      1.0 appels    220.0 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.21 ms      1.0 appels    210.0 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.11 ms      0.7 appels    157.1 us  [compute 4c0ac499ad613809]
+       0.08 ms      1.0 appels     80.0 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.0 appels     40.0 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.01 ms      0.7 appels     14.3 us  [compute a133bf0a24aff410]
+    par nature :
+          1.4 ms   87 %  draws of vertex and pixel
+          0.2 ms   13 %  compute dispatches
+
+--- listes sur 64 images : 1.9 ms par image dans 8 (5 sortes), 5 lignes rendues
+    COUVERTURE 1.9 sur 1.9 ms = 98.9 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 5 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 1 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 1 lignes, 0.1 ms/image, 6 appels/image
+    cumul : top 5 = 1.9 ms (99 %)
+       0.79 ms      0.5 appels   1580.0 us  8 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.73 ms      0.4 appels   1825.0 us  9 pipelines: [compute 052a2316a03b9ba1] / [compute 4c0ac499ad613809]
+       0.15 ms      0.1 appels   1500.0 us  7 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.13 ms      0.1 appels   1300.0 us  6 pipelines: [compute 052a2316a03b9ba1] / [vertex 0602c2384acbb3b2, pixel a78d
+       0.08 ms      6.4 appels     12.5 us  no pipeline (copies, clears, barriers)
+
+--- pipelines sur 64 images : 1.7 ms par image dans 10 (9 sortes), 9 lignes rendues
+    COUVERTURE 1.7 sur 1.7 ms = 101.8 % -> table complete : chaque milliseconde a un nom
+    les 2 premieres lignes sur 9 font la moitie du temps
+    GROS APPELS : 0 lignes font 0.0 ms (0 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 0 lignes font 0.0 ms a plus de 2 appels par image
+    queue : 3 lignes sous 0,1 ms font 0.1 ms au total
+    appels a 2 ms et plus PIECE : 0 lignes, 0.0 ms/image, 0.0 appels/image
+    appels sous 0,2 ms PIECE : 4 lignes, 0.3 ms/image, 4 appels/image
+    cumul : top 5 = 1.5 ms (89 %)
+       0.60 ms      2.2 appels    272.7 us  [vertex bbc8a9d9207f6dcf, pixel 82ba5eae46a856a4]
+       0.28 ms      1.1 appels    254.5 us  [vertex dfafaf385b2f94e8, pixel 06295fb1d1aefb78]
+       0.23 ms      1.1 appels    209.1 us  [vertex 0602c2384acbb3b2, pixel a78d088fa55aa495]
+       0.23 ms      1.1 appels    209.1 us  [vertex 58d926085fca4999, pixel edc1cad8ffb79bc9]
+       0.17 ms      0.9 appels    188.9 us  [compute 4c0ac499ad613809]
+       0.12 ms      0.5 appels    240.0 us  [vertex 571fe570756bc393, pixel 02c6cf86ca283ce1]
+       0.05 ms      1.1 appels     45.5 us  [compute 052a2316a03b9ba1]
+       0.04 ms      1.1 appels     36.4 us  [vertex 5b78f46254d0a0f7, pixel 013b71326830b11b]
+       0.01 ms      0.9 appels     11.1 us  [compute a133bf0a24aff410]
+    par nature :
+          1.5 ms   87 %  draws of vertex and pixel
+          0.2 ms   13 %  compute dispatches
+
+--- listes sur 64 images : 107.0 ms par image dans 163 (400 sortes), 400 lignes rendues
+    COUVERTURE 107.0 sur 107.0 ms = 100.0 % -> table complete : chaque milliseconde a un nom
+    les 20 premieres lignes sur 400 font la moitie du temps
+    GROS APPELS : 16 lignes font 48.5 ms (45 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 1 lignes font 2.9 ms a plus de 2 appels par image
+    queue : 210 lignes sous 0,1 ms font 5.5 ms au total
+    appels a 2 ms et plus PIECE : 232 lignes, 85.6 ms/image, 9.3 appels/image
+    appels sous 0,2 ms PIECE : 76 lignes, 4.3 ms/image, 129 appels/image
+    cumul : top 5 = 33.2 ms (31 %), top 10 = 42.6 ms (40 %), top 20 = 54.2 ms (51 %), top 50 = 72.6 ms (68 %)
+       9.85 ms      0.2 appels  49250.0 us  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+       9.83 ms      0.2 appels  49150.0 us  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+       7.17 ms      0.2 appels  35850.0 us  53 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+       3.42 ms      0.7 appels   4885.7 us  4 pipelines: [compute 2dc364df5d3278b8] / [compute 34fb51b8a0312e82]
+       2.92 ms    112.2 appels     26.0 us  no pipeline (copies, clears, barriers)
+       2.32 ms      0.5 appels   4640.0 us  5 pipelines: [compute 0a5ecfee6b79e13b] / [compute 0ea6fac38d096770]
+       2.08 ms      0.4 appels   5200.0 us  20 pipelines: [compute 06cf47dbd76827cd] / [compute 130103b0f409c622]
+       1.80 ms      0.6 appels   3000.0 us  19 pipelines: [compute 04be1ad677ff1627] / [compute 11bbed94ee7a3243]
+       1.75 ms      0.6 appels   2916.7 us  7 pipelines: [compute 03c01507703d7449] / [compute 44fdeb707f882b7d]
+       1.49 ms      0.6 appels   2483.3 us  15 pipelines: [compute 08055d95e9ee79c0] / [compute 36f04a4ed0ad1d9b]
+       1.46 ms      0.4 appels   3650.0 us  10 pipelines: [compute 3b471c122be79b3e] / [compute 9146291b38ea9ce1]
+       1.43 ms      0.6 appels   2383.3 us  1 pipeline: [compute 2f03a2df10503cef]
+       1.25 ms      0.2 appels   6250.0 us  6 pipelines: [compute 0a5ecfee6b79e13b] / [compute 0ea6fac38d096770]
+       1.23 ms      0.1 appels  12300.0 us  184 pipelines: [compute 0184869d6e47e5fa] / [compute 037ba4fa5aecbf89]
+
+--- pipelines sur 64 images : 100.1 ms par image dans 1490 (1297 sortes), 1297 lignes rendues
+    COUVERTURE 100.0 sur 100.1 ms = 99.9 % -> table complete : chaque milliseconde a un nom
+    les 33 premieres lignes sur 1297 font la moitie du temps
+    GROS APPELS : 19 lignes font 38.9 ms (39 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 1 lignes font 1.6 ms a plus de 2 appels par image
+    queue : 1125 lignes sous 0,1 ms font 15.3 ms au total
+    appels a 2 ms et plus PIECE : 30 lignes, 31.4 ms/image, 7.6 appels/image
+    appels sous 0,2 ms PIECE : 1175 lignes, 35.8 ms/image, 1428 appels/image
+    cumul : top 5 = 20.6 ms (21 %), top 10 = 28.6 ms (29 %), top 20 = 40.5 ms (40 %), top 50 = 59.3 ms (59 %)
+      10.17 ms      0.7 appels  14528.6 us  [compute cb6adcc6da2613ff]
+       3.04 ms      0.7 appels   4342.9 us  [compute 5cf00dc39042edaf]
+       2.77 ms      0.7 appels   3957.1 us  [compute 14264103296aa43a]
+       2.49 ms      0.6 appels   4150.0 us  [compute 2cc4c197ee29e291]
+       2.14 ms      0.6 appels   3566.7 us  [compute 6697dff15287e544]
+       2.03 ms      0.7 appels   2900.0 us  [compute f22a76fcb967ee59]
+       1.63 ms     31.5 appels     51.7 us  [mesh 910b4be059bfb28f, pixel bff8660bf8e29c26]
+       1.52 ms      1.2 appels   1266.7 us  [compute 6d7fe7745ab9c6d8]
+       1.43 ms      0.6 appels   2383.3 us  [compute 2f03a2df10503cef]
+       1.42 ms      0.6 appels   2366.7 us  [compute 8bbcbda6008eaa37]
+       1.40 ms      0.7 appels   2000.0 us  [compute 34fb51b8a0312e82]
+       1.37 ms      0.6 appels   2283.3 us  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+       1.30 ms      0.7 appels   1857.1 us  [compute 66d8f8f6a74feddb]
+       1.30 ms      0.7 appels   1857.1 us  [compute 2dc364df5d3278b8]
+    par nature :
+         74.6 ms   74 %  compute dispatches
+         18.9 ms   19 %  mesh programs, which the card cannot run
+          6.6 ms    7 %  draws of vertex and pixel
+          0.0 ms    0 %  other
+
+--- listes sur 64 images : 178.2 ms par image dans 221 (399 sortes), 399 lignes rendues
+    COUVERTURE 178.0 sur 178.2 ms = 99.9 % -> il manque 0.2 ms a nommer
+    les 24 premieres lignes sur 399 font la moitie du temps
+    GROS APPELS : 32 lignes font 98.3 ms (55 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 2 lignes font 2.5 ms a plus de 2 appels par image
+    queue : 163 lignes sous 0,1 ms font 6.1 ms au total
+    appels a 2 ms et plus PIECE : 241 lignes, 146.5 ms/image, 21.6 appels/image
+    appels sous 0,2 ms PIECE : 52 lignes, 3.7 ms/image, 165 appels/image
+    cumul : top 5 = 44.1 ms (25 %), top 10 = 63.2 ms (35 %), top 20 = 83.2 ms (47 %), top 50 = 114.8 ms (64 %)
+      12.53 ms      0.3 appels  41766.7 us  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      11.09 ms      0.5 appels  22180.0 us  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+       8.42 ms      1.0 appels   8420.0 us  180 pipelines: [vertex 1d7b30217b395cd8, pixel 0296ce709dc01870] / [vertex 1d7
+       6.64 ms      1.0 appels   6640.0 us  6 pipelines: [compute 0a5ecfee6b79e13b] / [compute 0ea6fac38d096770]
+       5.39 ms      0.1 appels  53900.0 us  56 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+       5.35 ms      1.0 appels   5350.0 us  4 pipelines: [compute 2dc364df5d3278b8] / [compute 34fb51b8a0312e82]
+       4.93 ms      0.5 appels   9860.0 us  20 pipelines: [compute 06cf47dbd76827cd] / [compute 130103b0f409c622]
+       3.27 ms      1.0 appels   3270.0 us  19 pipelines: [compute 04be1ad677ff1627] / [compute 11bbed94ee7a3243]
+       2.80 ms      0.5 appels   5600.0 us  15 pipelines: [compute 139e01b0f71621d9] / [compute 2cfa4a6ad9ef005a]
+       2.76 ms      1.0 appels   2760.0 us  7 pipelines: [compute 03c01507703d7449] / [compute 44fdeb707f882b7d]
+       2.42 ms      1.0 appels   2420.0 us  15 pipelines: [compute 08055d95e9ee79c0] / [compute 36f04a4ed0ad1d9b]
+       2.39 ms      1.4 appels   1707.1 us  2 pipelines: [mesh 321d411b20a35ef9, pixel 4e1ca5001eccbd27] / [mesh 910b4be05
+       2.16 ms      0.2 appels  10800.0 us  273 pipelines: [compute 015832d72477fb26] / [compute 0184869d6e47e5fa]
+       2.06 ms      0.2 appels  10300.0 us  274 pipelines: [compute 008f3e09ac72b1e0] / [compute 015832d72477fb26]
+
+--- pipelines sur 64 images : 166.0 ms par image dans 3262 (1439 sortes), 1439 lignes rendues
+    COUVERTURE 166.1 sur 166.0 ms = 100.1 % -> table complete : chaque milliseconde a un nom
+    les 39 premieres lignes sur 1439 font la moitie du temps
+    GROS APPELS : 26 lignes font 59.5 ms (36 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 6 lignes font 17.1 ms a plus de 2 appels par image
+    queue : 1192 lignes sous 0,1 ms font 23.0 ms au total
+    appels a 2 ms et plus PIECE : 11 lignes, 35.0 ms/image, 9.0 appels/image
+    appels sous 0,2 ms PIECE : 1327 lignes, 73.2 ms/image, 3170 appels/image
+    cumul : top 5 = 29.4 ms (18 %), top 10 = 43.2 ms (26 %), top 20 = 62.0 ms (37 %), top 50 = 92.2 ms (56 %)
+       9.27 ms      1.0 appels   9270.0 us  [compute cb6adcc6da2613ff]
+       7.00 ms    165.4 appels     42.3 us  [mesh 910b4be059bfb28f, pixel bff8660bf8e29c26]
+       5.15 ms      1.0 appels   5150.0 us  [compute 5cf00dc39042edaf]
+       4.19 ms      1.0 appels   4190.0 us  [compute 14264103296aa43a]
+       3.77 ms      1.0 appels   3770.0 us  [compute 8bbcbda6008eaa37]
+       3.38 ms      1.0 appels   3380.0 us  [compute e3730d3d043e0d90]
+       3.08 ms     72.7 appels     42.4 us  [compute 660814153af43185]
+       2.63 ms     82.9 appels     31.7 us  [mesh 321d411b20a35ef9, pixel 4e1ca5001eccbd27]
+       2.38 ms      1.0 appels   2380.0 us  [compute 2cc4c197ee29e291]
+       2.37 ms      1.0 appels   2370.0 us  [compute 6697dff15287e544]
+       2.26 ms      1.0 appels   2260.0 us  [vertex 25ebc92075b62822, pixel 48e74d16cbfa45e3]
+       2.14 ms     72.9 appels     29.4 us  [compute f8f50ab85e7b10bb]
+       2.09 ms      1.0 appels   2090.0 us  [compute 34fb51b8a0312e82]
+       1.97 ms      1.0 appels   1970.0 us  [compute 2dc364df5d3278b8]
+    par nature :
+        108.5 ms   65 %  compute dispatches
+         41.5 ms   25 %  mesh programs, which the card cannot run
+         15.7 ms    9 %  draws of vertex and pixel
+          0.3 ms    0 %  other
+
+--- listes sur 64 images : 269.2 ms par image dans 238 (421 sortes), 421 lignes rendues
+    COUVERTURE 269.2 sur 269.2 ms = 100.0 % -> table complete : chaque milliseconde a un nom
+    les 24 premieres lignes sur 421 font la moitie du temps
+    GROS APPELS : 57 lignes font 184.4 ms (69 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 1 lignes font 1.8 ms a plus de 2 appels par image
+    queue : 157 lignes sous 0,1 ms font 5.2 ms au total
+    appels a 2 ms et plus PIECE : 275 lignes, 234.4 ms/image, 32.0 appels/image
+    appels sous 0,2 ms PIECE : 57 lignes, 3.7 ms/image, 171 appels/image
+    cumul : top 5 = 69.6 ms (26 %), top 10 = 94.7 ms (35 %), top 20 = 126.2 ms (47 %), top 50 = 177.6 ms (66 %)
+      18.86 ms      0.4 appels  47150.0 us  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      13.64 ms      0.3 appels  45466.7 us  56 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      13.21 ms      1.0 appels  13210.0 us  6 pipelines: [compute 0a5ecfee6b79e13b] / [compute 0ea6fac38d096770]
+      11.95 ms      0.2 appels  59750.0 us  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      11.93 ms      1.0 appels  11930.0 us  180 pipelines: [vertex 1d7b30217b395cd8, pixel 0296ce709dc01870] / [vertex 1d7
+       7.69 ms      1.0 appels   7690.0 us  4 pipelines: [compute 2dc364df5d3278b8] / [compute 34fb51b8a0312e82]
+       5.09 ms      0.3 appels  16966.7 us  275 pipelines: [compute 015832d72477fb26] / [compute 0184869d6e47e5fa]
+       4.65 ms      0.3 appels  15500.0 us  22 pipelines: [compute 06cf47dbd76827cd] / [compute 130103b0f409c622]
+       3.89 ms      0.4 appels   9725.0 us  14 pipelines: [compute 3b471c122be79b3e] / [compute 9146291b38ea9ce1]
+       3.81 ms      0.3 appels  12700.0 us  20 pipelines: [compute 06cf47dbd76827cd] / [compute 130103b0f409c622]
+       3.74 ms      0.2 appels  18700.0 us  271 pipelines: [compute 015832d72477fb26] / [compute 0184869d6e47e5fa]
+       3.36 ms      1.8 appels   1866.7 us  2 pipelines: [mesh 321d411b20a35ef9, pixel 4e1ca5001eccbd27] / [mesh 910b4be05
+       3.32 ms      1.0 appels   3320.0 us  19 pipelines: [compute 04be1ad677ff1627] / [compute 11bbed94ee7a3243]
+       3.31 ms      0.2 appels  16550.0 us  273 pipelines: [compute 015832d72477fb26] / [compute 0184869d6e47e5fa]
+
+--- pipelines sur 64 images : 252.6 ms par image dans 4602 (1511 sortes), 1511 lignes rendues
+    COUVERTURE 252.9 sur 252.6 ms = 100.1 % -> il manque -0.3 ms a nommer
+    les 33 premieres lignes sur 1511 font la moitie du temps
+    GROS APPELS : 33 lignes font 96.6 ms (38 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 21 lignes font 57.1 ms a plus de 2 appels par image
+    queue : 1201 lignes sous 0,1 ms font 23.9 ms au total
+    appels a 2 ms et plus PIECE : 17 lignes, 69.7 ms/image, 15.0 appels/image
+    appels sous 0,2 ms PIECE : 1394 lignes, 120.2 ms/image, 4471 appels/image
+    cumul : top 5 = 55.0 ms (22 %), top 10 = 75.8 ms (30 %), top 20 = 104.0 ms (41 %), top 50 = 149.5 ms (59 %)
+      16.97 ms      1.0 appels  16970.0 us  [compute cb6adcc6da2613ff]
+      15.45 ms    322.8 appels     47.9 us  [mesh 910b4be059bfb28f, pixel bff8660bf8e29c26]
+      11.89 ms      1.0 appels  11890.0 us  [compute 5cf00dc39042edaf]
+       5.86 ms    172.0 appels     34.1 us  [mesh 321d411b20a35ef9, pixel 4e1ca5001eccbd27]
+       4.79 ms    116.0 appels     41.3 us  [compute 660814153af43185]
+       4.65 ms      1.0 appels   4650.0 us  [vertex 25ebc92075b62822, pixel 48e74d16cbfa45e3]
+       4.26 ms     47.0 appels     90.6 us  [mesh adc5c689b0552cc2, pixel 64ea0f3428db6a24]
+       4.24 ms      1.0 appels   4240.0 us  [compute 14264103296aa43a]
+       4.13 ms      1.0 appels   4130.0 us  [compute 6697dff15287e544]
+       3.55 ms      1.0 appels   3550.0 us  [compute 2cc4c197ee29e291]
+       3.34 ms    114.5 appels     29.2 us  [compute f8f50ab85e7b10bb]
+       3.18 ms      1.0 appels   3180.0 us  [compute 2dc364df5d3278b8]
+       3.05 ms      1.0 appels   3050.0 us  [compute e3730d3d043e0d90]
+       2.91 ms     18.4 appels    158.2 us  [mesh 89a622617919c92a, pixel 6539386abadf88c7]
+    par nature :
+        148.6 ms   59 %  compute dispatches
+         81.3 ms   32 %  mesh programs, which the card cannot run
+         22.5 ms    9 %  draws of vertex and pixel
+          0.3 ms    0 %  other
+
+--- listes sur 64 images : 247.6 ms par image dans 242 (345 sortes), 345 lignes rendues
+    COUVERTURE 247.6 sur 247.6 ms = 100.0 % -> table complete : chaque milliseconde a un nom
+    les 21 premieres lignes sur 345 font la moitie du temps
+    GROS APPELS : 55 lignes font 175.4 ms (71 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 1 lignes font 1.5 ms a plus de 2 appels par image
+    queue : 119 lignes sous 0,1 ms font 4.3 ms au total
+    appels a 2 ms et plus PIECE : 209 lignes, 207.5 ms/image, 28.5 appels/image
+    appels sous 0,2 ms PIECE : 40 lignes, 3.1 ms/image, 172 appels/image
+    cumul : top 5 = 68.7 ms (28 %), top 10 = 93.3 ms (38 %), top 20 = 122.0 ms (49 %), top 50 = 170.2 ms (69 %)
+      20.32 ms      0.6 appels  33866.7 us  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      14.25 ms      0.3 appels  47500.0 us  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e26783a5799b]
+      12.04 ms      0.7 appels  17200.0 us  22 pipelines: [compute 06cf47dbd76827cd] / [compute 130103b0f409c622]
+      11.34 ms      1.0 appels  11340.0 us  180 pipelines: [vertex 1d7b30217b395cd8, pixel 0296ce709dc01870] / [vertex 1d7
+      10.76 ms      1.0 appels  10760.0 us  6 pipelines: [compute 0a5ecfee6b79e13b] / [compute 0ea6fac38d096770]
+       6.90 ms      0.5 appels  13800.0 us  263 pipelines: [compute 015832d72477fb26] / [compute 0184869d6e47e5fa]
+       6.53 ms      1.0 appels   6530.0 us  4 pipelines: [compute 2dc364df5d3278b8] / [compute 34fb51b8a0312e82]
+       3.83 ms      0.8 appels   4787.5 us  15 pipelines: [compute 139e01b0f71621d9] / [compute 2cfa4a6ad9ef005a]
+       3.69 ms      0.9 appels   4100.0 us  7 pipelines: [compute 03c01507703d7449] / [compute 44fdeb707f882b7d]
+       3.67 ms      0.3 appels  12233.3 us  12 pipelines: [mesh 89a622617919c92a, pixel 488b335d556ef168] / [mesh 89a62261
+       3.55 ms      0.3 appels  11833.3 us  264 pipelines: [compute 008f3e09ac72b1e0] / [compute 015832d72477fb26]
+       3.33 ms      0.2 appels  16650.0 us  11 pipelines: [mesh 45f081396c2c59ba, pixel 59b1ba494f18c894] / [mesh 89a62261
+       3.25 ms      0.4 appels   8125.0 us  15 pipelines: [compute 5c6224a6bc3a4066] / [mesh 3b408d7e675fddc5, pixel c5d4f
+       3.03 ms      1.0 appels   3030.0 us  19 pipelines: [compute 04be1ad677ff1627] / [compute 11bbed94ee7a3243]
+
+--- pipelines sur 64 images : 232.7 ms par image dans 4444 (1404 sortes), 1404 lignes rendues
+    COUVERTURE 233.0 sur 232.7 ms = 100.1 % -> il manque -0.3 ms a nommer
+    les 33 premieres lignes sur 1404 font la moitie du temps
+    GROS APPELS : 32 lignes font 83.0 ms (36 % du temps de carte) a 2 appels par image ou moins
+    APPELS NOMBREUX : 20 lignes font 57.6 ms a plus de 2 appels par image
+    queue : 1099 lignes sous 0,1 ms font 20.2 ms au total
+    appels a 2 ms et plus PIECE : 15 lignes, 51.8 ms/image, 12.0 appels/image
+    appels sous 0,2 ms PIECE : 1289 lignes, 105.7 ms/image, 4308 appels/image
+    cumul : top 5 = 42.9 ms (18 %), top 10 = 63.2 ms (27 %), top 20 = 92.0 ms (40 %), top 50 = 138.6 ms (60 %)
+      13.09 ms      1.0 appels  13090.0 us  [compute cb6adcc6da2613ff]
+      10.13 ms    253.0 appels     40.0 us  [mesh 910b4be059bfb28f, pixel bff8660bf8e29c26]
+       8.74 ms      1.0 appels   8740.0 us  [compute 5cf00dc39042edaf]
+       6.21 ms    148.1 appels     41.9 us  [compute 660814153af43185]
+       4.72 ms    156.3 appels     30.2 us  [mesh 321d411b20a35ef9, pixel 4e1ca5001eccbd27]
+       4.38 ms    149.9 appels     29.2 us  [compute f8f50ab85e7b10bb]
+       4.19 ms      3.0 appels   1396.7 us  [mesh 3b408d7e675fddc5, pixel c5d4ff74b695d1f2]
+       4.15 ms      1.0 appels   4150.0 us  [compute 14264103296aa43a]
+       3.85 ms      1.0 appels   3850.0 us  [vertex 25ebc92075b62822, pixel 48e74d16cbfa45e3]
+       3.73 ms      4.0 appels    932.5 us  [mesh fd08d25a8c755b78, pixel 2af15279e972b948]
+       3.72 ms      1.0 appels   3720.0 us  [compute e3730d3d043e0d90]
+       3.23 ms     23.7 appels    136.3 us  [mesh 89a622617919c92a, pixel 6539386abadf88c7]
+       3.16 ms      1.0 appels   3160.0 us  [compute 2dc364df5d3278b8]
+       2.95 ms     40.7 appels     72.5 us  [mesh adc5c689b0552cc2, pixel 64ea0f3428db6a24]
+    par nature :
+        138.1 ms   59 %  compute dispatches
+         71.9 ms   31 %  mesh programs, which the card cannot run
+         22.6 ms   10 %  draws of vertex and pixel
+          0.0 ms    0 %  other
+
+56 tables lues ; couverture moyenne 101.3 %
+
+CROISEMENT liste -> pipelines (marche de detail)
+  1588 listes detaillees ; somme de leurs millisecondes 8288.1 par image
+
+    65.57 ms/image  54 pipelines lies  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.36 ms (71 % de cette liste) sur 66.9 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.72 ms sur 48 autres pipelines nommes
+
+    65.32 ms/image  55 pipelines lies  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.37 ms (71 % de cette liste) sur 67.3 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.73 ms sur 49 autres pipelines nommes
+
+    62.52 ms/image  54 pipelines lies  54 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.36 ms (74 % de cette liste) sur 66.9 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.72 ms sur 48 autres pipelines nommes
+
+    61.25 ms/image  53 pipelines lies  53 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.34 ms (76 % de cette liste) sur 64.9 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.70 ms sur 47 autres pipelines nommes
+
+    61.21 ms/image  56 pipelines lies  56 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.37 ms (76 % de cette liste) sur 67.4 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.73 ms sur 50 autres pipelines nommes
+
+    60.59 ms/image  55 pipelines lies  55 pipelines: [compute 00e6aef268b1ef81] / [compute 03e3e...
+      retrouve dans la table des pipelines : 46.48 ms (77 % de cette liste) sur 65.5 appels par image
+        16.97 ms      1.0 appels  [compute cb6adcc6da2613ff]
+         4.24 ms      1.0 appels  [compute 14264103296aa43a]
+         3.55 ms      1.0 appels  [compute 2cc4c197ee29e291]
+         2.89 ms      1.0 appels  [vertex 7f4b62129572a14d, pixel 5ad3a82b1c3cc63a]
+         2.89 ms      1.0 appels  [compute f22a76fcb967ee59]
+         2.45 ms      2.0 appels  [compute 6d7fe7745ab9c6d8]
+        40.84 ms sur 49 autres pipelines nommes
+
+--- autres marques de vague : 398 lignes WAVE64-RETRY (retentative en 32 lanes sans sorties anticipees), 111 lignes WAVE64-OWN-BITS
+
+--- vagues de 64 lanes : 83 lignes, 9 SIGNATURES distinctes (etage + taille de groupe + reasons) -- un meme programme peut repasser par la, et deux programmes differents peuvent partager une signature : le compte des programmes eux-memes demande un nom, que la ligne ne porte pas (groupes : 64 lanes x5, 128 lanes x1, 256 lanes x2, 1024 lanes x1)
+    par etage : Cs x9
+    par raison :
+         9 signatures  LDS in a group over 32
+         9 signatures  an LDS read and write in one lane-branch region
+         6 signatures  v_readlane
+         6 signatures  v_mbcnt
+         5 signatures  mask as data
+         2 signatures  lane-constant mask
+    etage x raison :
+      Cs  LDS in a group over 32                           9
+      Cs  an LDS read and write in one lane-branch region    9
+      Cs  lane-constant mask                               2
+      Cs  mask as data                                     5
+      Cs  v_mbcnt                                          6
+      Cs  v_readlane                                       6
+
+
+=========================================================
+ANATOMIE DE L IMAGE (19 releves a 2 000 dessins et plus)
+=========================================================
+  ms/image    mediane    485.5   min    351.2   max   1881.6
+  preparation mediane    223.9   min    170.2   max    512.0
+  copies ms   mediane    125.2   min     92.5   max    181.6
+  copies MB   mediane    164.8   min    106.3   max    257.0
+  textures ms mediane     53.8   min     24.8   max    207.0
+  carte       mediane    127.6   min      0.0   max    246.0
+  recopie ms  mediane    100.3   min     65.8   max    185.9
+  recopie MB  mediane     82.4   min     18.3   max    117.3
+  dessins     mediane   3719.0   min   2349.0   max   7107.0
+  correlation avec ms/image : preparation +0.86  copies ms +0.50  copies MB +0.62  textures ms +0.81  carte -0.40  recopie ms +0.14  recopie MB +0.21  dessins +0.39
+  traductions : 2377 programmes en 706.0 s de processeur
+  images tenues pendant la tempete : 109, mediane 805.7 ms
+  images tenues apres son arret    : 59, mediane 649.8 ms (min 201, max 1752)
+
+  course arretee par l'incident connu du titre vers 200 s (320 s demandees) ;
+  binaire de diagnostic, pas le binaire livre.
+=============================================================
+ANATOMIE DE L'IMAGE (19 releves a 2 000 dessins et plus)
+=============================================================
+  ms/image     mediane    485.5   min    351.2   max   1881.6
+  preparation  mediane    223.9   min    170.2   max    512.0
+  copies ms    mediane    125.2   min     92.5   max    181.6
+  copies MB    mediane    164.8   min    106.3   max    257.0
+  textures ms  mediane     53.8   min     24.8   max    207.0
+  carte        mediane    127.6   min      0.0   max    246.0
+  recopie ms   mediane    100.3   min     65.8   max    185.9
+  recopie MB   mediane     82.4   min     18.3   max    117.3
+  dessins      mediane   3719.0   min   2349.0   max   7107.0
+  correlation avec ms/image : preparation +0.86  copies ms +0.50  copies MB +0.62  textures ms +0.81  carte -0.40  recopie ms +0.14  recopie MB +0.21  dessins +0.39
+  traductions : 2377 programmes en 706.0 s de processeur
+
+COUPE AVANT / APRES L'ARRET DU COMPTEUR DE TRADUCTIONS
+  pendant : 145 images tenues, mediane 718.5 ms, dessins medians 4249
+  apres   : 23 images tenues, mediane 797.3 ms, dessins medians 6053
+  ecart image +78.8 ms, ecart dessins +1804
+  -> aucune milliseconde d'image n'est imputable aux traductions : mes images ne
+     se sont pas ameliorees quand ils se sont tus, pendant que la scene chargeait.
+  -> une coupe prise plus tot (ligne 23709) donnait -58 ms : le signe dependait de
+     la place de la coupe, ce qui interdit d'en faire un gain.
+
+LIMITES : binaire de diagnostic (non livre), course arretee par l'incident connu
+du titre vers 200 s sur 320 s demandees, scene non appariable d'une fenetre a l'autre
+(le temps carte monte de 107 a 248 ms/image au fil de la charge).

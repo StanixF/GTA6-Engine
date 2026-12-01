@@ -1,0 +1,73 @@
+BINAIRE LIVRE (9 071 616 octets, 5f813c67430f460f...) : recensement tu, et prix de l'image en jeu
+============================================================================================================
+Question : la version que je livre compte-t-elle encore mon horloge, et combien coute son image
+une fois en jeu ? Trois lectures, dans l'ordre ou elles ont ete jouees.
+
+r62 : 300 s sur le binaire livre, graine `saves`
+  images au journal 8,570  dessins de 0 a 676
+  lignes de recensement clock : 0   (controle 30/11 22:30 : 232 741)
+  traductions de programmes    : 181
+  images tenues (>= 2 000 dessins) : 0  AUCUNE : course hors jeu
+  fin de course : aucun motif de casse
+
+r63 : 320 s sur le binaire livre, graine posee, porte de scene a 150 s
+  images au journal 2,077  dessins de 0 a 10438
+  lignes de recensement clock : 0   (controle 30/11 22:30 : 232 741)
+  traductions de programmes    : 2,385
+  images tenues (>= 2 000 dessins) : 144  mediane 722.0 ms = 1.4 i/s
+  fin de course : crash (minidump 38,563,068 octets)
+
+SURVEY : mes courses tenues, triees par nombre de traductions (1er decembre)
+  dossier                            traductions  images tenues  mediane image
+  20261130-194850-preflight-repro        812           40        426.0 ms
+  20261201-004140-pref-cut               911          139        503.9 ms
+  20261130-195402-aa-warmup              925          129        498.4 ms
+  20261130-205948-aa-warmup-1            933          182        522.9 ms
+  20261130-203457-menu-recon2            975           62        531.5 ms
+  20261130-210525-aa-capture-prefli    1,166           76        654.3 ms
+  20261130-210932-aa-run-a             1,750          148        661.2 ms
+  20261201-041411-detail-listes-et-    1,843           18       1223.6 ms
+  20261201-001058-aa-run-a             2,143           87       1589.2 ms
+  20261130-213147-aa-capture-prefli    2,234           82        668.7 ms
+  20261130-224335-aa-run-a             2,234          115        924.9 ms
+  20261130-223057-aa-run-a             2,235           59       1255.8 ms
+  20261130-222320-aa-capture-prefli    2,238           74        686.0 ms
+  20261130-225120-aa-run-b             2,263          129        919.6 ms
+  20261130-211314-aa-run-b             2,265          156        610.6 ms
+  20261201-012506-census-steered       2,284          141        654.5 ms
+  20261201-004941-probe-frozen         2,286          179        553.8 ms
+  20261201-011446-aa-run-a             2,293          138        753.7 ms
+  20261201-013622-pause-check          2,296           18       1042.9 ms
+  20261201-021836-alt-card_rehash_r    2,309          194        599.7 ms
+  20261201-015334-aa-run-a             2,310           21        826.4 ms
+  20261201-015727-aa-run-b             2,310           23        733.1 ms
+  20261201-010414-aa-run-a             2,310          195        593.8 ms
+  20261201-014830-pause-converge       2,314           20       1055.2 ms
+  20261201-030329-alt-spread           2,314          157        683.8 ms
+  20261201-022644-alt-view_known       2,314          182        637.3 ms
+  20261201-011841-aa-run-b             2,325          160        668.9 ms
+  20261201-023856-alt-window_jump      2,340          186        597.8 ms
+  20261201-020410-alt-refresh          2,341          196        567.1 ms
+  20261201-005440-aa-run-a             2,351          173        741.4 ms
+  20261201-022241-alt-back_own_view    2,353          172        645.1 ms
+  20261201-010810-aa-run-b             2,353          194        613.0 ms
+  20261201-021415-alt-spread           2,357          186        622.5 ms
+  20261201-023050-alt-join_parts       2,360          169        645.9 ms
+  20261201-023452-alt-async_present    2,362          202        509.6 ms
+  20261201-025838-alt-bvh_hold         2,370          190        618.2 ms
+  20261201-040023-r63-livre-en-jeu     2,385          144        722.0 ms
+  20261201-033606-nom-carte-et-vagu    2,511          149        837.8 ms
+
+CE QUE CELA VEUT DIRE
+  1. Le recensement est tu : 0 ligne sur 300 s hors jeu et 0 ligne sur 320 s EN JEU, la ou la
+     course du 30/11 22:30 en rendait 232 741. C'est la preuve que je devais a ma porte A.
+  2. Aucun de mes dossiers n'est « cache chaud » au sens ou je l'entendais : le plus propre en
+     tient 812 a traduire, les recentes 2 300 a 2 500. Mes chiffres d'image portent donc une
+     tempete de traduction, et son volume suit mes millisecondes d'une course a l'autre.
+     Correlation entre dossiers, pas causalite : les cours ne marchent pas la meme scene. Le
+     nombre de millisecondes que la traduction me coute n'etait pas compte -- il l'est depuis
+     ce commit (ligne de stats « N programs translated in X ms so far »), et la course r64 le lit.
+  3. Le binaire livre entre bien en jeu (10 438 dessins au journal) et casse toujours vers 250 s
+     avec le defaut connu (minidump refuse par mon reseau). Sa mediane de 722,0 ms n'est PAS
+     comparable a mes 282,2 ms du diagnostique : r63 traduit 2 385 programmes pendant la marche,
+     comme r61 (2 511) -- les deux sont en tempete. Aucun gain, aucune regression : meme regime.
