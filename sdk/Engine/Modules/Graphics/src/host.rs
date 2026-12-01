@@ -10024,11 +10024,13 @@ impl Meter {
                 reported = frames as u64,
                 "frame account position"
             );
+            let (translated, translated_ms) = crate::pipeline::translate_cost();
             tracing::info!(
                 "{fps:.1} fps, {ms:.1} ms/frame ({cpu:.1} preparing: copies {copy_ms:.1} ms \
                  {copy_mb:.1} MB, textures {texture_ms:.1} ms {texture_mb:.1} MB; {gpu:.1} on the \
                  GPU; {back_ms:.1} copying back {back_mb:.1} MB), {draws:.0} draws/frame, \
-                 dropped {dropped:.0} unavailable dispatches/draws plus {builder_dropped:.0} disabled ray-tracing structure-builder stages ({making} host pipelines being made), and \
+                 dropped {dropped:.0} unavailable dispatches/draws plus {builder_dropped:.0} disabled ray-tracing structure-builder stages ({making} host pipelines being made), \
+                 {translated} programs translated in {translated_ms} ms so far, and \
                  {indirect:.0} indirect; heap buffers {picked:.1} passes {picked_ms:.1} ms;                  texture slots written so far: {placed} placed, {objects} of objects; \
                  textures picked by index: {picked_textures} uploaded so far ({picked_mb} MB), \
                  {picked_waiting} waiting, {picked_away} passed over unmapped; depth textures with                  unordered access: {du0} made, bound as depth {du1}x, cleared as depth {du2}x,                  unordered views refused {du3}x; buffer views left null as the host would refuse them: {refused}",

@@ -44,7 +44,10 @@ KIND_ROW = re.compile(
     r"cardmeter: \s+of it\s+([\d.]+) ms a frame is (.+?) \((\d+) %,\s*([\d.]+) bindings a frame,"
     r"\s*([\d.]+) us each\)"
 )
-DETAIL_ROW = re.compile(r"cardmeter: \s+largest list ")
+DETAIL_ROW = re.compile(
+    r"cardmeter: \s+largest list\s+([\d.]+) ms,\s+(\d+) pipelines "
+    r"\(GTA6_CARD_METER_LIST_DETAIL\): (.+)$"
+)
 WAVE = re.compile(r"WAVE64-WHY stage=(\w+) group=(\d+) lds=(true|false) \[(.*?)\]")
 FRAME = re.compile(r"\| frame (\d+): ([\d.]+) ms, (\d+) draws;")
 STATS = re.compile(r"gta6_graphics::host: ([\d.]+) fps, ([\d.]+) ms/frame.*?(\d+) draws/frame")
@@ -94,7 +97,17 @@ def tables(lines: list[str]) -> list[dict]:
             continue
         if current is None:
             continue
-        if DETAIL_ROW.search(line):
+        hit = DETAIL_ROW.search(line)
+        if hit:
+            # La marche de detail nomme TOUS les pipelines de la plus lourde instance de la
+            # liste qui precede. Elle suit sa ligne de table, donc elle se range sous cette
+            # derniere ; sans elle, une liste a 54 pipelines ne se lisait qu'au travers du
+            # nom de table, coupe a 116 caracteres.
+            if current["rows"]:
+                current.setdefault("details", []).append(
+                    (current["rows"][-1][2], float(hit.group(1)), int(hit.group(2)),
+                     [n.strip() for n in hit.group(3).split(" | ")])
+                )
             continue
         hit = LIST_ROW.search(line) if current["kind"] == "listes" else None
         if hit:
@@ -230,6 +243,47 @@ def waves(lines: list[str]) -> None:
         print(f"      {stage:3s} {reason:45s} {count:4d}")
 
 
+def crossing(found: list[dict]) -> None:
+    """Croise chaque liste detaillee avec ce que coutent ses pipelines dans la table d'a cote.
+
+    La table des listes dit QUELLE liste coute, celle des pipelines dit QUEL programme coute.
+    Le croisement repond la question qui reste : la liste lourde est-elle lourde d'un seul
+    programme cher, ou de dizaines d'appels moyens ? Une pipeline absente de la table est dite
+    telle : cela veut dire qu'elle n'a ete liee que dans cette instance, pas qu'elle est gratuite.
+    """
+    costs: dict[str, tuple[float, float]] = {}
+    for table in found:
+        if table["kind"] != "pipelines":
+            continue
+        for ms, calls, name in table["rows"]:
+            best = costs.get(name)
+            if best is None or ms > best[0]:
+                costs[name] = (ms, calls)
+    detailed = [(ms, nom, noms) for table in found for nom, ms, _, noms in table.get("details", [])]
+    if not detailed:
+        return
+    detailed.sort(key=lambda row: -row[0])
+    print("\nCROISEMENT liste -> pipelines (marche de detail)")
+    print(f"  {len(detailed)} listes detaillees ; somme de leurs millisecondes "
+          f"{sum(ms for ms, _, _ in detailed):.1f} par image")
+    for ms, nom, noms in detailed[:6]:
+        known = [(costs[n][0], costs[n][1], n) for n in noms if n in costs]
+        missing = [n for n in noms if n not in costs]
+        total = sum(c for c, _, _ in known)
+        head = nom if len(nom) <= 60 else nom[:57] + "..."
+        print(f"\n  {ms:7.2f} ms/image  {len(noms)} pipelines lies  {head}")
+        print(f"      retrouve dans la table des pipelines : {total:.2f} ms "
+              f"({100.0 * total / max(ms, 0.001):.0f} % de cette liste) sur "
+              f"{sum(k for _, k, _ in known):.1f} appels par image")
+        for c, k, n in sorted(known, reverse=True)[:6]:
+            print(f"      {c:7.2f} ms {k:8.1f} appels  {n}")
+        if len(known) > 6:
+            reste = sum(c for c, _, _ in known[6:])
+            print(f"      {reste:7.2f} ms sur {len(known) - 6} autres pipelines nommes")
+        if missing:
+            print(f"      {len(missing)} pipelines lies sans ligne de table (ex: {missing[0]})")
+
+
 def main(run: str) -> int:
     root = Path(run)
     log = root / "stderr.log"
@@ -275,6 +329,7 @@ def main(run: str) -> int:
         ]
         print(f"\n{len(found)} tables lues ; couverture moyenne {statistics.fmean(cov):.1f} %")
 
+    crossing(found)
     waves(lines)
     return 0
 

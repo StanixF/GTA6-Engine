@@ -125,6 +125,23 @@ pub(crate) fn kept() -> [u64; 7] {
     ]
 }
 
+/// Programs my translator made since the process started, and the microseconds
+/// that work cost. Every held course of mine translates between 812 and 2 511
+/// programs (surveyed 01/12 over my run folders), and no line of my journal
+/// said what that is worth in milliseconds. Logging only: two atomic
+/// increments around a call that already costs milliseconds.
+static TRANSLATED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// Count of translated programs, and the whole milliseconds they cost.
+pub(crate) fn translate_cost() -> (u64, u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        TRANSLATED[0].load(Relaxed),
+        TRANSLATED[1].load(Relaxed) / 1_000,
+    )
+}
+
 /// The shared container for `bytes`.
 fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
     // The title commonly creates many pipeline states from the same shader
@@ -197,7 +214,13 @@ impl Shader {
                 // and written when GTA6_CLAMP_REPORT points at a directory.
                 let clamps_before = gta6_shader::emit::clamp_sites();
                 let samplers_before = gta6_shader::emit::sampler_clamp_sites();
+                let translated_at = std::time::Instant::now();
                 let done = translate(&self.container);
+                TRANSLATED[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                TRANSLATED[1].fetch_add(
+                    translated_at.elapsed().as_micros() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 let clamped = gta6_shader::emit::clamp_sites().saturating_sub(clamps_before);
                 let sampler_clamped =
                     gta6_shader::emit::sampler_clamp_sites().saturating_sub(samplers_before);

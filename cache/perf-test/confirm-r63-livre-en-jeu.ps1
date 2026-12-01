@@ -32,19 +32,24 @@ $data = Join-Path $root "cache\perf-test\saves-r63-livre-$stamp"
 Copy-Item -LiteralPath (Join-Path $root 'cache\perf-test\saves-optiscaler-gameplay-preflight') -Destination $data -Recurse
 
 $EnterPresses = @(for ($n = 100; $n -le 7000; $n += 200) { "$n`:Enter" })
-& (Join-Path $PSScriptRoot 'run-direct-diag.ps1') `
-    -Seconds $Seconds `
-    -Label 'r63-livre-en-jeu' `
-    -SceneId "r63-livre-$stamp" `
-    -Engine $played `
-    -DataDir $data `
-    -CacheMode 'warm' `
-    -CacheDir $cache `
-    -RequireGameplayAfter 150 `
-    -MinimumDraws 2000 `
-    -KeysFrames ($EnterPresses -join ',') `
-    -CaptureAt @(160, 250) `
-    -Variables @('GTA6_KEYS_STOP_AT_ENTRY=1') 2>&1 | Add-Content -LiteralPath $log
+try {
+    & (Join-Path $PSScriptRoot 'run-direct-diag.ps1') -Seconds $Seconds `
+        -Label 'r63-livre-en-jeu' `
+        -SceneId "r63-livre-$stamp" `
+        -Engine $played `
+        -DataDir $data `
+        -CacheMode 'warm' `
+        -CacheDir $cache `
+        -RequireGameplayAfter 150 `
+        -MinimumDraws 2000 `
+        -KeysFrames ($EnterPresses -join ',') `
+        -CaptureAt @(160, 250) `
+        -Variables @('GTA6_KEYS_STOP_AT_ENTRY=1') 2>&1 | Add-Content -LiteralPath $log
+} catch {
+    # Le marcateur meurt parfois avant l'echeance (le titre casse vers 250-280 s, defaut connu).
+    # Ses preuves restent dans son dossier : la lecture ci-dessous la lit quand meme.
+    Add-Content -LiteralPath $log -Value "MARQUEUR ARRETE : $($_.Exception.Message)"
+}
 
 # Le verdit se lit ici, dans le dossier que vient de produire la course.
 $run = Get-ChildItem -LiteralPath (Join-Path $root 'cache\perf-test') -Directory -Filter '2026*-r63-livre-en-jeu' |
