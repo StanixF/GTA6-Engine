@@ -1,0 +1,71 @@
+Ce que la nuit du 1/12 au 30/11 trouve dans le code livré, avant d'y toucher.
+
+## La masse de hachage n'a pas de colonne
+
+La ligne `texture refreshes per frame` de r70 (`20261201-064448-plafond-flux-r70/stderr.log`,
+05:48:30) dit :
+
+    64.2 ms, dont 0.8 ms à demander, le travail est 32.2 ms de lecture, 30.9 ms de hachage ;
+    hashed MB by path: write-watch 55552, guard 0, partly mapped 0 ;
+    maps filled 0 ; the guard path hashed whole 0 textures a frame
+
+et la ligne `copies per frame` du même instant dit `textures 0.3 MB watched and changed,
+126.4 MB hashed, 0.9 MB of them changed`, et la ligne d'après dit
+`202.0 read through the kernel`.
+
+Les trois nombres se ferment l'un l'autre et nomment le coupable : les 126,4 Mio hachées par
+image ne passent par aucune des trois colonnes `hashed MB by path`. Elles passent par
+`refresh_unlocked` (`texture.rs:2218`), qui lit le texture **en tier par le noyau puis le hache
+en tier** sans rien inscrire dans `REFRESH_HASHED`. 126,4 Mio / 32,2 ms = 3,9 Go/s de lecture,
+126,4 / 30,9 = 4,1 Go/s de hachage : c'est bien la même masse, et c'est ~63 ms sur les ~111 ms
+de préparation d'une image.
+
+## Pourquoi le tour de hachage ne protège pas ces 202 lectures
+
+`main.rs:241` pose `GTA6_TEXTURE_GUARD=0` (livré) : le bloc du surveillant de vues
+(`texture.rs:2049`) est donc sauté, `watched` reste faux. `main.rs:254` pose `GTA6_TEX_TURN=1`
+(livré, adopté le 29/11 en r53) : un texture non surveillé ne devrait se hacher qu'une image sur
+`hash_every()` = 8.
+
+Mais la porte du tour est à la ligne **2119**, et l'embranchement du sans-attente à la ligne
+**2085** :
+
+    2085  let _mapped = if no_wait() {
+    2090      let Some(mapped) = crate::watch::title_memory_reading_now() else {
+    2091          return self.refresh_unlocked(last, size);   // <- lecture + hachage entiers
+    2092      };
+    ...
+    2119  if !watched && turn_unwatched() && !frame.is_multiple_of(hash_every()) { return 0; }
+
+`main.rs:264` pose `GTA6_TEXTURE_NO_WAIT=1` (livré). Donc : dès que le verrou de lecture de la
+mémoire du titre n'est pas libre, le texture part en lecture noyau intégrale **sans jamais
+passer la porte du tour**, même si son tour n'est pas venu. Le gain de r53 est contourné 202
+fois par image, et c'est exactement la masse mesurée ci-dessus.
+
+## Le candidat (r73)
+
+Remonter **seulement** la porte du tour au-dessus de l'embranchement sans-attente. Elle ne lit
+aucune mémoire du titre : elle compare `crate::frame::current() + (start >> 16)` à
+`hash_every()`. Un texture qui n'est pas dû revient inchangé, qu'un remappage soit en cours ou
+non — ce qui est déjà le comportement livré quand le verrou est libre.
+
+À faire derrière `GTA6_TEX_TURN_FIRST=1`, éteint par défaut, jugé en paire de 300 s sur le
+binaire livré avec captures exactes. Attente mesurable : les 202 lectures noyau par image
+tombent à ~25 (un huitième), donc ~55 ms d'image sur ~282.
+
+Ce que ça ne change pas : un texture dont c'est le tour pendant un remappage paie toujours la
+lecture noyau intégrale, et un changement d'un texture non surveillé reste vu avec jusqu'à
+7 images de retard — le retard déjà accepté le 29/11 quand `GTA6_TEX_TURN=1` est devenu le
+défaut.
+
+## Ce qui reste à jouer avant d'écrire
+
+- `r71` : `GTA6_TEX_PAGEHASH=1` contre éteint. Le 30/11 montre que son contrôle de pages nommées
+  est lui aussi en dessous de la ligne 2085 (ligne 2102) et qu'il exige `!turn` — il ne couvre
+  donc pas ces 202 lectures. Si la paire refuse (`maps filled 0`), le chemin est mort en jeu tel
+  que livré, et c'est `r73` qui le remplace.
+- `r72` : `GTA6_TEXTURE_NO_WAIT=0` contre le défaut 1 — zéro ligne de code, même binaire. Si
+  attendre coûte moins que relire en tier, la porte du tour n'a plus besoin d'être remontée.
+
+Les deux courses se jouent avec `pagehash-r71.ps1` (sans modification de source : le harnais
+refuse un exe plus vieux que la source).

@@ -1,0 +1,40 @@
+# R71 — la largeur réelle du surveillant d'écriture du noyau (mesurée avant de jouer `GTA6_TEX_PAGEHASH`)
+
+Banc du 1er décembre 2026, 07:29, `watch.rs` → `the_write_watch_granularity_by_commit_size`
+(profil optimisé comme le jeu livré, `cargo test --release --features diagnostics -p
+gta6-graphics -- --ignored --test-threads=1 --nocapture`, 1 passed, 0 failed, 303 filtered
+out, 0.00 s). Le banc commet de la mémoire avec `MEM_WRITE_WATCH`, écrit un octet à mi-parcours
+(à 8 octets d'un bord de page de 4 KiB), puis demande au noyau ce qui a été écrit et lit son
+paramètre de sortie `granularity`.
+
+| Commit | granularité rapportée | adresses | écart adresse ← écriture | unité de 64 KiB écrite | unité désignée |
+| --- | --- | --- | --- | --- | --- |
+| 16 KiB | 4 096 o (4 KiB) | 1 | 0 o | 0 | [0] |
+| 1 MiB | 4 096 o (4 KiB) | 1 | 0 o | 8 | [8] |
+| 64 MiB | 4 096 o (4 KiB) | 1 | 0 o | 512 | [512] |
+| 512 MiB | 4 096 o (4 KiB) | 1 | 0 o | 4 096 | [4096] |
+| 2 GiB | 4 096 o (4 KiB) | 1 | 0 o | 16 384 | [16384] |
+
+## Ce que ça ferme
+
+**Le surveillant du noyau tient un bit par page de 4 KiB, quelque soit le taille du commit,
+jusqu'à 2 GiB** — la taille des tas `xmem` du titre (course r70 : 4 772,3 Mio examinés par
+image). L'adresse qu'il rend est la page écrite, pas le début d'un bloc plus large. Mon unité
+de suivi est 64 KiB (`watch.rs`, `PAGE = 64 << 10`), donc seize pages du noyau se replient
+dans une des miennes : une écriture n'importe où dans mon unité désigne toujours cette unité.
+
+C'est la condition de sûreté de `GTA6_TEX_PAGEHASH=1` (texture.rs), et c'est pour ça que je la
+mesure avant de jouer l'interrupteur et pas après. Le chemin livré ne dépend pas de cette
+largeur : une unité nommée l'envoie hacher le texte entier, donc les autres pages du bloc sont
+regardées de toute façon. Le chemin par unités nommées, lui, ne regarde QUE les unités nommées
+— si le noyau avait répondu « bloc de 2 MiB » pour une écriture tombée ailleurs dans le bloc,
+la carte par unités aurait passé des octets nouveaux sans le dire, et ma porte d'image n'aurait
+rien vu venir. **Ce n'est pas le cas sur ce poste : mesuré 4 KiB.**
+
+## Ce que ça ne dit pas
+
+- Que `GTA6_TEX_PAGEHASH` rapporte quelque chose : course r71 (paire de 300 s) répond.
+- Que la carte par unités reste juste quand le titre réécrit les mêmes octets : le banc
+  d'avant (`prix-faute-r70.txt`) ne porte que sur le prix d'une faute de garde.
+- Rien sur les vues de pages physiques, qui ne sont pas surveillables par le noyau : là, ma
+  seule source est la faute de garde (`guard()`), et son prix est mesuré (3,14 µs à 64 KiB).
