@@ -1,0 +1,50 @@
+Course 20261201-052413-regime-vues-connues-alt-r67 — PAIRE REFUSÉE, et ce qu'elle apprend quand même
+Binaire joué : sdk\Build\rust-diag\diag\GTA6.exe, 10 445 312 octets, SHA-256 156f79b0…,
+mêmes graine, cache chaud et script d'entrées que r66. Régime alterne : vingt secondes avec
+`GTA6_VIEW_KNOWN`, vingt sans (13 bascules lues au journal), 19 rafales tenues à 2 000 dessins.
+
+Pourquoi cette lecture ne vaut pas verdict
+
+  dessins par image      sans 3 603      avec 4 558      (+26 %)
+  image                  sans 416,5 ms   avec 547,1 ms   (+130,6 ms)
+
+La règle posée tient : une paire ne se juge qu'à travail égal (dessins à ±5 %). Ici les deux
+régimes n'ont pas joué la même scène, donc l'écart d'image n'appartient pas au commutateur.
+L'ordre des régimes ajoute un biais dans le même sens : dans une course, le titre ouvre des
+vues de plus en plus tard, et le régime « avec » tombe toujours vingt secondes après un
+régime « sans ». Les compteurs de demandes suivent cette dérive :
+
+  demandes échouées au noyau   sans 300,5   avec 361,0   (+60,5 — l'inverse de l'effet promis)
+  demandes non faites (vue)    sans 1 722   avec 1 720   (plat)
+  appels réussis               sans 2 002   avec 2 023   (plat)
+
+Donc : ni gain ni perte attribuables. La paire propre (deux courses, 330 s sans puis 330 s
+avec, même graine) est jouée à la suite, dossier `*-regime-vues-inconnues-r68` contre
+`*-regime-vues-connues-r68`, lue par pair-summary.py.
+
+Ce que l'échantillon des échecs dit, lui, sans dépendre d'une comparaison
+
+Les demandes qui échouent dans le noyau portent chacune un relevé de la mémoire (un échantillon
+sur 2 048, `a failed write-watch asking`). Sur les deux courses r66 et r67, 11 échantillons,
+11 identiques :
+
+  état 0x1000 (MEM_COMMIT) · type 0x40000 (MEM_MAPPED) · protection 0x4 (PAGE_READWRITE)
+
+C'est de la mémoire mappée depuis un fichier, pas un tas. Le surveillant d'écriture du noyau ne
+voit que les réservations allouées avec le drapeau `MEM_WRITE_WATCH` : sur une vue mappée, la
+demande ne peut pas répondre — elle échoue, et ma marche des gardes prend le relais (elle sait,
+elle, rendre ces pages en lecture seule). Les 354 échecs par image de r66 ne sont donc pas des
+appels maladroits : ce sont les **premières** demandes sur des blocs que les gardes n'avaient pas
+encore reconnus. 1 622 autres ranges par image ne partent déjà plus, parce que leur première page
+est connue comme vue. Le prix mesuré de ce chemin n'est pas l'appel raté seul : la ligne « gardes »
+dit 30,3 ms par image, et les défauts de page 25 593 par image.
+
+Conséquence pour la marche A : « ne plus demander ce qui est su refusé » n'a qu'une marge petite —
+les 354 premières demandes par image, qui achètent chacune la connaissance du bloc. Le regroupement
+mesuré (25,0 ms sur 36,8, r66) garde la priorité, mais il doit se faire en UNION d'appels, jamais en
+saut : `GetWriteWatch` avec réinitialisation efface les bits qu'il rapporte, donc servir une demande
+répétée depuis le journal ferait manquer une écriture arrivée entre les deux — image changée, correction
+annulée par ma propre porte.
+
+LIMITE : 11 échantillons sur deux courses, c'est ce que le journal rend (un sur 2 048). La répartition
+complète des 354 n'est pas mesurée, seulement celle de leur échantillon.
