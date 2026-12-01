@@ -1,0 +1,93 @@
+PORTE A/A SUR SCENE FIGEE, ET PREMIERE MARCHE DE L'ECHELLE ALTERNEE
+relevé du 1er decembre 2026, 02:04 local (journal en UTC, une heure de moins)
+binaire mesure : sdk\Build\rust-diag\diag\GTA6.exe, 10 439 680 octets, compile a 00:40:49,
+SHA-256 bae5b673b4569fb05c4bc71c2e41470ddcaa9b88fda98e03faa555e7b2e86dd4 (lu dans le journal
+de course, pas de memoire)
+
+-------------------------------------------------------------------------------
+1. LA PAIRE A/A SUR LA SCENE EN PAUSE TOMBE AVEC UN DIFFERENTIEL NON NUL
+-------------------------------------------------------------------------------
+Course A : dossier 20261201-015334-aa-run-a, entree en jeu a l'image 1299
+Course B : dossier 20261201-015727-aa-run-b, entree en jeu a l'image 1406
+Memes reglages, meme graine (8 fichiers, 2 111 171 octets : identique), meme cache avant
+course (2 293 fichiers, 531 842 101 octets : identique), meme moteur.
+Captures 4K RGBA aux ecarts 200, 320, 480 apres l'entree, Echap pose a l'ecart 20.
+
+  ecart   verdict     octets differents   pixels differents
+    200   FAIL             21 382 119          7 482 173
+    320   FAIL             21 398 693          7 500 906
+    480   FAIL             21 405 473          7 526 945
+
+Sur 33 177 600 octets et 8 294 400 pixels : 64,5 % des octets et ~90 % des pixels changent.
+Dessins de l'ecran fige : A = 174, 174, 174 ; B = 156, 156, 136.
+
+Ce que ca dit, et ce que ca ne dit pas
+  * Le monde s'arrete bien : dans la course 20261201-013914-pause-check, les captures aux
+    ecarts 160, 320 et 640 partagent un seul hashe blake3 — identiques octet pour octet sur
+    480 presentations d'ecart. L'instrument de capture est donc innocent, et mon rendu est
+    identique a lui-meme dans un process arrete.
+  * Mais le monde ne s'arrete pas AU MEME ENDROIT : 174 objets dessinables d'un cote,
+    156 puis 136 de l'autre. Le contenu fige depend de ce que les fils et les chargements
+    laissaient sur la route au moment de la bascule.
+  * Ce que je ne peux PAS dire encore : si mon rendu est identique entre deux process.
+    Cette question reste ouverte tant que les deux process ne rendent pas la meme scene.
+  * Consequence tenue pour regle : aucun ecart entre DEUX courses ne s'interprete.
+
+-------------------------------------------------------------------------------
+2. L'ALTERNANCE INTRA-COURSE, PREMIERE MARCHE : GTA6_REFRESH_ONCE
+-------------------------------------------------------------------------------
+Course 20261201-020410-alt-refresh : 200 s, une seule course, dix bascules de vingt secondes
+(`GTA6_REFRESH_ONCE=alt`), entree en jeu ~90 s apres le lancement, sans grille d'horloge
+(piloter coute 619,2 contre 441,3 ms et fausserait les fenetres). Images gardees : dessins
+>= 2 000, trois premieres secondes de chaque fenetre ecartees.
+
+  etat  debut    images  ms/image  ms/1000 dessin  dessins  refreshements/image
+  ON    01:05:45     15     771,2          209,00    3 690                13 753
+  off   01:06:04     13     642,8          193,21    3 327                12 628
+  ON    01:06:24     33     383,4           92,16    4 160                16 022
+  off   01:06:44     29     497,8          102,53    4 855                16 468
+  ON    01:07:04     29     598,4          124,59    4 803                19 066
+  off   01:07:24     27     626,9          115,92    5 408                20 018
+  ON    01:07:44     28     472,1           90,07    5 241                16 656
+
+  BRUT   OFF 589,2 ms  ON 556,3 ms  ->  -32,9 ms
+  NORME  OFF 137,22    ON 128,95 ms/1000 dessin  ->  -8,27  (3 paires sur 6 en faveur de ON)
+  PAIRES adjacentes ON/off : +128, -259, -114, +101, -28, -155 ms -> moyenne -54,7 ms (4/6)
+  COMPTEUR : 16 372 refreshements par image sans le commutateur, 16 374 avec -> 0,0 % en moins
+
+Anatomie de la meme course (medianes des lignes de stats, scene en jeu) :
+  colonne      OFF       ON     ecart
+       frame    478,5     409,7    -68,7
+        prep    196,9     195,3     -1,5
+      copies    108,2     104,4     -3,9
+    copies MB    172,9     158,5    -14,3
+    textures     55,9      42,9    -13,1
+         gpu    127,2     112,7    -14,6
+        back     83,8      89,0     +5,2
+        heap    110,5      91,0    -19,5
+       draws   4 118,5   3 675,6    -442,9
+
+VERDICT DE LA MARCHE : le bloc des refreshements n'est pas le mur.
+  * Le nombre de refreshements par image ne change pas d'un cheveu (16 372 contre 16 374) :
+    le commutateur n'evite rien sur cette marche.
+  * Les copies tombent de 3,5 % et les dessins de 11 % dans le meme temps : la baisse suit la
+    legerte de la scene, elle ne lui survit pas. Ramenee au dessin, l'ecart (-8,3 ms/1000) est
+    dentroit une moitie plus petit que le bruit des paires (+128 a -259 ms).
+  * La regle « une plage remise a jour n'est pas recopiee dans la meme soumission » est donc
+    refusee ici comme levier, sans rien retirer du code : le mode reste disponible. Ramenee au
+    dessin, l'ecart gagne (-8,3 ms pour 1 000 dessins) est noye dans le bruit des paires, qui
+    court de +128 a -259 ms.
+
+Non mesure : la meme question sur le binaire livre (cette echelle se joue sur le build de
+diagnostic, seul a porter les jauges), et sur une scene tenue a ~280 ms comme la baseline
+livree — cette course-la rend 450-480 ms parce que la scene charge encore (fills 10 000 a
+17 000 par image).
+
+-------------------------------------------------------------------------------
+3. LA SUITE, DEJA LANCEE
+-------------------------------------------------------------------------------
+Sept marches de plus, une course chacune, meme forme : GTA6_SPREAD, GTA6_CARD_REHASH_RUNS,
+GTA6_BACK_OWN_VIEW, GTA6_VIEW_KNOWN, GTA6_JOIN_PARTS, GTA6_ASYNC_PRESENT, GTA6_WINDOW_JUMP.
+Rapport cumule : alt-ladder.txt. Scripts : alt-course.ps1 (une marche), alt-ladder.ps1 (la
+boucle), alt-summary.py (la lecture : temps d'image, temps normalise par 1 000 dessins,
+anatomie par fenetre).
