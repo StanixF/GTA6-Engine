@@ -252,6 +252,21 @@ fn apply_play_defaults() {
         // already runs on the views. GTA6_TEX_TURN=0 puts the per-frame hash
         // back for an isolated run.
         ("GTA6_TEX_TURN", "1"),
+        // A title copy used to bring every pending refresh of its submission up
+        // to date, which is where ~2,7 us of each of its ~14 200 copies went
+        // (the anatomy of 29/11). Now only the refreshes whose range the copy
+        // writes into are flushed and the rest share one later write-watch ask.
+        // Paired 300 s measurement (1/12, r80: one diagnostics binary, same
+        // fingerprint, same cache, only this name changing): median frame
+        // 557,20 -> 452,50 ms (-18,8 %), and 187,0 -> 137,2 ms per 1 000 draws
+        // once the +10,7 % draw difference between the arms is taken out;
+        // preparation 286,90 -> 208,90 ms (-27,2 %), copies 158,20 -> 96,60 ms
+        // (-38,9 %), page faults 35 865 -> 29 674 (-17,3 %), with watch asks
+        // flat (-5,1 %), so the gain is work avoided rather than a lighter
+        // scene. No pixel is at stake: a refresh of a range the copy does not
+        // touch cannot read different bytes because of it.
+        // GTA6_FLUSH_OVERLAP=0 puts the whole-submission flush back.
+        ("GTA6_FLUSH_OVERLAP", "1"),
         ("GTA6_SHADER_OPT", "0"),
         ("GTA6_TEXTURE_ROOM_PERCENT", "94"),
         ("GTA6_LATE_WAIT", "3"),

@@ -1,0 +1,72 @@
+=== r80 commence 20261201-101223
+diag : 74030f40896b78dc (11163648 octets)
+sans : lance () 2026-12-01T10:12:26.6478567+01:00
+sans : jete comme d'habitude en fin de course (Impossible de lire le fichier « D:\Grand Theft Auto VI\cache\perf-test\cache-regroupement-r80-sans-20261201-101224\pipelines\host-pipelines)
+avec : lance (GTA6_FLUSH_OVERLAP=1) 2026-12-01T10:16:44.1871365+01:00
+avec : jete comme d'habitude en fin de course (GTA6 exited at  before the requested duration)
+sans : D:\Grand Theft Auto VI\cache\perf-test\20261201-101228-regroupement-r80-sans
+avec : D:\Grand Theft Auto VI\cache\perf-test\20261201-101645-regroupement-r80-avec
+sans : lignes tenues 17
+avec : lignes tenues 21
+=== jugement 2026-12-01T10:21:03.1041097+01:00
+
+=== 20261201-101228-regroupement-r80-sans
+  17 ligne(s) pour budget :
+                       fps : 1.80
+                  image ms : 557.20
+            preparation ms : 286.90
+                 copies ms : 158.20
+                 copies MB : 182.70
+               textures ms : 68.40
+               textures MB : 108.50
+                  carte ms : 66.30
+                 retour ms : 128.00
+                 retour MB : 84.00
+             dessins/image : 2 979.00
+  39 ligne(s) pour copies :
+            fautes de page : 35 865.00
+      demandes surveillant : 1 504.00
+               demander ms : 46.24
+                examine MB : 5 918.00
+               inchange MB : 5 777.50
+  chunk: aucune ligne
+
+=== 20261201-101645-regroupement-r80-avec
+  21 ligne(s) pour budget :
+                       fps : 2.20
+                  image ms : 452.50
+            preparation ms : 208.90
+                 copies ms : 96.60
+                 copies MB : 144.10
+               textures ms : 52.40
+               textures MB : 76.70
+                  carte ms : 80.50
+                 retour ms : 93.40
+                 retour MB : 68.90
+             dessins/image : 3 299.00
+  39 ligne(s) pour copies :
+            fautes de page : 29 674.00
+      demandes surveillant : 1 580.00
+               demander ms : 40.90
+                examine MB : 5 426.40
+               inchange MB : 5 293.70
+  chunk: aucune ligne
+
+=== ecart (deuxieme moins premier)
+                      budget.fps : 1.80 -> 2.20  (+22.2 %)
+                 budget.image ms : 557.20 -> 452.50  (-18.8 %)
+           budget.preparation ms : 286.90 -> 208.90  (-27.2 %)
+                budget.copies ms : 158.20 -> 96.60  (-38.9 %)
+                budget.copies MB : 182.70 -> 144.10  (-21.1 %)
+              budget.textures ms : 68.40 -> 52.40  (-23.4 %)
+              budget.textures MB : 108.50 -> 76.70  (-29.3 %)
+                 budget.carte ms : 66.30 -> 80.50  (+21.4 %)
+                budget.retour ms : 128.00 -> 93.40  (-27.0 %)
+                budget.retour MB : 84.00 -> 68.90  (-18.0 %)
+            budget.dessins/image : 2 979.00 -> 3 299.00  (+10.7 %)
+           copies.fautes de page : 35 865.00 -> 29 674.00  (-17.3 %)
+     copies.demandes surveillant : 1 504.00 -> 1 580.00  (+5.1 %)
+              copies.demander ms : 46.24 -> 40.90  (-11.5 %)
+               copies.examine MB : 5 918.00 -> 5 426.40  (-8.3 %)
+              copies.inchange MB : 5 777.50 -> 5 293.70  (-8.4 %)
+=== r80 done 2026-12-01T10:21:03.5461739+01:00

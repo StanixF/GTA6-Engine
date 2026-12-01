@@ -8720,7 +8720,10 @@ fn wide_refresh() -> bool {
 
 /// Whether a title copy of ours brings up to date only the pending refreshes
 /// whose range it is about to change, instead of every one of them
-/// (`GTA6_FLUSH_OVERLAP=1`; off by default until it is played and measured).
+/// (`GTA6_FLUSH_OVERLAP=1`, which the delivered defaults apply; `=0` puts the
+/// whole-submission flush back for an isolated run). Played and measured
+/// 1/12 (r80, paired 300 s on one diagnostics binary, draw-normalized
+/// -26,7 %): copies 158,20 -> 96,60 ms, median frame 557,20 -> 452,50 ms.
 ///
 /// The anatomy of 29/11 (`anatomie-trafic-diag-r50`, diagnostics build, the
 /// delivered regime, 23 in-game readings): ~19 500 refreshes a frame, of
