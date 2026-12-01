@@ -92,3 +92,25 @@ porte du prefiltre r73 (`relectures noyau/image <= 100`), pas ma foi.
   retard — retard deja accepté le 29/11 quand `GTA6_TEX_TURN=1` est devenu le defaut, et la
   marche #14 (marquer sale par la faute) existe pour le supprimer ;
 - la carte (les listes de la GPU) n'est pas touchee : ~90 ms d'image restent de son cote.
+
+## Si r73 gagne : ce qu'adopter veut dire (prepere a l'avance, pas encore ecrit)
+
+- `main.rs`, dans `apply_play_defaults()` (~264, a cote de `GTA6_TEXTURE_NO_WAIT`) : ajouter
+  `("GTA6_TEX_TURN_FIRST", "1")` avec sa justification mesuree. Les valeurs deja dans
+  l'environnement gagnent, donc une course peut toujours eteindre le levier pour le re-juger.
+- reconstruire la release, puis **copier l'exe a la racine du paquet** (`build-for-install.ps1`
+  ne prepare que `sdk\Build\package\release`, il ne livre rien tout seul).
+- rejouer une course de confirmation sur le binaire **livre** (release, pas diag) : la colonne
+  `{through:.1} read through the kernel` n'existe qu'avec les diagnostics, donc la confirmation
+  se juge sur `ms/frame` et `dessins/frame` de la ligne de trame, compares a la baseline sans.
+
+## Porte de qualite de r73 (trois signes, pas un seul)
+
+Le levier change un delai de detection, pas des pixels : un texture sans detecteur qui n'est pas
+du ne sera rafraichi qu'a son tour, jusqu'a `hash_every() - 1` images plus tard, **y compris
+pendant un remappage** (c'est ca qui n'tait pas le cas avant). Trois controles donc :
+
+1. les captures exactes des deux cotes, comparees octet a octet (`diff-pair.py`) ;
+2. la colonne `textures N MB of them changed` par image, qui ne doit pas baisser : si elle baisse,
+   la porte rate des changements reels ;
+3. `draws/frame` a l'ecart 5, qui doit rester du meme ordre (la scene est la meme).
