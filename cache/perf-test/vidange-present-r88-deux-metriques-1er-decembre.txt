@@ -1,0 +1,209 @@
+R88 — DEUX METRIQUES, DEUX VERDICTS : MES IMAGES LONGUES NE BOUGENT PAS, MA CADENCE MONTE DE 15 % (NON CONFIRME)
+Jugement du 1er decembre 2026, sur le binaire livre, deux paires de 300 s, zero code ecrit pendant la course.
+Rejuge le meme jour vers 13:00 sur les memes dossiers : le verdict du debut ne portait que sur mes
+images longues. La section 2bis dit ce que rend la MEME poole lue sur mes lignes de cadence moyenne,
+et la section 5 change en consequence. Le fichier a ete renomme (avant : « ...-refus-... ») parce que son
+nom annoncait un refus que les deux mesures ne justifient plus.
+
+1. CE QUE JE CROYAIS TENIR
+--------------------------
+En relisant le journal de l'exe livre (bras sans sonde de la marche r86, 138 images
+longues) j'avais trouve que la moitie de mes images ne se passe ni sur la carte, ni
+dans la preparation, ni dans le remappage, mais DEDANS mon appel de present :
+
+    image                mediane   805,0 ms
+    in the present call  mediane   427,6 ms   = 53 % de l'image
+    lines and settling   mediane   420,0 ms   = 52 % de l'image
+    copy and show        mediane     5,9 ms
+
+Le DXGI ne coute donc que 6 ms : les 420 ms sont a moi. Dans queue.rs, present_now
+appelle « release_held(forces()) » : ce que la file tient au moment du present
+s'execute la, sur le fil du titre, quel que soit son fence. « forces() » vaut vrai
+sauf si GTA6_WAIT_FORCE=0. La porte etait ecrite pour etre jugee, elle n'avait
+jamais ete jouee en paire de 300 s. Mon attente : couper les 420 ms, donc couper
+l'image du meme ordre.
+
+2. CE QUE LES COURSES ONT RENDU
+-------------------------------
+Quatre bras, UN SEUL binaire (copie partagee verifiee a l'empreinte avant rajeunissement
+de l'horodatage), les bras d'une paire ne different que par GTA6_WAIT_FORCE.
+Meme empreinte de moteur aux quatre bras, et les quatre sont entres en jeu :
+
+    sans-1  81 images a 2 000 dessins et plus   (12:31:13)
+    avec-1  91 images                           (12:35:37)
+    sans-2  83 images                           (12:40:02)
+    avec-2 107 images                           (12:44:28)
+
+Paire 1 (90 cas apparies par dessins) :
+    image                875,0 ->   862,5 ms    -1,4 %   p ~= 0,211
+    present              602,7 ->   509,8 ms   -15,4 %   p ~= 0,001
+    lignes-et-reglage    595,5 ->   507,6 ms   -14,8 %   p ~= 0,000
+    preparation          564,1 ->   457,1 ms   -19,0 %   p ~= 0,000
+    copies               301,3 ->   258,6 ms   -14,2 %   p ~= 0,000
+    remappage            767,5 ->   441,6 ms   -42,5 %   p ~= 0,001
+    attente-carte        168,1 ->   196,2 ms   +16,7 %
+
+Paire 2 (107 cas) :
+    image                861,0 ->   820,0 ms    -4,8 %   p ~= 0,143
+    lignes-et-reglage    539,6 ->   512,1 ms    -5,1 %   p ~= 0,000
+    attente-carte        185,1 ->   195,9 ms    +5,8 %
+
+POOLE sur 197 cas :
+    image                868,0 ->   845,0 ms    -2,6 %   p ~= 0,091  (119 baisses / 197)
+    present              558,0 ->   517,2 ms    -7,3 %   p ~= 0,000
+    lignes-et-reglage    556,9 ->   509,1 ms    -8,6 %   p ~= 0,000
+    preparation          542,7 ->   458,7 ms   -15,5 %   p ~= 1,000
+    cartes inactive      515,5 ->   410,3 ms   -20,4 %
+    rafraich-textures    134,1 ->   112,5 ms   -16,1 %
+    attente-carte        183,7 ->   195,9 ms    +6,6 %
+    remappage-appels     980,0 ->  1040,0 ms    +6,1 %
+    dessins             5818,0 ->  5815,0       -0,1 %
+    part du present dans l'image : 65,3 % -> 65,0 %
+
+2bis. LA MEME POOLE LUE SUR MES LIGNES DE CADENCE (cadence-paire.py)
+--------------------------------------------------------------------
+Mes « long frame » ne couvrent que les plus lentes de mes images : tout ce qui est
+au-dessous de leur seuil est laissee de cote. Or on me demande des fps, c'est-a-dire la
+MOYENNE. Mon journal rend cette moyenne lui-meme, ligne par ligne de releve :
+« N fps, M ms/frame (P preparing: copies .., textures ..; G on the GPU; B copying back
+..), D draws/frame ». J'ai donc apparie les QUATRE memes dossiers sur cette ligne-la, avec
+le meme soin : plancher 2 000 dessins, appariement par volume de dessins (fentre 15 %),
+test du signe oriente sur la baisse, bootstrap 20 000 tirages.
+
+Paire 1 (17 releves apparies) :
+    cadence            1,9 ->     2,2 fps   +15,8 %   (11/17 en hausse)
+    image            540,2 ->   449,3 ms    -16,8 %   p ~= 0,089
+    preparation      280,7 ->   236,6 ms    -15,7 %   p ~= 0,008
+    copies           142,5 ->   127,6 ms    -10,5 %   p ~= 0,031
+    textures          85,2 ->    60,5 ms    -29,0 %   p ~= 0,011
+    dessins         3252,0 ->  3227,0        -0,8 %   (les bras dessinent pareil)
+
+Paire 2 (17 releves) :
+    cadence            2,1 ->     2,3 fps    +9,5 %   (11/17 en hausse)
+    image            478,1 ->   440,4 ms     -7,9 %   p ~= 1,000
+    preparation      232,9 ->   233,1 ms     +0,1 %   p ~= 0,104
+    recopie          128,7 ->   106,8 ms    -17,0 %   p ~= 0,065
+    cartes           130,7 ->    88,4 ms    -32,4 %
+
+POOLEE sur 34 releves apparies :
+    CADENCE            1,95 ->    2,25 fps   +15,4 %   22/34 en hausse, p ~= 0,121
+    image            511,2 ->   444,1 ms     -13,1 %   p ~= 0,303
+    preparation      268,8 ->   234,8 ms     -12,6 %   p ~= 0,003
+    textures          75,3 ->    62,6 ms     -16,9 %   p ~= 0,012
+    copies           140,7 ->   124,1 ms     -11,8 %   p ~= 0,049
+    recopie          127,3 ->   110,3 ms     -13,3 %   p ~= 0,057
+    cartes           100,0 ->    93,2 ms      -6,8 %
+    dessins         3556,5 ->  3568,0        +0,3 %
+
+Et sans appariement, sur toutes les lectures de chaque bras (Mann-Whitney) :
+    ms/frame    35 lectures, mediane 509,50 -> 40 lectures, mediane 448,65  ( -11,9 %)  z = 2,36  p ~= 0,0091
+    fps            35 lectures, mediane 2,00 -> 40 lectures, mediane 2,20   ( +10,0 %)  z = 2,27  p ~= 0,0116
+    preparation  35 lectures, mediane 268,80 -> 40 lectures, mediane 238,35 ( -11,3 %)  z = 2,21  p ~= 0,0136
+
+Donc : sur la moyenne reelle de mon moteur, la porte donne +15,4 % de cadence avec ses
+postes de mecanisme derriere elle (preparation, textures, copies toutes significatives),
+et sur ma queue d'images longues elle donne -2,6 %.
+
+3. LES DEUX METRIQUES NE DISENT PAS LA MEME CHOSE, ET JE NE SAIS PAS ENCORE POURQUOI
+-------------------------------------------------------------------------------------
+Trois explications possibles, et je ne les ai pas separees :
+
+  a) La porte touche surtout mes images moyennes, pas mes images longues. C'est coherent
+     avec ce que dit la correlation : la taille de mon present n'explique pas la duree de
+     MES IMAGES LONGUES (r = +0,11 a +0,29) ; rien ne dit qu'elle n'explique pas mes
+     images ordinaires.
+  b) Les medianes ne sont pas les memes populations : 868 ms (longues) contre 511 ms
+     (cadence). Une porte qui raccourcit le milieu de la distribution sans toucher la
+     queue baisse la moyenne sans baisser la mediane des longues.
+  c) Une partie de l'ecart est du hasard de phase : mes bras ne sont pas au meme instant
+     du meme voyage. Mon controle A/A du 1er decembre (meme binaire, meme graine, meme
+     cache) a deja rendu 7 862 dessins contre 3 845 a l'ecart 5. Si deux bras identiques
+     peuvent autant diverger, un « +15 % » apparie par dessins n'est pas une preuve.
+
+La (c) est la seule que je peux trancher sans coder, et c'est ce qui reste a faire : une
+paire A/A jouee exactement comme les miennes, puis passee dans cadence-paire.py. Ce
+qu'elle rendra d'ecart est le plancher de faux positif de MA cadence. Tant que je ne l'ai
+pas, je ne livre rien la-dessus.
+
+4. CE QUE LE VERDICT LONGUES-IMAGES GARDE
+-----------------------------------------
+Mon plancher est de 10 % sur l'image. Je rends -2,6 % avec p ~= 0,091, et les deux
+paires ne sont pas d'accord entre elles (-1,4 % puis -4,8 %). Le mecanisme, lui, est
+bien reel : -8,6 % a -14,8 % sur mon compteur de mecanisme avec p ~= 0,000. Donc la
+porte fait ce qu'elle promet, et l'image ne suit pas.
+
+Mieux : l'attente ne disparait pas, elle change de place. Pendant que « lignes et
+reglage » perd 48 ms, « attente-carte » en gagne 12 et « remappage-appels » 60. C'est
+la sixieme fois que je le vois, apres le diviseur de rendu (carte -62,1 % -> image
+-3,4 %), la copie de pages (-23,2 % -> +0,1 %), le prix de ma sonde (+60,7 ms de
+fenetre -> +5,5 % d'image), l'etalement des rafraichissements, le dedoublonnage des
+vidanges, et mon regroupage de scatter refuse avant mesure.
+
+5. CE QUE LA MARCHE A APPRIS, EN PLUS DU VERDICT
+------------------------------------------------
+J'ai correlationne chaque poste contre la duree de l'image, d'une image a l'autre dans
+la MEME course (anatomy-r88.py, plancher 2 000 dessins) :
+
+    sans-1 (81 images, ecart-type 218 ms)     avec-1 (91 images, ecart-type 217 ms)
+      r = +0,59  carte-inactive                 r = +0,53  defauts (pages)
+      r = +0,53  remappage                      r = +0,46  carte-inactive
+      r = +0,47  defauts (pages)                 r = +0,46  remappage
+      r = +0,36  derriere-nous                  r = +0,38  derriere-nous
+      r = +0,34  disque                         r = +0,35  disque
+      r = +0,11  present                        r = +0,29  present
+      r = +0,05  preparation                    r = +0,21  preparation
+      r = +0,01  appels-soumission              r = +0,15  appels-soumission
+
+La taille de mon appel de present n'explique donc PAS la duree de mon image
+(r = +0,11 a +0,29) meme quand il en represente 65 %. Ce qui la suit est ce qui
+dort pendant elle : le temps ou la carte n'a rien dans le ventre (515 ms medians sur
+868 ms d'image), et mes defauts de page. Autrement dit mon image n'est pas bornee par
+la quantite de travail que j'abats, mais par le moment ou le travail d'apres est
+produit.
+
+Le meme calcul sur les deux bras laisse une masse que je ne nomme toujours pas :
+    image 884 ms = present 580 + fils hors present 279 dont CPU du fil 0 a 16
+Soit ~280 ms par image ou mon fil de rendu n'est ni en train de tourner, ni dans un
+appel que je chronometre. C'est la prochaine cible, et elle est nommable : mon moteur
+contient un profileur d'echantillonnage (GTA6_PROFILE) qui rend, par role de fil, la
+liste des fonctions d'attente.
+
+6. DECISION
+-----------
+GTA6_WAIT_FORCE reste a son defaut (actif), mais le verdict n'est plus « refuse » :
+il est « NON JOUE ». Sur mes images longues la porte ne descend pas sous mon plancher
+(-2,6 %, p ~= 0,091) ; sur la moyenne rendue par mon moteur elle donne +15,4 % de
+cadence, et ses postes de mecanisme suivent (preparation p ~= 0,003, textures
+p ~= 0,012, copies p ~= 0,049) a dessins egaux (+0,3 %). Deux lectures serieuses, deux
+reponses. Ce qui les separe est le faux positif de ma methode, et je ne le connais pas.
+
+Ce qui doit tomber avant toute livraison :
+  1. une paire A/A (deux bras identiques, meme binaire, meme graine, meme base de cache)
+     passee dans cadence-paire.py : ce qu'elle rend comme « gain » est mon plancher de
+     mensonge ; si c'est ~15 %, ma cadence ne prouve rien ; si c'est ~2-3 %, le +15,4 %
+     tient ;
+  2. la porte visuelle : mes quatre bras n'ont pas leurs captures au meme instant scripte,
+     donc aucune parite de pixels n'est etablie (3 captures presque noires sur 12 dans
+     chaque bras, aucun doublon d'empreinte entre les bras) ;
+  3. une confirmation sur le binaire LIVRE, pas sur le binaire de diagnostic joue ici.
+
+Le code et la porte sont conserves, les mesures sont dans les dossiers de course.
+
+7. REGLE QUE J'EN TIRE
+----------------------
+Un poste qui represente 65 % de mon image et ne correle pas avec elle n'est pas une
+cible : c'est l'endroit ou le fil attend, pas la raison de l'attente. Avant de couper
+un poste, je demande desormais s'il correle avec la duree d'image dans une MEME course,
+et je ne joue une paire que sur les postes qui correle. C'est moins cher qu'une
+marche de 300 s par paire et cela aurait epargne cinq des six refus de cette nuit.
+
+Deuxieme regle, nee du desaccord de cette marche : **je ne rends plus un verdict sur une
+seule de mes deux mesures de temps.** « long frame » = mes images lentes ; « N fps,
+M ms/frame » = ma moyenne reelle, celle qu'on me demande. Une porte peut gagner 15 % de
+moyenne sans bouger ma queue, et j'ai ecrit « refusee » sur la seule queue. Desormais :
+toute paire est passee dans apparie-longues.py ET dans cadence-paire.py, les deux chiffres
+sont cites, et ils doivent etre explains avant un mot comme « livree » ou « refusee ».
+
+Troisieme regle : **mon indicateur de cadence n'a pas encore de controle A/A.** Un test
+apparie sur une scene qui n'est pas reproductible a l'octet pres n'a pas de plancher de
+bruit connu. Je le joue avant de citer un gain de cadence comme une amelioration.

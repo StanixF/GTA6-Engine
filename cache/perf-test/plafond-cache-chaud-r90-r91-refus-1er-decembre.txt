@@ -1,0 +1,107 @@
+Marche r90 et r91 — le plafond d'un cache de programmes chaud : juge, pas lever
+Poste : 1er decembre 2026, 13:01 (r90) et 13:15 (r91)
+Binaire : 1f522cc640f6edd3 (GTA6.exe diagnostique, 11 168 256 octets), le meme partout
+Courses : 20261201-125102-profil-r89-present (depart a moitie rempli)
+          20261201-130119-cache-chaude-r90  (rejoue sur le dossier fini par r89)
+          20261201-131558-cache-pleine-r91  (rejoue sur le dossier fini par r90)
+
+1. L'IDEEDEROPANTE
+   Le profileur de r89 montrait six fils de programmes a 331,0 ms de processeur par
+   image (56 % de leur temps), avec nvgpucomp64.dll (le compileur du pilote) en tete
+   de leurs lignes chaudes et de vraies ecritures dans mon dossier de cache
+   (NtFlushBuffersFile 15,21 ms, NtCreateFile 6,53 ms, NtWriteFile 3,63 ms par image
+   dans ce role — des temps, pas un volume : je n'ai chiffre aucun octet). Le journal
+   de r89 disait
+   « hits=0 misses=375 » et le dossier passait de 2 293 a 4 237 pieces PENDANT la
+   course. D'ou la question : si je rejoue la meme course sur un dossier deja rempli,
+   les fils se taisent-ils et l'image baisse-t-elle ?
+
+2. CE QUE LES FAITS ONT RENDU
+   Dossier de cache en fin de course :
+     r89 : +1 944 pieces (531 -> 719 Mo)   — mon traducteur travaillait encore
+     r90 : +  423 pieces                   — la moitie du travail etait deja la
+     r91 : +   24 pieces                   — le cache est sature, il ne reste rien a traduire
+
+   Temps de processeur des six fils de programmes, par image presentee :
+     r89 : 331,0 ms (attente 97,7 ms, 16 %)
+     r90 : 246,2 ms (attente 170,1 ms, 35 %)
+     r91 : 235,9 ms (attente 287,7 ms, 48 %)
+
+   Temps propre de MON code dans ces fils (module = mon executable) :
+     r89 : 211,24 ms    r90 : 22,35 ms    r91 : 4,40 ms
+   Temps propre du pilote NVIDIA :
+     r89 : 191,40 ms    r90 : 266,29 ms   r91 : 269,14 ms
+
+   Image (le profileur, meme binaire, 500 releves par seconde) :
+     r89 : 1 736 images en 172,0 s = 99,1 ms
+     r90 : 2 184 images en 178,9 s = 81,9 ms
+     r91 : 1 789 images en 177,8 s = 99,4 ms
+   Titre de la fenetre (ma seule lecture de cadence pour r90 et r91, le journal
+   etant vide a cause des deux pieges du paragraphe 5) :
+     r89 : "Americas | VIctory 2 fps 438,5 ms/frame 3170 draws/frame"
+     r90 : "Americas | VIctory 2 fps 440,3 ms/frame 3947 draws/frame"
+     r91 : "Americas | VIctory 1 fps 686,7 ms/frame 1748 draws/frame"
+   Les trois cours portent le meme sceneId (profil-r89-present-20261201-125058), la
+   meme save, 235 s demandes, cacheMode warm. Captures : r89 trois (70/120/170 s),
+   r90 deux dont une de 15 Kio (écran noir a 120 s), r91 trois dont une de 15 Kio
+   (70 s). Donc les trois sont entres en jeu, mais pas au meme instant.
+
+3. CE QUE CELA VEUT DIRE
+   - L'idee tenait mecaniquement : mon traducteur console->DXIL tombe de 211 ms a
+     4,4 ms par image quand le dossier est plein. La porte de cache fonctionne.
+   - Le refus ne repose PAS sur la comparaison des trois images, et c'est important :
+     je l'avais d'abord written comme « l'ecart de r90 venait de la scene, 3 947
+     dessins contre 3 170 ». C'etait FAUX dans les deux sens. D'abord j'avais
+     interchange r89 et r90 (r89 = 3 170, r90 = 3 947). Ensuite la direction meme ne
+     tient pas : r90 rendait PLUS de dessins que r89 et se mesurait PLUS court au
+     profileur, tandis que r91 en rendait le MOINS (1 748) et se mesurait le plus
+     long au profileur (99,4 ms) comme au titre (686,7 ms). Mes deux indicateurs se
+     contredisent, et aucun des deux cours n'a passe ma propre porte de cadence
+     (fpsCount = 0, firstQualifiedSecond = null). Il n'y a donc pas de paire ici.
+   - Ce qui tient sans paire, c'est l'arithmetique : a cache sature, MON temps propre
+     dans les six fils est de 4,40 ms cumule sur six fils, soit moins de 0,74 ms
+     d'un coeur par image. Une masse de 0,74 ms ne peut pas borner une image de
+     99,4 ms (presentations) ni de 686,7 ms (titre). Le traducteur n'est pas le
+     maillon qui manque, quel que soit le desaccord entre mes deux horloges.
+   - Mes six fils ne sont pas pour autant inoffensifs : 269 ms par image dans
+     nvgpucomp64/nvwgf2umx (le pilote), 183,85 ms par image ou ils n'ont rien a faire
+     (attente dans pipeline::make::next), et ma bibliotheque de pipelines repond
+     « made=3, loaded=1 630 » pendant que le pilote compile encore. Je ne sais pas
+     pourquoi le pilote recompile ce que ma bibliotheque sait rendre : c'est la
+     question ouverte, pas une reponse.
+   - Les verrous ont une mesure : 30,54 ms (SRW LoadComputePipeline) + 27,19 ms
+     (SRW dans stream_pipeline) + 20,14 ms (MON verrou dans library::same_name) +
+     15,73 ms (MON verrou dans stream_pipeline) = ~94 ms par image de wait de
+     verrou sur six fils. Reel, mais rapporte a une image de 99 ms ou les fils sont
+     deja a 40 % de processeur : ce n'est pas le maillon qui manque.
+   - « hits=0 » (r89) ne prouvait rien : ce compteur ne vit que dans le chemin
+     shader_cache::host_shader (pipeline.rs:308). Le gros des traductions passe par
+     warm() (d3d12x.rs:43), qui ne touche ni HITS ni MISSES. Le compteur que je
+     croyais accuse n'est pas sur le chemin accuse.
+
+4. DECISION
+   Le plafond d'un cache chaud est JUGE et refuse comme levier de cadence, sur
+   l'arithmetique et non sur une paire : a cache sature, mon traducteur est deja a
+   4,40 ms cumules sur six fils par image, et cette masse ne peut rien controler a
+   l'echelle de mes images. Rien n'est change dans le code. Le cache reste allume (il
+   rend la premiere minute moins chere).
+   15 fps (<= 67 ms l'image) : toujours hors de portee, aucun cadre mesure a <= 67 ms.
+
+5. QUATRE PIEGES NOMMES
+   - r90 a ete lance par « powershell -File ... -CaptureAt @(70, 170) » : le tableau
+     partait en trois jetons et 170 atterrissait sur -LogFilter, donc GTA6_LOG=170,
+     donc stderr.log vide, donc 0 ligne de cadence et porte refusee. Le harnais est
+     desormais appele en session avec un splat (@harnais) : les tableaux restent des
+     tableaux.
+   - r91 a pose GTA6_LOG=2 : 0 ligne de cadence aussi. La valeur qui rend des lignes
+     de cadence dans ce build est le defaut du harnais (« info », 40 lignes dans
+     r89). Il ne faut plus ecraser -LogFilter/-Variables pour le log.
+   - Le script de r90 a ete edite PENDANT sa course. Ne pas reproduire : une mesure
+     en cours se fige, ses chiffres se lisent apres.
+   - Ma premiere version de cette fiche expliquait l'ecart de r90 par la scene avec
+     trois chiffres de dessins intervertis et une direction fausse. Regle posee ici :
+     avant d'expliquer un ecart entre deux cours, lire le champ « window » des DEUX
+     summary.json (c'est la seule lecture de cadence qui survive quand le journal est
+     vide) et verifier dans quel sens il va. Un ecart qui s'explique par la scene
+     suppose que la scene a rendu le travail PLUS leger — si les dessins montent en
+     meme temps que la vitesse mesuree, l'explication tombe.
