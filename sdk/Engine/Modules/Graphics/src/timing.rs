@@ -27,6 +27,8 @@ pub(crate) enum FenceWait {
     /// The card-clock helper used only to attribute idle time.
     CardClock,
     /// A diagnostic verification that deliberately waits for one submission.
+    /// Only a `#[cfg(feature = "diagnostics")]` wait site constructs it.
+    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
     Verification,
 }
 
@@ -80,6 +82,8 @@ pub(crate) fn fence<R>(kind: FenceWait, wait: impl FnOnce() -> R) -> R {
 #[derive(Clone, Copy)]
 pub(crate) enum Readback {
     Runtime,
+    /// Only the diagnostic capture and stamp sites construct it.
+    #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
     Probe,
 }
 

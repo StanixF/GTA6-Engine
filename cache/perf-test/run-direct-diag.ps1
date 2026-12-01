@@ -592,6 +592,7 @@ $summary = [ordered]@{
     profile = [bool]$Profile
     requestedSeconds = $Seconds
     gameplayCheck = [ordered]@{
+        required = [bool]($RequireGameplayAfter -gt 0)
         requireAfterSeconds = $RequireGameplayAfter
         minimumDraws = $MinimumDraws
         firstQualifiedSecond = $firstGameplaySecond
