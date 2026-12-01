@@ -1,7 +1,7 @@
 {
     "schemaVersion":  1,
     "configuration":  "release",
-    "createdUtc":  "2026-12-01T09:39:39.6254970Z",
+    "createdUtc":  "2026-12-01T10:21:58.9785733Z",
     "runtime":  "GTA VI engine and native runtime",
     "icon":  {
                  "schemaVersion":  1,
@@ -29,7 +29,7 @@
                       {
                           "path":  "GTA6.exe",
                           "bytes":  8685056,
-                          "sha256":  "6ec7144105723c3201da02c18b9479a04efed861c3826314fbb8414bcfc4a9c6",
+                          "sha256":  "8f0b20bd2f5bafd2263d895e9b536025570501c210ca1bd153425da5333d7efb",
                           "peMachine":  "0x8664"
                       },
                       {
@@ -116,7 +116,7 @@
                       "engine.manifest":  "f95c5677c44944db730f77c4bc79432c10a67e0dd416ef7262730a6e4f90e81e",
                       "native.manifest":  "d59f16bed9a8167681a69a4930f6457b0de3287225e459d2c249654280ff2215",
                       "native.launcher":  "6c63412e4def024a59fd3fe97d4b584a63b81014358520e453c4c79ca0b219b9",
-                      "engine.entry":  "8b5acc6fcce555a47a07cc5264972a6319c4e4d032d392ed623caa6c20f33edd",
+                      "engine.entry":  "4e81c698b70fba0ee362eeb534719fbb55b86f1053d4f70231c6de67d2fa18d2",
                       "engine.exit":  "702e642ed3974942398b122529e0502268c4b13f922e1b4e01b5ace1d553c9de",
                       "engine.kernel-exit":  "10bb92e7f5f03f79767ac82749e302c599fc4511ffe59e996e92f4ae1d55c899",
                       "engine.thread-cleanup":  "20a1f9f0dfad40fc42ec816d0997e1ba3ee5afe9b1a7adb18f0268b94d600fbc",

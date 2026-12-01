@@ -1,0 +1,36 @@
+ANATOMIE DE MES IMAGES LONGUES sur le binaire livre (celui que le fondateur joue).
+Marche r83, 1er decembre 2026, 11:50. Colonnes lues dans les lignes « long frame » de
+mon journal framelog ; ces lignes ne sont pas reservees au build de diagnostic.
+
+20261201-104809-livre-r81b-sans          158 images longues
+20261201-105239-livre-r81b-avec          133 images longues
+20261201-105816-livre-r81c-sans          136 images longues
+20261201-110239-livre-r81c-avec          118 images longues
+
+TOTAL : 545 images longues sur 4 dossiers
+poste                         mediane  1er quart   3e quart        max
+image                           788.0      603.5      962.0     3145.0
+present                         405.1        0.0      588.4     2139.9
+lignes-et-reglage               395.2        0.0      579.4     2112.2
+soumission-travail              693.1      205.1      939.8     2824.4
+preparation                     393.0      127.7      550.0     1822.5
+attente-carte                    85.7        0.0      177.5     1462.3
+carte-inactive                  435.9      271.9      610.5     3906.3
+rafraich-textures                97.6       37.4      143.1      233.5
+remappage-appels                819.0      393.0     1490.0    54860.0
+remappage-ms                    504.9      249.8      715.5     2136.7
+remappage-attente-lecteurs        0.0        0.0        0.1       16.3
+lectures-disque                 315.0       71.5      651.0     3306.0
+octets-disque-MB                 24.9        5.1       58.2      373.8
+temps-ouvriers-disque           570.5       72.0     2107.9    22316.6
+fautes-de-page                61643.0    26048.5   117311.0  1523649.0
+fautes-garde                    601.0      382.5      915.0     1535.0
+dessins                        2532.0      223.0     5191.5    11570.0
+
+Le remappage represente 68.4 % de mon image longue (mediane des ratios ; quartiles 37.6 et 88.6).
+Appels de remappage : mediane 819 par image longue (1er quart 393, 3e quart 1490, max 54860).
+A la mediane des deux colonnes : 0.62 ms l'appel.
+Attente des lecteurs dans ce verrou : mediane 0.0 ms -- le temps n'est pas la concurrence, c'est le remappage lui-meme.
+Fautes de page : mediane 61643 par image longue (max 1523649).
+Disque : mediane 24.9 Mio par image longue, 570 ms de temps d'ouvrier (lectures paralleles, pas du temps mural).
+Carte inactive : mediane 436 ms pendant des images de 788 ms.

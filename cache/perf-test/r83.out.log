@@ -1,0 +1,20 @@
+=== r83 commence 20261201-111319
+=== fmt start 2026-12-01T11:13:19.9715591+01:00
+=== fmt exit 0 end 2026-12-01T11:13:22.2449819+01:00
+=== clippy-workspace start 2026-12-01T11:13:22.2509827+01:00
+=== clippy-workspace exit 0 end 2026-12-01T11:13:22.6346692+01:00
+=== clippy-workspace-diag start 2026-12-01T11:13:22.6346692+01:00
+=== clippy-workspace-diag exit 0 end 2026-12-01T11:13:22.9245378+01:00
+=== clippy-graphics-diag start 2026-12-01T11:13:22.9275418+01:00
+=== clippy-graphics-diag exit 0 end 2026-12-01T11:13:27.7287912+01:00
+=== test-workspace start 2026-12-01T11:13:27.7297902+01:00
+=== test-workspace exit 0 end 2026-12-01T11:16:28.7576208+01:00
+=== test-graphics-diag start 2026-12-01T11:16:28.7596219+01:00
+=== test-graphics-diag exit 0 end 2026-12-01T11:20:04.1503467+01:00
+portes vertes et marquees : 6/6
+=== build-release start 2026-12-01T11:20:04.1686151+01:00
+=== build-release exit 0 end 2026-12-01T11:21:59.3164290+01:00
+livre 8f0b20bd2f5bafd2 8685056 octets (predicesseur 6ec7144105723c32 conserve 8685056 octets)
+VERIFICATION MANUELLE 1er decembre 11:42 : ma chaine n'a pas ecrit sa ligne "livre" (elle s'est arretee juste apres le marqueur build-release exit 0, journal de 956 octets). Je la recalcule donc sur pieces :
+racine == emballe : 8f0b20bd2f5bafd2 contre 8f0b20bd2f5bafd2 (identiques : True) ; manifeste de la racine copie a Tue Dec  1 11:21:59 2026 ; 6/6 marqueurs de portes ; 745/0/15 et 291/0/8 relus dans r83-steps.log avec gate-summary.py.
+arbre mesure : Main/src/main.rs 11:09:10 et Modules/Graphics/src/host.rs 11:09:19 (revert GTA6_FLUSH_OVERLAP=0). Le binaire joue ne change pas de comportement par rapport au bras "sans" de mes paires r81b et r81c.

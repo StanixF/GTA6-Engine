@@ -1,0 +1,16 @@
+Mes trois fenetres de soumission sont-elles une partition de mon image ?
+Marche r83, 1er decembre 11:35 - 69 lignes tenues (>= 2 000 dessins) des quatre dossiers livres r81b et r81c.
+
+20261201-104809-livre-r81b-sans        13 lignes tenues,  7 ou prep+carte+retour depasse l'image
+20261201-105239-livre-r81b-avec        18 lignes tenues, 10 ou prep+carte+retour depasse l'image
+20261201-105816-livre-r81c-sans        20 lignes tenues,  9 ou prep+carte+retour depasse l'image
+20261201-110239-livre-r81c-avec        18 lignes tenues,  5 ou prep+carte+retour depasse l'image
+
+TOTAL : 69 lignes, 31 (44.9 %) ou la somme des trois fenetres depasse l'image
+image - preparation - carte - retour : mediane 22.3 | 1er quart -40.5 | 3e quart 111.0 | negatif 44.9 % | min -107.9 max 2109.1
+image - preparation - carte          : mediane 132.5 | 1er quart 87.9 | 3e quart 234.0 | negatif 0.0 % | min 30.3 max 2192.2
+
+Lecture : mes fenetres se chevauchent (la recopie tourne pendant la preparation d'une autre image,
+reglages GTA6_ASYNC_SUBMIT / GTA6_ASYNC_PRESENT / GTA6_BACK_OWN_VIEW). Seule la soustraction sans
+la recopie reste toujours positive : la masse hors preparation et hors carte vaut donc 132.5 ms par image
+(quartiles 87.9 et 234.0). C'est ma cible nommee, pas un residu a citer comme un temps libre.

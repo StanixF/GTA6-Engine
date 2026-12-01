@@ -254,19 +254,22 @@ fn apply_play_defaults() {
         ("GTA6_TEX_TURN", "1"),
         // A title copy used to bring every pending refresh of its submission up
         // to date, which is where ~2,7 us of each of its ~14 200 copies went
-        // (the anatomy of 29/11). Now only the refreshes whose range the copy
-        // writes into are flushed and the rest share one later write-watch ask.
-        // Paired 300 s measurement (1/12, r80: one diagnostics binary, same
-        // fingerprint, same cache, only this name changing): median frame
-        // 557,20 -> 452,50 ms (-18,8 %), and 187,0 -> 137,2 ms per 1 000 draws
-        // once the +10,7 % draw difference between the arms is taken out;
-        // preparation 286,90 -> 208,90 ms (-27,2 %), copies 158,20 -> 96,60 ms
-        // (-38,9 %), page faults 35 865 -> 29 674 (-17,3 %), with watch asks
-        // flat (-5,1 %), so the gain is work avoided rather than a lighter
-        // scene. No pixel is at stake: a refresh of a range the copy does not
-        // touch cannot read different bytes because of it.
-        // GTA6_FLUSH_OVERLAP=0 puts the whole-submission flush back.
-        ("GTA6_FLUSH_OVERLAP", "1"),
+        // (the anatomy of 29/11). With GTA6_FLUSH_OVERLAP=1 only the refreshes
+        // whose range the copy writes into are flushed and the rest share one
+        // later write-watch ask, so no pixel is at stake: a refresh of a range
+        // the copy does not touch cannot read different bytes because of it.
+        // The work it avoids is real — two paired 300 s runs on the delivered
+        // binary (1/12, r81b + r81c, same file, same fingerprint, same cache,
+        // 36 draw-matched cases) put copies at -23,2 % (p < 0,001), preparation
+        // -5,9 %, texture hashing -15,4 %, waiting on the GPU -8,1 %, copying
+        // back -9,5 %. The frame did not follow: 485,15 -> 485,80 ms, +0,1 %,
+        // 19 cases down out of 36, p ~ 0,88. My diagnostics pair (r80) had said
+        // -20,0 % (p ~ 0,015), and that is what I shipped on — so on the build
+        // the founder plays, my preparation was not the binding constraint.
+        // Kept off by default until a frame gain is measured on a delivered
+        // binary; =1 still turns it on for an isolated run, and a future lever
+        // that buys GPU time may want this CPU headroom.
+        ("GTA6_FLUSH_OVERLAP", "0"),
         ("GTA6_SHADER_OPT", "0"),
         ("GTA6_TEXTURE_ROOM_PERCENT", "94"),
         ("GTA6_LATE_WAIT", "3"),
