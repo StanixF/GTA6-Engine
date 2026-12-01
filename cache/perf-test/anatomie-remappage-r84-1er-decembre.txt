@@ -6,7 +6,8 @@ variable que la sonde : c'est une ouverture d'anatomie, pas une comparaison.
 Lecteur : cache/perf-test/xmem-meter-read.py.
 
 =====================================================================
-1. D'ABORD LE PRIX DE LA SONDE — je le mesure, sinon tout le reste est faux
+1. LE PRIX DE LA SONDE — CORRIGE LE 1ER DECEMBRE APRES-MIDI : CE TABLEAU
+   N'EST PAS UNE PAIRE, JE L'AI JOUE SUR DEUX BINAIRES DIFFERENTS
 =====================================================================
  meme binaire, meme graine de sauvegarde, meme cache, 300 s :
                               sans sonde (r81c-sans)   avec sonde (r84)
@@ -14,7 +15,18 @@ Lecteur : cache/perf-test/xmem-meter-read.py.
  mediane des images tenues (>= 2 000)     491,6 ms          592,1 ms   (+20,4 %)
  mediane d'une image longue               786,5 ms          935,5 ms   (+18,9 %)
  remappage dans l'image longue            403,5 ms          490,2 ms   (+21,5 %)
-Donc : mes valeurs ABSOLUES avec sonde sont gonflees d'environ un cinquieme, parce que
+
+ ERRURE RELEVEE EN RELISANT LES summaries.json (champ engineSha256) :
+   r81c-sans jouait 6ec71441... (le livre de r81, 8 685 056 octets d'alors)
+   r84        jouait 8f0b20bd... (le livre de r83, meme taille)
+ Ce ne sont pas les memes executables : mon bras « sans » date d'avant mon dernier
+ regroupement. Le confondant est borne — mon regroupement vaut +0,1 % d'image, p ~ 0,88,
+ mesure a la marche r82 — donc +13,6 % reste probablement la bonne ordre de grandeur, mais
+ ce n'est pas une paire au sens de ma regle (meme image, meme environnement, meme binaire).
+ La regle « ne jamais comparer deux binaires » est entree dans README section 7 a cause de
+ cette ligne-ci. Le prix de la sonde est a rendre par la marche r86 : UN SEUL binaire, une
+ seule copie partagee par les deux bras, la variable seule changee.
+Donc, avec la reserve du cadre 1 : mes valeurs ABSOLUES avec sonde sont gonflees d'environ un cinquieme, parce que
 chaque appel parcourt page par page ce que la sonde veut connaitre. Ce qui reste valide,
 c'est la REPARTITION (quelles parts, quels appels) et les DENOMBREMENTS. Les chiffres de
 temps que je cite comme reels viennent du paragraphe 5, sans sonde.
@@ -110,3 +122,35 @@ dit pas si MON IMAGE attend : un lecteur bloque, lui, n'etait compte nulle part.
    compteurs de LECTEURS (ReadWaits, ReadStalls, ReadWaitUs, ReadTurned) poses sur
    title_memory_reading et title_memory_reading_now, livres avec les six portes, joues 300 s
    sans sonde sur le binaire livre.
+=====================================================================
+7. REPONSE DE LA MARCHE r85 (1er decembre, apres-midi) : ces 61 % ne sont
+   PAS une attente — mes lecteurs ne bloquent jamais
+=====================================================================
+Binaire livre f7d02d95d051a998 (8 687 104 octets), course de 300 s SANS sonde, 133 images
+longues. Dossier 20261201-115241-lecteurs-du-verrou-r85. Lecteur : longues-images.py.
+
+ remappage               mediane 458,6 ms = 60,5 % de l'image longue (quartiles 31,0 / 77,7)
+ appels                  mediane 993 par image (0,46 ms l'appel aux medianes)
+ attente des ecrivains   mediane 0,0 ms
+ attente de MES LECTEURS mediane 0,0 ms (quartiles 0,0 / 0,0) — 0 lecture bloquee sur 0
+ lectures renvoyees      mediane 1 259 par image longue (quartiles 483 / 1 962)
+
+Donc : la clause de lecture du verrou ne tient PERSONNE. Les lecteurs de la zone remallee
+sont tries sans attendre (GTA6_TEXTURE_NO_WAIT=1 est le defaut depuis la marche r81 : un
+lecteur qui trouve le verrou pris est renvoye et reprend plus tard, il ne dort pas). Le
+temps de remappage que je compte est donc le TRAVAIL du fil qui l'appelle, pas un temps
+pendu par mon image. C'est exactement la forme du regroupement refuse a la marche r83 :
+30 ms de travail evite, 0 ms d'image gagnee.
+
+Ce que cela NE prouve pas : que ce travail est gratuit. Si le fil qui remappe est un de mes
+filiteurs de textures ou mon fil de rendu, son travail borne l'image par un autre chemin
+( preparation 404,7 ms, carte inactive 409,1 ms sur 816 ms d'image). La marche r86 tranche
+en ajoutant du travail dans ces fenetres avec la sonde existante, sur UN SEUL binaire :
+si l'image monte avec, le travail compte ; si l'image ne bouge pas, il ne compte pas.
+
+Trouve au passage, dans le journal de la course : le TITRE s'arrete lui-meme vers 244 s
+(BacktraceBreakpad:XSystemGetConsoleId, upload vers submit.backtrace.io bloque par mon mur
+reseau). Ce n'est pas ma course qui coupe, ni mon harness : mes memes lignes breakpad etaient
+dans r81b, r81c et r84. Ma porte de capture « 3 captures exactes » echoue donc a chaque fois,
+et mon harness lance une exception qui traversait mon appel : la marche r85 l'encadre desormais
+en try/catch pour que ses marqueurs survivent.
