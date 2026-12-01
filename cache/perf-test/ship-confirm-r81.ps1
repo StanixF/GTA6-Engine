@@ -28,7 +28,11 @@ Set-Content -LiteralPath $log -Value "=== r81 commence $stamp"
 
 function Step($name, $body) {
     Add-Content -LiteralPath $log -Value "=== $name start $(Get-Date -Format o)"
-    & $body *>> $log
+    try {
+        & $body *>> $log
+    } catch {
+        Add-Content -LiteralPath $log -Value "$name : exception ($($_.Exception.Message.Split([char]10)[0]))"
+    }
     Add-Content -LiteralPath $log -Value "=== $name exit $LASTEXITCODE end $(Get-Date -Format o)"
     if ($LASTEXITCODE -ne 0) { $script:fails += $name }
 }
@@ -51,7 +55,12 @@ if ($fails.Count -gt 0) {
 }
 
 Step 'build-release' {
-    & (Join-Path $root 'sdk\Tools\Build\build-for-install.ps1') -Configuration release
+    # Le script d'emballage se joue dans son propre procede : dans le mien, son
+    # ErrorActionPreference = Stop transforme chaque ligne stderr de cargo en
+    # erreur terminante et tue la chaine (constate 1er decembre a 10:34, apres
+    # des portes vertes). Separe, il se comporte comme ma construction de
+    # diagnostic.
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'sdk\Tools\Build\build-for-install.ps1') -Configuration release
 }
 if ($fails.Count -gt 0) { Add-Content -LiteralPath $log -Value 'BUILD-FAILED - rien n est livre'; exit 1 }
 

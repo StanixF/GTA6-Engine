@@ -1,0 +1,57 @@
+=== r81b commence 20261201-104804
+livre : 6ec7144105723c32 (8685056 octets)
+sans : lance (GTA6_FLUSH_OVERLAP=0) 6ec7144105723c32 2026-12-01T10:48:07.3591846+01:00
+sans : jete en fin de course (GTA6 exited at  before the requested duration)
+avec : lance () 6ec7144105723c32 2026-12-01T10:52:38.0742585+01:00
+avec : jete en fin de course (GTA6 exited at  before the requested duration)
+sans : D:\Grand Theft Auto VI\cache\perf-test\20261201-104809-livre-r81b-sans
+avec : D:\Grand Theft Auto VI\cache\perf-test\20261201-105239-livre-r81b-avec
+sans : lignes tenues 13
+avec : lignes tenues 18
+=== jugement 2026-12-01T10:56:56.9325915+01:00
+
+=== 20261201-104809-livre-r81b-sans
+  13 ligne(s) pour budget :
+                       fps : 1.70
+                  image ms : 585.80
+            preparation ms : 317.10
+                 copies ms : 143.80
+                 copies MB : 191.20
+               textures ms : 88.70
+               textures MB : 147.80
+                  carte ms : 53.30
+                 retour ms : 130.40
+                 retour MB : 83.60
+             dessins/image : 3 114.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== 20261201-105239-livre-r81b-avec
+  18 ligne(s) pour budget :
+                       fps : 2.05
+                  image ms : 492.35
+            preparation ms : 245.25
+                 copies ms : 110.20
+                 copies MB : 159.85
+               textures ms : 62.40
+               textures MB : 103.75
+                  carte ms : 91.85
+                 retour ms : 123.70
+                 retour MB : 83.50
+             dessins/image : 2 771.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== ecart (deuxieme moins premier)
+                      budget.fps : 1.70 -> 2.05  (+20.6 %)
+                 budget.image ms : 585.80 -> 492.35  (-16.0 %)
+           budget.preparation ms : 317.10 -> 245.25  (-22.7 %)
+                budget.copies ms : 143.80 -> 110.20  (-23.4 %)
+                budget.copies MB : 191.20 -> 159.85  (-16.4 %)
+              budget.textures ms : 88.70 -> 62.40  (-29.7 %)
+              budget.textures MB : 147.80 -> 103.75  (-29.8 %)
+                 budget.carte ms : 53.30 -> 91.85  (+72.3 %)
+                budget.retour ms : 130.40 -> 123.70  (-5.1 %)
+                budget.retour MB : 83.60 -> 83.50  (-0.1 %)
+            budget.dessins/image : 3 114.00 -> 2 771.00  (-11.0 %)
+=== r81b done 2026-12-01T10:56:57.3281922+01:00
