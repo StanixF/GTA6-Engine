@@ -1,0 +1,116 @@
+=== r78 commence 20261201-094002 (seconds 300, livre ca208fdb9da87f62)
+sans-lto : cargo build commence 2026-12-01T09:40:02.1497230+01:00
+MARQUEUR ARRETE :    Compiling windows-link v0.2.1
+=== r78 commence 20261201-094051 (seconds 300, livre ca208fdb9da87f62)
+sans-lto : cargo build commence 2026-12-01T09:40:51.2857595+01:00
+sans-lto : cargo build rendu 2026-12-01T09:40:51.6501077+01:00
+courant sans LTO : 8abebe3453186bb6 (8441856 octets)
+sans-lto : lance D:\Grand Theft Auto VI\cache\perf-test\bin-r78-sans-lto-20261201-094051.exe 8441856 octets 2026-12-01T09:40:54.3028572+01:00
+=== r78 commence 20261201-094401 (seconds 300, livre ca208fdb9da87f62)
+sans-lto : build commence 2026-12-01T09:44:01.4702277+01:00
+sans-lto : build rendu 0 apres 61 s (journal D:\Grand Theft Auto VI\cache\perf-test\r78-build-sans-lto-20261201-094401.log)
+courant sans LTO : emballe e836df574c0d04ca (9089536 octets), brut 8846336 octets
+sans-lto : lance D:\Grand Theft Auto VI\cache\perf-test\bin-r78-sans-lto-20261201-094401.exe 9089536 octets 2026-12-01T09:45:05.3923556+01:00
+sans-lto : jete comme attendu au moment des captures (Exact capture missing for play offset(s): 60, 160, 260)
+ancien : D:\Grand Theft Auto VI\cache\perf-test\20261201-091457-compilation-r77-avant
+courant sans : D:\Grand Theft Auto VI\cache\perf-test\20261201-094507-attribution-r78-sans-lto
+courant avec : D:\Grand Theft Auto VI\cache\perf-test\20261201-092046-compilation-r77-apres
+=== partage 2026-12-01T09:49:24.6903293+01:00
+--- part code : ancien -> courant sans LTO
+
+=== 20261201-091457-compilation-r77-avant
+  21 ligne(s) pour budget :
+                       fps : 2.00
+                  image ms : 507.80
+            preparation ms : 236.30
+                 copies ms : 114.70
+                 copies MB : 140.10
+               textures ms : 44.40
+               textures MB : 60.50
+                  carte ms : 181.90
+                 retour ms : 115.30
+                 retour MB : 84.60
+             dessins/image : 3 128.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== 20261201-094507-attribution-r78-sans-lto
+  22 ligne(s) pour budget :
+                       fps : 1.90
+                  image ms : 520.00
+            preparation ms : 260.10
+                 copies ms : 133.85
+                 copies MB : 159.50
+               textures ms : 60.00
+               textures MB : 92.35
+                  carte ms : 88.35
+                 retour ms : 93.75
+                 retour MB : 66.55
+             dessins/image : 3 420.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== ecart (deuxieme moins premier)
+                      budget.fps : 2.00 -> 1.90  (-5.0 %)
+                 budget.image ms : 507.80 -> 520.00  (+2.4 %)
+           budget.preparation ms : 236.30 -> 260.10  (+10.1 %)
+                budget.copies ms : 114.70 -> 133.85  (+16.7 %)
+                budget.copies MB : 140.10 -> 159.50  (+13.8 %)
+              budget.textures ms : 44.40 -> 60.00  (+35.1 %)
+              budget.textures MB : 60.50 -> 92.35  (+52.6 %)
+                 budget.carte ms : 181.90 -> 88.35  (-51.4 %)
+                budget.retour ms : 115.30 -> 93.75  (-18.7 %)
+                budget.retour MB : 84.60 -> 66.55  (-21.3 %)
+            budget.dessins/image : 3 128.00 -> 3 420.00  (+9.3 %)
+--- part compilation : courant sans LTO -> courant avec
+
+=== 20261201-094507-attribution-r78-sans-lto
+  22 ligne(s) pour budget :
+                       fps : 1.90
+                  image ms : 520.00
+            preparation ms : 260.10
+                 copies ms : 133.85
+                 copies MB : 159.50
+               textures ms : 60.00
+               textures MB : 92.35
+                  carte ms : 88.35
+                 retour ms : 93.75
+                 retour MB : 66.55
+             dessins/image : 3 420.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== 20261201-092046-compilation-r77-apres
+  21 ligne(s) pour budget :
+                       fps : 2.20
+                  image ms : 444.90
+            preparation ms : 253.90
+                 copies ms : 135.30
+                 copies MB : 167.70
+               textures ms : 61.40
+               textures MB : 88.20
+                  carte ms : 63.90
+                 retour ms : 119.40
+                 retour MB : 78.50
+             dessins/image : 3 200.00
+  copies: aucune ligne
+  chunk: aucune ligne
+
+=== ecart (deuxieme moins premier)
+                      budget.fps : 1.90 -> 2.20  (+15.8 %)
+                 budget.image ms : 520.00 -> 444.90  (-14.4 %)
+           budget.preparation ms : 260.10 -> 253.90  (-2.4 %)
+                budget.copies ms : 133.85 -> 135.30  (+1.1 %)
+                budget.copies MB : 159.50 -> 167.70  (+5.1 %)
+              budget.textures ms : 60.00 -> 61.40  (+2.3 %)
+              budget.textures MB : 92.35 -> 88.20  (-4.5 %)
+                 budget.carte ms : 88.35 -> 63.90  (-27.7 %)
+                budget.retour ms : 93.75 -> 119.40  (+27.4 %)
+                budget.retour MB : 66.55 -> 78.50  (+18.0 %)
+            budget.dessins/image : 3 420.00 -> 3 200.00  (-6.4 %)
+=== rebuild livre 2026-12-01T09:49:25.4072078+01:00
+livre : build commence 2026-12-01T09:49:25.4103025+01:00
+livre : build rendu 0 apres 112 s (journal D:\Grand Theft Auto VI\cache\perf-test\r78-build-livre-20261201-094401.log)
+reconstruit : a2b48c0cac5c3074 (8685056 octets) contre livre ca208fdb9da87f62
+ATTENTION : ma reconstruction ne rend pas l'empreinte livree
+=== r78 done 2026-12-01T09:51:17.7434824+01:00

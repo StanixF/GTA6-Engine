@@ -1,0 +1,12 @@
+﻿[1/2] GTA VI engine (release)
+powershell.exe :    Compiling gta6 v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Main)
+Au caractère D:\Grand Theft Auto VI\cache\perf-test\attrib-r78.ps1:63 : 9
++         & powershell -NoProfile -ExecutionPolicy Bypass `
++         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (   Compiling gt...dk\Engine\Main):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 48s
+[2/2] Stage the executables and manifest (no publish)
+Packaged release in D:\Grand Theft Auto VI\sdk\Build\package\release (not published).
+Install staging ready: D:\Grand Theft Auto VI\sdk\Build\package\release
