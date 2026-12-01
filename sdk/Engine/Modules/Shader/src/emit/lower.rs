@@ -1611,7 +1611,8 @@ impl<'a> Lower<'a> {
                     }
                     why.sort_unstable();
                     eprintln!(
-                        "WAVE64-WHY group={group} lds={} [{}]",
+                        "WAVE64-WHY stage={:?} group={group} lds={} [{}]",
+                        x.native.stage,
                         s.lds_dwords > 0,
                         why.join(", ")
                     );
