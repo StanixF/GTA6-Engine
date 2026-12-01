@@ -1,0 +1,80 @@
+Patch r73 — la porte du tour avant la relecture entiere (deux moitiés, meme fichier).
+
+## Moitié 1 : le commutateur, apres `fn turn_unwatched()` (texture.rs ~674)
+
+    /// Whether the turn is tried *before* the whole-texture kernel re-read
+    /// (`GTA6_TEX_TURN_FIRST=1`; off by default, which is the delivered
+    /// behaviour: a refresh that finds title memory being remapped re-reads
+    /// the texture whole whatever its turn).
+    ///
+    /// Measured reason for the switch (r70, the played binary, 133 held
+    /// texture lines): `202.0 read through the kernel` an image, 132,4 MB
+    /// hashed for 0,9 MB changed, 32,2 ms reading and 37,4 ms hashing of the
+    /// 72,8 ms the refreshes cost — and none of it inside the three
+    /// `hashed MB by path` columns, because `refresh_unlocked` counts no
+    /// path. The turn that `GTA6_TEX_TURN=1` buys (adopted 29/11, r53) sits
+    /// below that branch and is never reached while a remap is in progress.
+    ///
+    /// Confirmed on the clean delivered defaults, without the streaming
+    /// probe (r71 preflight, `20261201-074906-…-preflight-r71-avec`, 8 held
+    /// lines): 99,5 MB hashed an image for 2,45 MB changed, 28,3 ms reading
+    /// and 31,7 ms hashing of the 66,5 ms the refreshes cost.
+    fn turn_first() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("GTA6_TEX_TURN_FIRST").is_some_and(|v| v == "1"))
+    }
+
+## Moitié 2 : le test remonte, juste avant `let _mapped = if no_wait()` (texture.rs ~2084)
+
+    // The turn, asked before memory is read at all (`GTA6_TEX_TURN_FIRST=1`).
+    // Nothing here touches title memory: it adds the texture's address to the
+    // frame and compares to `hash_every()`, which is the same test the
+    // in-place path makes further down. A texture with no
+    // detector that is not due is therefore as it was — remapping or not —
+    // and the kernel re-read below is only asked for the one frame in
+    // `hash_every()` that has to take it.
+    if turn_first()
+        && !watched
+        && turn_unwatched()
+        && !crate::frame::current()
+            .wrapping_add((start >> 16) as u64)
+            .is_multiple_of(hash_every())
+    {
+        return 0;
+    }
+
+La porte du bas (ligne ~2119) RESTE : sans le commutateur, rien ne change ; avec, elle ne
+retrouve que les textures dont c'est le tour.
+
+## Ce que la porte de r71 a rendu, et pourquoi r73 vise plus juste
+
+Le prefiltre est passe (`lignes tenues 26, cartes remplies 5, nommees sautees 12`) : le chemin
+par unite nommees tourne vraiment avec `GTA6_TEX_PAGEHASH=1`. Mais il ne tourne que la ou le
+titre a un detecteur : le hachage par unite se branche a deux endroits, le chemin du surveillant
+d'ecritures et celui de la garde — et la garde est eteinte par le defaut livre
+(`GTA6_TEXTURE_GUARD=0`). Les ~200 relectures entieres par image viennent des textures sans
+aucun detecteur, qui sortent par `refresh_unlocked` **avant** d'avoir pu etre interrogees sur
+leur tour. r71 ne peut donc agir que sur la minorite surveillee ; r73 deplace la question du
+tour avant cette sortie, donc sur la majorite.
+
+
+
+Affirmation : `GTA6_TEX_TURN_FIRST=1` fait sortir un rafraichissement non du AVANT toute
+lecture de la memoire du titre. Le test joue la porte elle-meme, sans titre :
+
+- construire un texture sans detecteur (ni surveille ni garde) dont la carte est pleine ;
+- `crate::frame::current()` hors tour, et le verrou de lecture de la memoire du titre PRI
+  (comme pendant un remappage) : la sortie doit etre 0 octets rafraichis ;
+- sur le tour : la sortie doit etre la taille du texture.
+
+Si le verrou ne peut pas etre pris dans un test unitaire, l'affirmation se prouve par le
+compteur : la course r73 rend `lectures noyau entieres` par image, qui doit tomber d'environ
+209 a environ 26 — c'est la porte qui parle, pas ma foi.
+
+## Ce que le patch ne pretend pas corriger
+
+- un texture dont c'est le tour pendant un remappage paie toujours la lecture entiere ;
+- un changement d'un texture sans detecteur reste vu avec jusqu'a `hash_every() - 1` images de
+  retard — retard deja accepté le 29/11 quand `GTA6_TEX_TURN=1` est devenu le defaut, et la
+  marche #14 (marquer sale par la faute) existe pour le supprimer ;
+- la carte (les listes de la GPU) n'est pas touchee : ~90 ms d'image restent de son cote.
