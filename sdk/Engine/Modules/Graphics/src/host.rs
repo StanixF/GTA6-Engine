@@ -9773,6 +9773,50 @@ impl Meter {
                     windows
                 );
             }
+            // Whether the kernel charges for the call or for the pages decides
+            // which grouping can save: a flat price joins windows into fewer
+            // calls, a price per page makes one wide call cost what the narrow
+            // ones cost and leaves only skipping. And skipping a repeat costs an
+            // image exactly when the repeat finds a page the reset had not.
+            let [covered, missed, clean, brought] =
+                crate::watch::repeat_loss().map(|v| v as f64 / frames);
+            if covered > 0.0 {
+                tracing::info!(
+                    "of those askings, {:.0} a frame repeated a window this frame had already \
+                     reset: they brought back {:.0} pages a frame and {:.1} of them a frame were \
+                     pages that reset had not found, which is what answering them from the \
+                     journal would leave unseen; {:.0} a frame ({:.1} %) found nothing new",
+                    covered,
+                    brought,
+                    missed,
+                    clean,
+                    100.0 * clean / covered
+                );
+            }
+            let shaped = |cost: [u64; 12]| {
+                let mut text = String::new();
+                for (i, label) in ["1p", "2-4p", "5-16p", "17-64p", "65-256p", "257+p"]
+                    .iter()
+                    .enumerate()
+                {
+                    let calls = cost[i * 2] as f64 / frames;
+                    let ms = cost[i * 2 + 1] as f64 / 1e3 / frames;
+                    if calls > 0.0 {
+                        let us = ms * 1e3 / calls;
+                        text.push_str(&format!(
+                            " {label}: {calls:.0} calls {ms:.1} ms ({us:.0} us a call)"
+                        ));
+                    }
+                }
+                text
+            };
+            let refresh = shaped(crate::watch::ask_size_cost());
+            let ahead = shaped(crate::watch::ahead_size_cost());
+            if !refresh.is_empty() || !ahead.is_empty() {
+                tracing::info!(
+                    "asking price by window size (refreshes:{refresh}; submissions ahead:{ahead})"
+                );
+            }
         }
         let dropped_total = crate::draw::take_dropped();
         let builder_dropped = crate::draw::take_builder_dropped();

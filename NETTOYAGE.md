@@ -41,6 +41,15 @@ Taille totale mesurée de l’archive : 186 Mo.
 - Aucun fichier de `content/` n’a été modifié.
 - Aucun fichier utile n’a été supprimé ou déplacé.
 
+## Dossiers de course gardés sans usage
+
+Trois dossiers de `cache/perf-test/` ne servent à aucune conclusion et restent quand même, parce qu’ils sont la trace de gestes manqués et que les effacer ferait croire que la méthode n’a jamais été mal jouée :
+
+- `20261201-052255-regime-vues-connues-alt-preflight-r67` et `20261201-052414-regime-vues-connues-alt-preflight-r67` : deux préfiltres ratés parce que j’avais relancé une mesure pendant que la précédente vivait encore — deux courses en parallèle, et la capture exacte manquante pour les deux ;
+- `20261201-052413-regime-vues-connues-alt-r67` : course refusée parce que ses dessins n’étaient pas égaux entre les deux moitiés, donc incapable de dire quoi que ce soit sur le commutateur qu’elle testait.
+
+Aucun fichier de build, de lancement ou de non-régression n’a été supprimé ni déplacé pour les garder.
+
 ## Point encore à prouver
 
 La graine est issue d’une course 4K ayant atteint le gameplay (103 s, 6 136 draws maximum), mais ses images historiques sont en 1920×1080 et ne prouvent pas encore l’égalité RGBA. La porte A/A 4K reste à établir avant toute comparaison de candidat.

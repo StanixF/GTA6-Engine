@@ -80,6 +80,17 @@ struct Journal {
     ask_frame: u64,
     #[cfg(feature = "diagnostics")]
     ask_windows: BTreeMap<usize, usize>,
+    /// Diagnostics (`GTA6_REFRESH_SPLIT=1`): the frame whose reset windows are
+    /// recorded below, and those windows merged and disjoint (start → end and
+    /// the asking that reset them). Only a *successful* asking is recorded: the
+    /// kernel cleared those bits, so a later asking of a window inside one is
+    /// asking for writes that landed since, and answering it from the journal
+    /// would miss whatever arrived in between. That "in between" is what the
+    /// counters beside these windows weigh before any grouping is written.
+    #[cfg(feature = "diagnostics")]
+    ask_reset_frame: u64,
+    #[cfg(feature = "diagnostics")]
+    ask_reset: BTreeMap<usize, (usize, u64)>,
 }
 
 /// A journal for the tests: the fields they set, the rest empty. A function
@@ -105,6 +116,10 @@ fn test_journal(
         ask_frame: 0,
         #[cfg(feature = "diagnostics")]
         ask_windows: BTreeMap::new(),
+        #[cfg(feature = "diagnostics")]
+        ask_reset_frame: 0,
+        #[cfg(feature = "diagnostics")]
+        ask_reset: BTreeMap::new(),
     }
 }
 
@@ -119,6 +134,10 @@ static JOURNAL: RwLock<Journal> = RwLock::new(Journal {
     ask_frame: 0,
     #[cfg(feature = "diagnostics")]
     ask_windows: BTreeMap::new(),
+    #[cfg(feature = "diagnostics")]
+    ask_reset_frame: 0,
+    #[cfg(feature = "diagnostics")]
+    ask_reset: BTreeMap::new(),
 });
 
 /// Mirror of `Journal::kept` for the title-copy hot path. A copy made while
@@ -312,6 +331,118 @@ fn note_asking(j: &mut Journal, frame: u64, first: usize, last: usize) {
         }
     }
     j.ask_windows.insert(low, high);
+}
+
+/// Since the last frame line, with `GTA6_REFRESH_SPLIT=1`: for the askings
+/// whose whole window a successful asking of the same frame already reset,
+/// `[those askings, pages this call found that that reset had not, askings that
+/// found nothing new, pages those calls returned]`.
+///
+/// These weigh the cost of the saving before it is written. Answering a repeat
+/// asking from the journal instead of the kernel is only lossless when nothing
+/// arrived in the window between the two askings — a page this call finds whose
+/// journal entry predates the covering reset is exactly a page such a skip would
+/// hand a copy as unwritten. If that count is nil, the repeat calls are pure
+/// waste and skipping them cannot change an image; if it is not, the grouping
+/// has to keep the call and the 25 ms of r66 stays spent.
+#[cfg(feature = "diagnostics")]
+static REPEAT_LOSS: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+
+/// [`REPEAT_LOSS`], taken.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn repeat_loss() -> [u64; 4] {
+    [0, 1, 2, 3].map(|i| REPEAT_LOSS[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Kernel price of the successful refresh askings since the last frame line,
+/// per window size, as pairs `[calls, microseconds]` for the ranges
+/// `[1, 2-4, 5-16, 17-64, 65-256, 257+]` of 64 KiB pages
+/// (`GTA6_REFRESH_SPLIT=1`).
+///
+/// The grouping's whole case rests on this shape. If a call costs the same
+/// whatever its window, joining windows into one call is free and the saving is
+/// the calls the repeats take. If the price follows the pages, one wide call
+/// costs what the narrow ones cost and only skipping a call ever saves — which
+/// is what [`REPEAT_LOSS`] says whether the image can afford.
+#[cfg(feature = "diagnostics")]
+static ASK_SIZE_COST: [std::sync::atomic::AtomicU64; 12] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+
+/// [`ASK_SIZE_COST`], taken.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn ask_size_cost() -> [u64; 12] {
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        .map(|i| ASK_SIZE_COST[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// The same shape for the askings the submissions make ahead ([`ask_kernel`]),
+/// which are the bulk of the calls and walk other windows than the refreshes
+/// do: two populations of sizes against one price curve is what settles whether
+/// the kernel charges for the call or for the pages.
+#[cfg(feature = "diagnostics")]
+static AHEAD_SIZE_COST: [std::sync::atomic::AtomicU64; 12] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+
+/// [`AHEAD_SIZE_COST`], taken.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn ahead_size_cost() -> [u64; 12] {
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        .map(|i| AHEAD_SIZE_COST[i].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Files one answered kernel asking of `pages` 64 KiB pages that took `us`
+/// microseconds into `cost`, by window size.
+#[cfg(feature = "diagnostics")]
+fn note_cost(cost: &[std::sync::atomic::AtomicU64; 12], pages: usize, us: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let bucket = match pages {
+        0..=1 => 0,
+        2..=4 => 1,
+        5..=16 => 2,
+        17..=64 => 3,
+        65..=256 => 4,
+        _ => 5,
+    };
+    cost[bucket * 2].fetch_add(1, Relaxed);
+    cost[bucket * 2 + 1].fetch_add(us, Relaxed);
+}
+
+/// The asking that reset a window covering all of `[first, last)` in this
+/// frame, if one did (the caller holds the journal's lock).
+#[cfg(feature = "diagnostics")]
+fn reset_covering(j: &Journal, first: usize, last: usize) -> Option<u64> {
+    // The recorded windows are disjoint, so only the one starting latest at or
+    // below `first` can reach across the whole window.
+    j.ask_reset
+        .range(..=first)
+        .next_back()
+        .and_then(|(_, &(end, asking))| (end >= last).then_some(asking))
+}
+
+/// Records that the asking `now` reset `[first, last)` in frame `frame`,
+/// joined with the windows it touches (they reset at the same asking, so one
+/// number covers the join) (the caller holds the journal's lock).
+#[cfg(feature = "diagnostics")]
+fn note_reset(j: &mut Journal, frame: u64, first: usize, last: usize, now: u64) {
+    if j.ask_reset_frame != frame {
+        j.ask_reset_frame = frame;
+        j.ask_reset.clear();
+    }
+    let touched: Vec<usize> = j
+        .ask_reset
+        .iter()
+        .filter(|(start, (end, _))| **start <= last && *end >= first)
+        .map(|(start, _)| *start)
+        .collect();
+    let (mut low, mut high) = (first, last);
+    for start in touched {
+        if let Some((end, _)) = j.ask_reset.remove(&start) {
+            low = low.min(start);
+            high = high.max(end);
+        }
+    }
+    j.ask_reset.insert(low, (high, now));
 }
 
 #[cfg(feature = "diagnostics")]
@@ -639,6 +770,13 @@ fn ask_kernel(j: &mut Journal, first: usize, last: usize) -> bool {
         add(C::Watches, 1);
         add(C::WatchUs, started.elapsed().as_micros() as u64);
         slow(started.elapsed().as_micros() as u64);
+        if crate::shadow::refresh_split() {
+            note_cost(
+                &AHEAD_SIZE_COST,
+                last - first,
+                started.elapsed().as_micros() as u64,
+            );
+        }
     }
     let now = j.ahead_asked;
     for k in 0..count {
@@ -728,14 +866,20 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     // kernel asking would only fail. Copies of it are flushed many times a
     // frame, each time paying that failed call before the guards answer.
     let known_view = guarded && known_view(first * PAGE);
-    // Diagnostics: of the askings that really reach the kernel here, how many
-    // ask again about a window already asked in this frame. Nothing changes
-    // for the copy, and with `GTA6_REFRESH_SPLIT=1` off this is one atomic
-    // read on a path that is about to call the kernel.
     #[cfg(feature = "diagnostics")]
-    if crate::shadow::refresh_split() && !known_view {
-        note_asking(j, crate::frame::current(), first, last);
-    }
+    let asking_frame = crate::frame::current();
+    // Diagnostics: of the askings that really reach the kernel here, how many
+    // ask again about a window already asked in this frame, and which asking
+    // reset that window last. Nothing changes for the copy, and with
+    // `GTA6_REFRESH_SPLIT=1` off this is one atomic read on a path that is about
+    // to call the kernel.
+    #[cfg(feature = "diagnostics")]
+    let reset_since = if crate::shadow::refresh_split() && !known_view {
+        note_asking(j, asking_frame, first, last);
+        reset_covering(j, first, last)
+    } else {
+        None
+    };
     // SAFETY: the answer buffer holds `count` entries.
     let failed = known_view
         || unsafe {
@@ -778,6 +922,31 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     } else {
         Vec::new()
     };
+    // Diagnostics, on the calls that answered: what the kernel charged for the
+    // window it walked, and what a skip of a repeat asking would have left the
+    // copy unseen. `started` has not been read since the call, so the price here
+    // is the call's, and the pages below are the ones this call found.
+    #[cfg(feature = "diagnostics")]
+    if !failed && crate::shadow::refresh_split() {
+        use std::sync::atomic::Ordering::Relaxed;
+        note_cost(
+            &ASK_SIZE_COST,
+            last - first,
+            started.elapsed().as_micros() as u64,
+        );
+        if let Some(since) = reset_since {
+            let mut missed = 0usize;
+            for &at in &j.found[..count] {
+                if j.written.get(&(at / PAGE)).copied().unwrap_or(0) < since {
+                    missed += 1;
+                }
+            }
+            REPEAT_LOSS[0].fetch_add(1, Relaxed);
+            REPEAT_LOSS[1].fetch_add(missed as u64, Relaxed);
+            REPEAT_LOSS[2].fetch_add(u64::from(missed == 0), Relaxed);
+            REPEAT_LOSS[3].fetch_add(count as u64, Relaxed);
+        }
+    }
     #[cfg(feature = "diagnostics")]
     {
         use crate::copystat::{C, add};
@@ -787,6 +956,12 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
     }
     j.asked += 1;
     let now = j.asked;
+    // Diagnostics: this call cleared the window's bits, so `now` is the asking a
+    // repeat of this window in the frame would have to be answered from.
+    #[cfg(feature = "diagnostics")]
+    if !failed && crate::shadow::refresh_split() {
+        note_reset(j, asking_frame, first, last, now);
+    }
     let pages = j.found[..count].iter().map(|&at| at / PAGE).chain(guarded);
     for page in pages.collect::<Vec<_>>() {
         j.written.insert(page, now);
@@ -1697,6 +1872,29 @@ mod tests {
         note_asking(&mut j, 8, 10, 20);
         assert_eq!(repeat_asks(), [0, 1, 10, 0, 1]);
         assert_eq!(j.ask_windows, BTreeMap::from([(10, 20)]));
+    }
+
+    #[cfg(feature = "diagnostics")]
+    #[test]
+    fn a_reset_window_is_the_asking_a_repeat_of_it_answers_against() {
+        let mut j = Journal::default();
+        // Some asking of frame 7 reset the window [10, 20) and was asking 41.
+        note_reset(&mut j, 7, 10, 20, 41);
+        assert_eq!(reset_covering(&j, 10, 20), Some(41));
+        assert_eq!(reset_covering(&j, 12, 18), Some(41));
+        // A window reaching outside that reset was not cleared by it, so the
+        // asking that made it answers nothing about the pages beyond.
+        assert_eq!(reset_covering(&j, 10, 21), None);
+        assert_eq!(reset_covering(&j, 9, 20), None);
+        // A reset touching an earlier one joins it, and the join answers at the
+        // asking that made it: both windows were cleared together.
+        note_reset(&mut j, 7, 18, 26, 42);
+        assert_eq!(j.ask_reset, BTreeMap::from([(10, (26, 42))]));
+        assert_eq!(reset_covering(&j, 10, 26), Some(42));
+        // The next frame's resets are other windows: nothing stands from before.
+        note_reset(&mut j, 8, 30, 31, 43);
+        assert_eq!(j.ask_reset, BTreeMap::from([(30, (31, 43))]));
+        assert_eq!(reset_covering(&j, 10, 20), None);
     }
 
     #[test]
