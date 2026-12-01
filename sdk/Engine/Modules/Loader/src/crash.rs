@@ -532,6 +532,12 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
     for (i, pc) in unwind(*context).into_iter().enumerate() {
         line(format!("  #{i:<2} {}", locate(pc as usize)));
     }
+    #[cfg(feature = "diagnostics")]
+    if code == EXCEPTION_BREAKPOINT {
+        for extra in search_pad_lines(context) {
+            line(extra);
+        }
+    }
     if to_file {
         let said = title_output();
         eprint!("{said}");
@@ -548,6 +554,121 @@ unsafe fn report(what: &str, info: *const EXCEPTION_POINTERS, to_file: bool) {
             file.display()
         );
     }
+}
+
+/// `jcc -N`, `int3`, `xor eax, eax`, `ret`: the end of a search loop that
+/// falls into its own pad. The same shape `pool_asserts::notfound_sites`
+/// disarms under `GTA6_NOTFOUND_NOP`, checked here on the six bytes around a
+/// reported instruction rather than across a whole section.
+#[cfg(feature = "diagnostics")]
+fn is_search_pad(bytes: &[u8]) -> bool {
+    matches!(
+        bytes,
+        [jcc, disp, 0xCC, 0x31, 0xC0, 0xC3]
+            if (0x70..=0x7F).contains(jcc) && (*disp as i8).is_negative()
+    )
+}
+
+/// Protections Windows lets a read through. `PAGE_EXECUTE` alone is not one,
+/// and a guard page faults even under readable-looking bits.
+#[cfg(feature = "diagnostics")]
+const READABLE: u32 = 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80;
+
+/// Does `at` sit in committed memory a plain read survives? Answers from the
+/// address space's bookkeeping and never touches `at`: a second fault inside
+/// this handler would take the crash log with it.
+#[cfg(feature = "diagnostics")]
+fn readable(at: usize) -> bool {
+    use windows_sys::Win32::System::Memory::{
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_GUARD, VirtualQuery,
+    };
+    // SAFETY: a zeroed MEMORY_BASIC_INFORMATION is valid.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: reads bookkeeping, not `at`.
+    let found = unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+    found != 0
+        && info.State == MEM_COMMIT
+        && info.Protect & PAGE_GUARD == 0
+        && info.Protect & READABLE != 0
+}
+
+/// `n` bytes of readable memory, or none when `at` is not readable or `n`
+/// would reach past its page: the next page may not be mapped at all.
+#[cfg(feature = "diagnostics")]
+fn peek(at: usize, n: usize) -> Option<Vec<u8>> {
+    if n > 0x1000 - (at & 0xfff) || !readable(at) {
+        return None;
+    }
+    // SAFETY: `readable` checked the page and `n` bytes stay inside it.
+    Some(unsafe { std::slice::from_raw_parts(at as *const u8, n).to_vec() })
+}
+
+/// [`peek`] for the eight bytes of a pointer or a length.
+#[cfg(feature = "diagnostics")]
+fn peek_qword(at: usize) -> Option<u64> {
+    let bytes = peek(at, 8)?;
+    // `peek` gave back exactly the eight bytes it was asked for.
+    Some(u64::from_le_bytes(bytes.try_into().unwrap()))
+}
+
+/// What a search loop was walking when it fell into its pad.
+///
+/// The title's searcher (RVA 0x4da62d0, the stop every course reaches near
+/// 250 s) leaves `rcx` at `table + 0x20 + n*0x18` with `n` the entry count in
+/// both `rax` and `r9`, each entry being `{start, end, size}`, and `rdx` the
+/// key none of the `n` entries covered. `rsi` is not a copy of the key but
+/// the address it was read from: the caller writes `key + returned size` back
+/// there, so it is a cursor inside the object that owns the walk.
+///
+/// Printing those turns "the table is too short" into which ranges it holds
+/// and where the cursor lives, which is what a fix has to be measured
+/// against. Only for a diagnostics build: the delivered binary never gets
+/// here.
+#[cfg(feature = "diagnostics")]
+fn search_pad_lines(context: &CONTEXT) -> Vec<String> {
+    let rip = context.Rip as usize;
+    let bytes = peek(rip.wrapping_sub(2), 6);
+    let count = context.Rax as usize;
+    if !bytes.as_deref().is_some_and(is_search_pad) || context.Rax != context.R9 || count > 64 {
+        return Vec::new();
+    }
+    let table = (context.Rcx as usize).wrapping_sub(0x20 + count * 0x18);
+    let header = peek(table, 2);
+    let head = match header.as_deref() {
+        Some(h) => format!("{:#x} + {:#x}", h[0], h[1]),
+        None => "unreadable".to_string(),
+    };
+    let mut out = vec![format!(
+        "  search pad: table {table:#x} holds {count} ranges (header bytes {head}), key {:#x} is outside all of them",
+        context.Rdx
+    )];
+    for i in 0..count {
+        let at = table + 0x10 + i * 0x18;
+        match (peek_qword(at), peek_qword(at + 8), peek_qword(at + 0x10)) {
+            (Some(start), Some(end), Some(size)) => {
+                out.push(format!("    [{i}] {start:#x} .. {end:#x} (size {size:#x})"));
+            }
+            _ => {
+                out.push(format!("    [{i}] unreadable at {at:#x}"));
+                break;
+            }
+        }
+    }
+    let cursor = context.Rsi as usize;
+    let holder = cursor.wrapping_sub(0x80);
+    let mut fields = Vec::new();
+    for off in [0x70usize, 0x78, 0x80, 0x88, 0x90] {
+        let value = peek_qword(holder + off);
+        fields.push(format!(
+            "+{off:#x} {}",
+            value.map_or_else(|| "-".to_string(), |v| format!("{v:#x}"))
+        ));
+    }
+    out.push(format!(
+        "  cursor {cursor:#x} of holder {holder:#x}: {}",
+        fields.join(" ")
+    ));
+    out
 }
 
 /// Return addresses of the faulting thread's frames, from the faulting
@@ -687,6 +808,19 @@ mod tests {
     use windows_sys::Win32::System::Diagnostics::Debug::{
         EXCEPTION_RECORD, RtlCaptureContext, RtlCaptureStackBackTrace,
     };
+
+    #[test]
+    #[cfg(feature = "diagnostics")]
+    fn names_a_pad_a_loop_falls_into() {
+        // cmp rax, r9 ; jne -39 (the loop's end test) ; int3 ; xor eax, eax ; ret
+        assert!(is_search_pad(&[0x75, 0xD9, 0xCC, 0x31, 0xC0, 0xC3]));
+        // A pad a forward jump targets is the pool kind, not the search kind.
+        assert!(!is_search_pad(&[0x74, 0x04, 0xCC, 0x31, 0xC0, 0xC3]));
+        // And a pad that does not return null is neither.
+        assert!(!is_search_pad(&[0x75, 0xD9, 0xCC, 0x31, 0xC7, 0xC3]));
+        // Too few bytes to judge.
+        assert!(!is_search_pad(&[0x75, 0xD9, 0xCC, 0x31, 0xC0]));
+    }
 
     #[test]
     #[inline(never)]
