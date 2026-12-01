@@ -1,0 +1,59 @@
+course 20261201-043519-partage-de-mes-copies-r65
+169 fenetres partagees, 40 lignes de stats (22 tenues a 2000 dessins et plus) ; la ligne de stats est retenue a 5 s au moins, le partage sort a chaque fenetre.
+
+--- 22 fenetres tenues et partagees (meme rafale)
+  demander au surveillant    mediane    50.6 ms   min   34.6   max   71.4   (39.4 % des morceaux)
+  decider quelles pages      mediane     1.5 ms   min    1.0   max    2.3   ( 1.2 % des morceaux)
+  lire la memoire du titre   mediane    50.8 ms   min   31.0   max   81.1   (39.5 % des morceaux)
+  marquer ma copie           mediane     0.1 ms   min    0.0   max    0.2   ( 0.1 % des morceaux)
+  demander d'avance          mediane     0.2 ms   min    0.1   max    0.4   ( 0.2 % des morceaux)
+  copies propres des listes  mediane    10.5 ms   min    5.8   max   17.1   ( 8.2 % des morceaux)
+  notes avec                 mediane    14.8 ms   min   10.0   max   67.1   (11.5 % des morceaux)
+  somme des morceaux         mediane   128.4 ms
+  lectures par image         mediane    1582   min   1189   max   1968
+
+  image         mediane    501.2   min    349.7   max   2061.4
+  preparation   mediane    279.3   min    187.6   max    402.6
+  copies ms     mediane    146.6   min     89.0   max    203.4
+  copies MB     mediane    175.2   min    120.9   max    241.6
+  textures ms   mediane     76.7   min     26.3   max    107.5
+  carte         mediane    105.8   min      4.2   max    194.0
+  recopie ms    mediane     98.9   min     40.9   max    173.6
+  recopie MB    mediane     78.5   min     16.5   max    148.2
+  dessins       mediane   3701.0   min   2657.0   max   6465.0
+
+  ce que mon partage rend de la ligne « copies » : 128.4 ms sur 146.6 ms (88 %) — le reste n'a pas de nom.
+  dans mon image de 501.2 ms : demander 10.1 %, lire 10.1 %, decider 0.3 %, marquer 0.0 %.
+  une lecture coute 32.0 us a demander et 32.1 us a lire, sur 1582 lectures par image.
+  mes 175.2 Mio de copies partent a 3.45 Go/s pendant la lecture, et a 1.20 Go/s sur la ligne entiere.
+
+  LIMITE : la ligne de stats ne tombe qu'une fenetre sur ~4 ; les fenetres sans jumelle ne sont pas comptees ici.
+
+==================================================================
+CE QUE LA COURSE A JOUE
+==================================================================
+course 20261201-043519-partage-de-mes-copies-r65 : 300 s demandees, joueues
+entree en jeu qualifiee a 96 s, 6 465 dessins au plus gros releve (7 682 sur la
+fenetre), 8 captures exactes, binaire de diagnostic (10 454 016 octets).
+seuls commutateurs poses au lancement : GTA6_KEYS_STOP_AT_ENTRY=1 et
+GTA6_REFRESH_SPLIT=1 ; le reste vient des reglages par defaut du lanceur.
+
+VERDICT DE LA MARCHE PROMISE (§9.1, 1/12)
+  Mes copies ne partent ni a decider quelles pages (1,5 ms) ni a marquer la
+  copie (0,1 ms) : elles partent a DEMANDER au surveillant d'ecriture (50,6 ms)
+  et a LIRE la memoire du titre (50,8 ms), a parts egales.
+  1 582 lectures par image, chacune 32,0 us a demander et 32,1 us a lire :
+  demander coute exactement le prix de faire la copie.
+  a 3,45 Go/s pendant la lecture, ma copie n'est pas bornee par le bus : c'est
+  le nombre de fois ou je passe, pas la quantite.
+  18,2 ms sur 146,6 restent sans nom (12 %) : mon partage ne couvre pas tout.
+
+UNE MESURE CORRIGEE EN COURS DE ROUTE
+  Ma premiere lecture de cette course appareillait chaque ligne de partage a la
+  prochaine ligne de stats venue. Les deux lignes ne sortent pas du meme rythme
+  (partage a chaque fenetre ~1,8 s, ligne de stats retenue a 5 s au moins dans
+  host.rs) : 169 fenetres partagees pour 40 lignes de stats. L'appariement
+  croisait donc des fenetres differentes et donnait 82,0 ms de morceaux pour une
+  ligne de copies a 165,9 ms, soit 49 % au lieu de 88 %. Le lecteur est corrige
+  (il ne garde que la ligne de stats de la meme rafale) et rend desormais
+  128,4 ms sur 146,6 ms.
