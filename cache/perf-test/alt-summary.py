@@ -183,9 +183,14 @@ def main(run: str, floor: int = 2000) -> int:
     print(f"NORME    OFF {statistics.fmean(r[2] for r in off):7.2f} ms/1000 dessin   "
           f"ON {statistics.fmean(r[2] for r in on):7.2f} ms/1000 dessin   "
           f"-> {statistics.fmean(r[2] for r in on) - statistics.fmean(r[2] for r in off):+.2f}")
-    print(f"COMPTEUR OFF {statistics.fmean(r[4] for r in off):,.0f} refreshements/image   "
-          f"ON {statistics.fmean(r[4] for r in on):,.0f}   "
-          f"-> {100.0 * (1 - statistics.fmean(r[4] for r in on) / max(1.0, statistics.fmean(r[4] for r in off))):.1f} % en moins")
+    r_off, r_on = statistics.fmean(r[4] for r in off), statistics.fmean(r[4] for r in on)
+    change = 100.0 * (r_on - max(1.0, r_off)) / max(1.0, r_off)
+    print(f"COMPTEUR OFF {r_off:,.0f} refreshements/image   "
+          f"ON {r_on:,.0f}   "
+          # Le sens s'imprime avec le signe : ecrire « en moins » pour une hausse
+          # a fausse une lecture le 1/12 (SPREAD montait de 21,8 % et se lisait en baisse).
+          f"-> {change:+.1f} % "
+          + ("en moins" if change <= 0 else "EN PLUS - le commutateur ne reduit pas son propre compteur"))
 
     pairs_ms, pairs_per = [], []
     for i, row in enumerate(kept[:-1]):

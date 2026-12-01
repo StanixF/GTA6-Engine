@@ -428,12 +428,36 @@ pub(crate) static WALKS_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::
 /// With the switch such a dispatch is dropped until the builder has run
 /// whole. What the passes would have written stays as the title left it
 /// (their targets are not cleared by us): the picture has to be looked at.
+///
+/// `GTA6_BVH_HOLD=alt`: twenty seconds held, twenty not, in turn, each
+/// change said in the log — the same walk measures both, which two runs
+/// cannot promise (the world is not standing in the same place at the same
+/// second: 21,4 millions of bytes of capture differed between two paused
+/// runs on 1/12).
 #[cfg(windows)]
 pub(crate) fn walk_held(this: This) -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    if this.is_null()
-        || !*ON.get_or_init(|| std::env::var_os("GTA6_BVH_HOLD").is_some_and(|v| v == "1"))
-    {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    // 0 not held, 1 held, 2 in turn.
+    let holding = match *MODE.get_or_init(|| match std::env::var("GTA6_BVH_HOLD").as_deref() {
+        Ok("1") => 1,
+        Ok("alt") => 2,
+        _ => 0,
+    }) {
+        0 => false,
+        1 => true,
+        _ => {
+            let on = (crate::host::now_us() / 20_000_000) % 2 == 1;
+            static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+            if LAST.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
+                tracing::info!(
+                    "dispatches of programs that walk ray-tracing structures are held back from now (GTA6_BVH_HOLD=alt): {}",
+                    if on { "ON" } else { "off, as usual" }
+                );
+            }
+            on
+        }
+    };
+    if this.is_null() || !holding {
         return false;
     }
     let p = pipeline(this);

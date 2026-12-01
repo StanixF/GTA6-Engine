@@ -1,0 +1,143 @@
+==================== GTA6_BVH_HOLD (course 20261201-025838, 200 s, 11 bascules)
+course 20261201-025838-alt-bvh_hold   commutateur GTA6_BVH_HOLD   bascules 11   images au journal 1649   lignes de pas 151
+ecartes : les 3 premieres secondes de chaque fenetre, et les images sous 2000 dessins
+
+etat  debut   images  ms/image  ms/1000 dessin   dessins   refreshements   fills   ecritures
+off  01:59:05      0  EFAUTE (trop peu d'images en jeu)
+ON   01:59:21      0  EFAUTE (trop peu d'images en jeu)
+off  01:59:41      1  EFAUTE (trop peu d'images en jeu)
+ON   02:00:01     13     753.1        262.04       2874         15132   10342       104
+off  02:00:21     13     639.9        214.23       2987         10401    6860        86
+ON   02:00:41     27     447.9        112.57       3979         15152   13582       110
+off  02:01:01     24     690.5        116.95       5904         17079   15950       112
+ON   02:01:21     29     503.8         86.82       5803         19633   17603       112
+off  02:01:41     26     670.0        140.79       4758         17307   13618       105
+ON   02:02:01     32     593.3        111.85       5304         16914   13265       116
+off  02:02:21      0  EFAUTE (trop peu d'images en jeu)
+
+BRUT     OFF   666.8 ms   ON   574.5 ms   -> -92.3 ms
+NORME    OFF  157.32 ms/1000 dessin   ON  143.32 ms/1000 dessin   -> -14.01
+COMPTEUR OFF 14,929 refreshements/image   ON 16,708   -> +11.9 % EN PLUS - le commutateur ne reduit pas son propre compteur
+
+paires adjacentes ON/off (6) : +113, -192, -243, -187, -166, -77 ms -> moyenne -125.2 ms, 5/6 en faveur de ON
+normalise :  +47.8, -101.7, -4.4, -30.1, -54.0, -28.9 ms/1000 dessin -> moyenne -28.55, 5/6 en faveur de ON
+
+ANATOMIE (medianes des lignes de stats, >= 2 lignes par fenetre)
+etat  debut        frame      prep    copies        MB  textures       gpu      back      heap     draws
+ON   02:00:01       533.0     273.1     119.4     159.6      74.7      34.5      85.3     199.2    2027.5
+ON   02:00:41       404.5     235.1     105.5     160.9      76.8      45.2      82.5     114.8    3029.5
+off  02:01:01       386.1     221.6     106.4     149.9      61.4      79.1      92.5     104.5    3361.0
+ON   02:01:21       416.3     258.4     129.0     176.6      77.4      86.5     118.0      76.6    4232.0
+off  02:01:41       466.4     204.9     116.7     159.6      58.8     111.5      94.4     102.0    3454.0
+ON   02:02:01       341.4     157.8      87.4     132.9      44.8     139.9      60.5      65.6    3344.0
+
+colonne      OFF       ON     ecart
+     frame    426.2     423.8     -2.4
+      prep    213.2     231.1    +17.9
+    copies    111.6     110.3     -1.2
+  copiesmb    154.8     157.5     +2.7
+  textures     60.1      68.4     +8.3
+       gpu     95.3      76.5    -18.8
+      back     93.5      86.6     -6.9
+      heap    103.2     114.0    +10.8
+     draws   3407.5    3158.2   -249.2
+
+Si `copies` et `MB` ne bougent pas entre OFF et ON, le commutateur ne recopie rien de moins : le bloc qu'il visait n'est pas la, ou ne se declenche pas sur cette marche.
+
+APPAREILLEMENT PAR POIDS DE SCENE (cases de 500 dessins, >= 5 images des deux cotes)
+  cases      images      OFF [q1-q3]              ON [q1-q3]                ecart
+   2500-2999   10/   5    526.9 [ 436.2- 617.7]    709.0 [ 469.2- 892.6]   +182.1
+   3000-3499   12/  17    476.8 [ 421.6- 644.4]    429.5 [ 290.3- 473.3]    -47.3
+   3500-3999    6/  16    392.2 [ 362.9- 436.7]    414.5 [ 314.2- 538.1]    +22.3
+  -> 3 cases comparees, 1/3 en faveur de ON ; ecart pondere +20.7 ms, mediane des ecarts +22.3 ms
+  epreuve (4000 melanges) : ecart attendu par hasard -132.1 a +149.1 ms, 95e percentile rapide -69.2 ms ; p = 0.6767 pour 'ON est plus vite'
+  BRUIT : l'ecart observe est dans ce que le melange produit -- rien n'est retenu
+
+ANATOMIE APPAREE (paires ON/off a 400 dessins pres, retournement de signe)
+  5 paires sur 10 lignes ON et 7 lignes off, gap de poids median 274 dessins
+  colonne      OFF       ON     ecart       p   sens
+      frame    418.4    393.0    -25.4   0.292   2/5 vers ON
+       prep    216.6    213.6     -3.0   0.474   2/5 vers ON
+     copies    111.8    107.1     -4.8   0.467   3/5 vers ON
+   copiesmb    163.8    158.9     -4.9   0.309   3/5 vers ON
+   textures     61.4     60.8     -0.6   0.505   3/5 vers ON
+        gpu    103.1     85.4    -17.7   0.195   3/5 vers ON
+       back     96.7     91.4     -5.3   0.345   3/5 vers ON
+       heap     98.3     82.8    -15.5   0.218   4/5 vers ON
+  (p par retournement de signe dans la paire ; p petit = la colonne bouge vraiment.
+   `draws` sert a marier, pas a juger. Une image plus vite sans colonne qui baisse
+   n'est pas un mecanisme prouve : c'est l'affluence du poste qui a change.)
+
+Cette lecture dit l'ampleur du bloc, rien n'est retenu : la confirmation se joue sur le binaire livre, et la porte A/A doit tomber a zero avant qu'un gain se cite.
+
+==================== GTA6_SPREAD + GTA6_SPREAD_SPARE=0xFFF (course 20261201-030329, 200 s, 11 bascules)
+course 20261201-030329-alt-spread   commutateur GTA6_SPREAD   bascules 11   images au journal 1627   lignes de pas 146
+ecartes : les 3 premieres secondes de chaque fenetre, et les images sous 2000 dessins
+
+etat  debut   images  ms/image  ms/1000 dessin   dessins   refreshements   fills   ecritures
+off  02:03:54      0  EFAUTE (trop peu d'images en jeu)
+ON   02:04:14      0  EFAUTE (trop peu d'images en jeu)
+off  02:04:34      0  EFAUTE (trop peu d'images en jeu)
+ON   02:04:54     21     761.2        236.32       3221         13674   10673       106
+off  02:05:15     12     651.5        252.03       2585         10706    6974        88
+ON   02:05:34     21     660.7        171.03       3863         16394   15029       120
+off  02:05:54     20     677.4        137.24       4936         16900   15445       107
+ON   02:06:14     22     751.4        151.70       4953         18570   16381       112
+off  02:06:34     22     673.1        180.77       3724         11836    9267        96
+ON   02:06:55     25     617.0        226.51       2724         15442   11664       110
+off  02:07:15      0  EFAUTE (trop peu d'images en jeu)
+
+BRUT     OFF   667.3 ms   ON   697.6 ms   -> +30.2 ms
+NORME    OFF  190.01 ms/1000 dessin   ON  196.39 ms/1000 dessin   -> +6.38
+COMPTEUR OFF 13,147 refreshements/image   ON 16,020   -> +21.8 % EN PLUS - le commutateur ne reduit pas son propre compteur
+
+paires adjacentes ON/off (6) : +110, +9, -17, +74, +78, -56 ms -> moyenne +33.0 ms, 2/6 en faveur de ON
+normalise :  -15.7, -81.0, +33.8, +14.5, -29.1, +45.7 ms/1000 dessin -> moyenne -5.30, 3/6 en faveur de ON
+
+ANATOMIE (medianes des lignes de stats, >= 2 lignes par fenetre)
+etat  debut        frame      prep    copies        MB  textures       gpu      back      heap     draws
+ON   02:04:54       584.3     285.1     134.2     188.3      63.5      30.2      77.4     267.8    3276.0
+ON   02:05:34       905.7     294.4     135.1     196.9      75.8      52.4      97.5     266.7    4738.5
+off  02:05:54      1080.7     361.8     196.3     206.0     139.5     112.9     124.7     267.8    6044.0
+ON   02:06:14       765.0     291.2     149.8     187.0      70.9     137.5     151.0     114.4    5858.0
+off  02:06:34       569.8     343.4     174.5     200.6      98.1      60.8     146.8      84.7    4014.5
+ON   02:06:55       611.0     245.2     132.2     189.7      80.4     146.9     105.7     158.9    3021.5
+
+colonne      OFF       ON     ecart
+     frame    825.2     716.5   -108.7
+      prep    352.6     279.0    -73.6
+    copies    185.4     137.8    -47.6
+  copiesmb    203.3     190.5    -12.8
+  textures    118.8      72.7    -46.1
+       gpu     86.8      91.8     +4.9
+      back    135.7     107.9    -27.8
+      heap    176.2     202.0    +25.7
+     draws   5029.2    4223.5   -805.8
+
+Si `copies` et `MB` ne bougent pas entre OFF et ON, le commutateur ne recopie rien de moins : le bloc qu'il visait n'est pas la, ou ne se declenche pas sur cette marche.
+
+APPAREILLEMENT PAR POIDS DE SCENE (cases de 500 dessins, >= 5 images des deux cotes)
+  cases      images      OFF [q1-q3]              ON [q1-q3]                ecart
+   2000-2499    7/  13    650.1 [ 485.4- 832.0]    432.6 [ 390.7- 515.9]   -217.5
+   2500-2999   11/  11    652.9 [ 508.1- 720.8]    616.1 [ 523.1- 872.0]    -36.8
+   3000-3499    5/   9   1035.2 [ 535.3-1516.3]    817.7 [ 753.7-1592.9]   -217.5
+  -> 3 cases comparees, 3/3 en faveur de ON ; ecart pondere -131.1 ms, mediane des ecarts -217.5 ms
+  epreuve (4000 melanges) : ecart attendu par hasard -343.0 a +334.1 ms, 95e percentile rapide -160.6 ms ; p = 0.0815 pour 'ON est plus vite'
+  BRUIT : l'ecart observe est dans ce que le melange produit -- rien n'est retenu
+
+ANATOMIE APPAREE (paires ON/off a 400 dessins pres, retournement de signe)
+  5 paires sur 10 lignes ON et 6 lignes off, gap de poids median 191 dessins
+  colonne      OFF       ON     ecart       p   sens
+      frame    972.5    972.1     -0.4   0.516   2/5 vers ON
+       prep    348.7    332.8    -15.9   0.436   4/5 vers ON
+     copies    171.6    198.0    +26.4   0.525   4/5 vers ON
+   copiesmb    198.5    335.1   +136.6   0.674   2/5 vers ON
+   textures    116.1     62.2    -53.9   0.031   5/5 vers ON
+        gpu     79.0    105.1    +26.1   0.751   1/5 vers ON
+       back    123.7     96.1    -27.6   0.346   2/5 vers ON
+       heap    174.3    472.9   +298.6   0.691   3/5 vers ON
+  (p par retournement de signe dans la paire ; p petit = la colonne bouge vraiment.
+   `draws` sert a marier, pas a juger. Une image plus vite sans colonne qui baisse
+   n'est pas un mecanisme prouve : c'est l'affluence du poste qui a change.)
+
+Cette lecture dit l'ampleur du bloc, rien n'est retenu : la confirmation se joue sur le binaire livre, et la porte A/A doit tomber a zero avant qu'un gain se cite.
