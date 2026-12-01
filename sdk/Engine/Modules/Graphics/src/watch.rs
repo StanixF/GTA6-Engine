@@ -2434,6 +2434,225 @@ mod tests {
         writing(top, PAGE);
         title_memory_remapped(top, usize::MAX);
     }
+
+    /// The price of one write fault, and of one bare protection call, on this
+    /// machine — the number my next march stands or falls on. The guards of run
+    /// r70 already took **253 faults an image** while the same image paid **1 047
+    /// write-watch askings for 27.19 ms** to learn that **4 656.0 of 4 772.3 MB
+    /// were unchanged**, and 30.9 ms of hashing to follow that answer. Deciding a
+    /// refresh by fault instead of by asking is only a gain if a fault plus its
+    /// re-arm costs less than what it replaces, and the window is the lever: my
+    /// guarded unit is already `PAGE` (64 KiB, not the kernel's 4 KiB), so the
+    /// only directions left are 256 KiB and 1 MiB — fewer faults per write, more
+    /// bytes re-armed when one lands.
+    ///
+    /// Play it out loud:
+    /// `cargo test -p gta6-graphics --features diagnostics -- --ignored --test-threads=1 --nocapture the_price_of_one_write_fault`
+    ///
+    /// What this is not: a stride of faults is not the title's access pattern,
+    /// and one re-arm is not my handler's. Run r70 counted 15 811 blocks guarded
+    /// and 81 263 views opened by a write in one 60-second window — about two
+    /// views per fault — so the price printed here is a floor for the real path,
+    /// not its measurement.
+    #[test]
+    #[ignore = "bench: le prix d'une faute et d'une protection, ~30 s"]
+    fn the_price_of_one_write_fault_and_protect() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+        use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, GetLastError, NTSTATUS};
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+            EXCEPTION_POINTERS, RemoveVectoredExceptionHandler,
+        };
+        use windows_sys::Win32::System::Memory::{
+            MEMORY_BASIC_INFORMATION, PAGE_READONLY, VirtualProtect, VirtualQuery,
+        };
+
+        static BASE: AtomicUsize = AtomicUsize::new(0);
+        static EDGE: AtomicUsize = AtomicUsize::new(0);
+        static WINDOW: AtomicUsize = AtomicUsize::new(4096);
+        static FAULTS: AtomicU64 = AtomicU64::new(0);
+        /// 0 = the fault re-arms its whole window (the shape my guards use);
+        /// 1 = the fault re-arms the 8 bytes written (the trap's own floor).
+        static MINIMAL: AtomicUsize = AtomicUsize::new(0);
+
+        unsafe extern "system" fn on_write(info: *mut EXCEPTION_POINTERS) -> i32 {
+            // SAFETY: the system passes the exception being dispatched.
+            let r = unsafe { &*(*info).ExceptionRecord };
+            const WRITE: usize = 1;
+            if r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+                || r.NumberParameters < 2
+                || r.ExceptionInformation[0] != WRITE
+            {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let at = r.ExceptionInformation[1];
+            let base = BASE.load(Ordering::Relaxed);
+            let edge = EDGE.load(Ordering::Relaxed);
+            if at < base || at >= edge {
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            let window = WINDOW.load(Ordering::Relaxed);
+            let from = at & !(window - 1);
+            let len = if MINIMAL.load(Ordering::Relaxed) == 1 {
+                8
+            } else {
+                window.min(edge - from)
+            };
+            let mut old = 0u32;
+            // SAFETY: `from..from + len` stands inside this test's own allocation.
+            if unsafe { VirtualProtect(from as *const _, len, PAGE_READWRITE, &mut old) } == 0 {
+                let err = unsafe { GetLastError() };
+                eprintln!(
+                    "bench: handler could not re-arm {from:#x} over {len} bytes to                      {from:#x}+{len:#x}, edge {edge:#x}, base {base:#x}, after {} faults, error {err}",
+                    FAULTS.load(Ordering::Relaxed)
+                );
+                return EXCEPTION_CONTINUE_SEARCH;
+            }
+            FAULTS.fetch_add(1, Ordering::Relaxed);
+            EXCEPTION_CONTINUE_EXECUTION
+        }
+
+        const MB: usize = 1 << 20;
+        const REGION: usize = 256 * MB;
+        const ALIGN: usize = 1048576;
+        /// What the guards of my r70 course asked about for one image, and what
+        /// it cost: `1047 watches 27.19 ms, 4772.3 MB checked, 4656.0 MB
+        /// unchanged` and `253 guard faults`. `WROTE_PCT` is the share those
+        /// watches found changed — the fraction of the guarded volume a fault
+        /// would have to cover.
+        const ASKED_MB: f64 = 4772.3;
+        const WROTE_PCT: f64 = (4772.3 - 4656.0) * 100.0 / 4772.3;
+        const FAULTS_IMAGE: f64 = 253.0;
+        /// The whole cost a fault-known-clean would replace: the asking plus the
+        /// hashing it feeds (`30.9 ms hashing` on the same course).
+        const REPLACED_MS: f64 = 27.19 + 30.9;
+
+        // One allocation for the bare-call loops; the walks get their own,
+        // because re-arming a few bytes splits a wide read-only range, and a
+        // later wide call across a split answers ERROR_INVALID_ADDRESS (487).
+        let alloc = |need: usize| -> *mut core::ffi::c_void {
+            // SAFETY: a plain private allocation of this process.
+            let at = unsafe {
+                VirtualAlloc(
+                    std::ptr::null(),
+                    need,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_READWRITE,
+                )
+            };
+            assert!(!at.is_null(), "the bench needs {need} bytes to protect");
+            at
+        };
+        // SAFETY: our own range, and the handler only touches the cells above.
+        let hook = unsafe { AddVectoredExceptionHandler(1, Some(on_write)) };
+        assert!(!hook.is_null(), "the bench needs its handler installed");
+
+        println!("prix d'une faute d'ecriture et d'une protection (poste reel, 256 Mio)");
+        println!(
+            "  ce que la marche 14 doit battre : {REPLACED_MS:.1} ms par image \
+             (27,2 ms de demandes + 30,9 ms de hachage)"
+        );
+        let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        let mut old = 0u32;
+        for window in [4096usize, 65536, 262144, 1048576] {
+            WINDOW.store(window, Ordering::Relaxed);
+            let faults_now = |minimal: usize| -> f64 {
+                // Aligned up to the largest window I price: the kernel aligns
+                // allocations only to 64 KiB, and rounding a fault down at 256
+                // KiB or 1 MiB would reach below the region and answer 487.
+                let raw = alloc(REGION + ALIGN);
+                let base = (raw as usize + (ALIGN - 1)) & !(ALIGN - 1);
+                BASE.store(base, Ordering::Relaxed);
+                EDGE.store(base + REGION, Ordering::Relaxed);
+                let mut prior = 0u32;
+                // SAFETY: the whole region belongs to this walk.
+                let armed =
+                    unsafe { VirtualProtect(base as *const _, REGION, PAGE_READONLY, &mut prior) };
+                assert_ne!(
+                    armed, 0,
+                    "the bench must be able to protect the region read-only"
+                );
+                MINIMAL.store(minimal, Ordering::Relaxed);
+                FAULTS.store(0, Ordering::Relaxed);
+                let walked = std::time::Instant::now();
+                for at in (0..REGION).step_by(window) {
+                    // SAFETY: `at` is inside the region; the write is what faults.
+                    unsafe { std::ptr::write_volatile((base + at) as *mut usize, 1) };
+                }
+                let ns = walked.elapsed().as_nanos() as f64
+                    / FAULTS.load(Ordering::Relaxed).max(1) as f64;
+                MINIMAL.store(0, Ordering::Relaxed);
+                BASE.store(0, Ordering::Relaxed);
+                EDGE.store(0, Ordering::Relaxed);
+                // SAFETY: the walk is over and nothing reads the region after.
+                unsafe { VirtualFree(raw, 0, MEM_RELEASE) };
+                ns
+            };
+            // What my guards really do: the fault re-arms its whole block.
+            let full = faults_now(0);
+            // The floor under that: the same trap with the smallest possible
+            // re-arm, which prices the trap apart from the size of my call.
+            let trap = faults_now(1);
+            FAULTS.store(0, Ordering::Relaxed);
+
+            // The same protection calls with no fault behind them: what a
+            // re-arm after every copy costs on its own.
+            let calls = 2048f64;
+            let probe = alloc(REGION) as usize;
+            let bare = std::time::Instant::now();
+            for i in 0..2048usize {
+                let at = probe + (i * window) % REGION;
+                let want = if i % 2 == 0 {
+                    PAGE_READONLY
+                } else {
+                    PAGE_READWRITE
+                };
+                // SAFETY: inside the region.
+                unsafe { VirtualProtect(at as *const _, window, want, &mut old) };
+            }
+            let bare = bare.elapsed().as_nanos() as f64 / calls;
+
+            let queries = std::time::Instant::now();
+            for i in 0..2048usize {
+                let at = probe + (i * window) % REGION;
+                // SAFETY: plain out data.
+                unsafe { VirtualQuery(at as *const _, &mut info, size_of_val(&info)) };
+            }
+            let query = queries.elapsed().as_nanos() as f64 / calls;
+            // SAFETY: the loops above are done with it.
+            unsafe { VirtualFree(probe as *mut _, 0, MEM_RELEASE) };
+
+            // The decision: faulting every block of the volume my guards ask
+            // about today, but only the share the kernel says was written.
+            let asked = ASKED_MB * (WROTE_PCT / 100.0) * MB as f64 / window as f64;
+            let by_fault = asked * full / 1e6;
+            let today = FAULTS_IMAGE * full / 1e6;
+            let break_even = REPLACED_MS * 1e3 / asked.max(1.0);
+            println!(
+                "  fenetre {:>4} Ko : {:>6.0} fautes pour 256 Mio | {:>6.2} us la faute avec sa \
+                 protection, {:>6.2} us le piege seul, {:>6.2} us la protection seule, {:>6.2} us la requete",
+                window / 1024,
+                REGION as f64 / window as f64,
+                full / 1e3,
+                trap / 1e3,
+                bare / 1e3,
+                query / 1e3,
+            );
+            println!(
+                "     {:>7.0} fautes par image si {WROTE_PCT:.1} % des {ASKED_MB:.0} Mio sont ecrits \
+                 : {:>6.1} ms au lieu de {REPLACED_MS:.1} ; mes {FAULTS_IMAGE:.0} fautes du jour \
+                 ne coutent que {:>5.2} ms ; la faute a le droit de couter jusqu'a {:>6.1} us",
+                asked, by_fault, today, break_even,
+            );
+        }
+
+        // SAFETY: the hook is ours, and every walk freed its own region.
+        unsafe {
+            RemoveVectoredExceptionHandler(hook);
+        }
+        BASE.store(0, Ordering::Relaxed);
+        EDGE.store(0, Ordering::Relaxed);
+    }
 }
 
 #[cfg(test)]

@@ -2816,6 +2816,245 @@ fn join_ranges(ranges: &mut Vec<(usize, usize)>, more: impl IntoIterator<Item = 
     *ranges = out;
 }
 
+/// `GTA6_STREAM_PROBE=1`: where a submission's preparing loop could be cut so
+/// the card starts on what is ready while the rest is still being made — the
+/// mechanism the streamed command buffers of KytyPS5-Native are built on
+/// ("démarrer plus tôt"), priced here before any of it is built.
+///
+/// A cut after a list is clean when preparing the lists behind it cannot read
+/// or write what the lists before it leave the shaders to write: the same host
+/// copy, or a title range the shaders were declared to write. A step that runs
+/// title code, host code of ours, or brings a texture up to date reads and
+/// writes host memory wherever the title put it: a cut with one of those behind
+/// it is not clean, and the copies of the lists behind it are the same work on
+/// the other side of the cut.
+#[cfg(feature = "diagnostics")]
+pub(crate) fn stream_probe() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("GTA6_STREAM_PROBE").is_some_and(|v| v == "1"))
+}
+
+/// How many places a watched submission looks for a clean cut, spread over its
+/// lists: the test walks every step behind a cut, and a submission has thousands.
+#[cfg(feature = "diagnostics")]
+const STREAM_CUTS: usize = 8;
+
+/// Sums over a reporting window, apart by whether the submission was sent ahead
+/// (`[0]`) or waited for (`[1]`): watched submissions, lists, µs of the preparing
+/// loop, µs of all the submission's preparing, the cut's list index, the µs of
+/// preparing behind the cut, the copies' bytes behind it, submissions with a
+/// clean cut, watched submissions without one, and the µs the watching costs.
+#[cfg(feature = "diagnostics")]
+static STREAM: [[std::sync::atomic::AtomicU64; 10]; 2] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 10] }; 2];
+
+/// What one list leaves for the cut's test, and what it costs.
+#[cfg(feature = "diagnostics")]
+#[derive(Clone)]
+struct StreamList {
+    /// µs of the preparing loop when this list was done.
+    us: u64,
+    /// Title ranges its preparing reads or writes (from, to, the host copy it
+    /// belongs to, 0 for the title's own memory).
+    used: Vec<(usize, usize, usize)>,
+    /// Title ranges its shaders may write.
+    written: Vec<(usize, usize)>,
+    /// The host copies its shaders may write.
+    copies: Vec<usize>,
+    /// Whether its preparing reads or writes host memory at will.
+    opaque: bool,
+    /// Bytes its copies and fills move.
+    bytes: u64,
+}
+
+/// One submission's preparing loop, watched for where it could be cut.
+#[cfg(feature = "diagnostics")]
+struct StreamCeil {
+    at: std::time::Instant,
+    lists: Vec<StreamList>,
+}
+
+#[cfg(feature = "diagnostics")]
+impl StreamCeil {
+    /// Started at the top of a submission's preparing loop.
+    fn begin() -> Self {
+        Self {
+            at: std::time::Instant::now(),
+            lists: Vec::new(),
+        }
+    }
+
+    /// Told after one list's deferred work has run, with the steps it left.
+    fn list(&mut self, steps: &[Step]) {
+        let mut list = StreamList {
+            us: self.at.elapsed().as_micros() as u64,
+            used: Vec::new(),
+            written: Vec::new(),
+            copies: Vec::new(),
+            opaque: false,
+            bytes: 0,
+        };
+        for step in steps {
+            match step {
+                &Step::Copy(dst, src, len) => {
+                    list.used.push((src, src + len, 0));
+                    list.used.push((dst, dst + len, 0));
+                    list.bytes += len as u64;
+                }
+                &Step::Fill(_, src, len) => {
+                    list.used.push((src, src + len, 0));
+                    list.bytes += len as u64;
+                }
+                Step::Refresh(shadow, address, len) => {
+                    let (address, len) = (*address, *len);
+                    let copy = std::sync::Arc::as_ptr(shadow) as usize;
+                    list.used.push((address, address + len, copy));
+                    list.bytes += len as u64;
+                }
+                Step::GpuWrite(shadow, address, len) => {
+                    let (address, len) = (*address, *len);
+                    let copy = std::sync::Arc::as_ptr(shadow) as usize;
+                    list.written.push((address, address + len));
+                    list.copies.push(copy);
+                    list.used.push((address, address + len, copy));
+                }
+                Step::Run(_) | Step::Host(_) | Step::Texture(_) => list.opaque = true,
+            }
+        }
+        self.lists.push(list);
+    }
+
+    /// Told once the submission is prepared: looks at up to [`STREAM_CUTS`]
+    /// places, keeps the earliest clean one, and adds the frame line's numbers.
+    fn finish(&self, loop_us: u64, whole_us: u64, sent_ahead: bool) {
+        let watched = std::time::Instant::now();
+        let n = self.lists.len();
+        let mut cut = None;
+        if n >= 2 {
+            let mut at = 0;
+            while at + 1 < n {
+                if self.clean(at) {
+                    cut = Some(at);
+                    break;
+                }
+                at += (n - 1).div_ceil(STREAM_CUTS).max(1);
+            }
+        }
+        let sums = &STREAM[usize::from(sent_ahead)];
+        sums[0].fetch_add(1, Ordering::Relaxed);
+        sums[1].fetch_add(n as u64, Ordering::Relaxed);
+        sums[2].fetch_add(loop_us, Ordering::Relaxed);
+        sums[3].fetch_add(whole_us, Ordering::Relaxed);
+        match cut {
+            Some(at) => {
+                sums[4].fetch_add(at as u64, Ordering::Relaxed);
+                sums[5].fetch_add(loop_us.saturating_sub(self.lists[at].us), Ordering::Relaxed);
+                sums[6].fetch_add(
+                    self.lists[at + 1..].iter().map(|l| l.bytes).sum::<u64>(),
+                    Ordering::Relaxed,
+                );
+                sums[7].fetch_add(1, Ordering::Relaxed);
+            }
+            None => {
+                sums[8].fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        sums[9].fetch_add(watched.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+
+    /// Whether the lists behind `at` read or write nothing the lists up to and
+    /// including it leave the shaders to write.
+    fn clean(&self, at: usize) -> bool {
+        let mut written: Vec<(usize, usize)> = Vec::new();
+        let mut copies: Vec<usize> = Vec::new();
+        for list in &self.lists[..=at] {
+            written.extend(list.written.iter().copied());
+            copies.extend(list.copies.iter().copied());
+        }
+        join_ranges(&mut written, std::iter::empty::<(usize, usize)>());
+        copies.sort_unstable();
+        copies.dedup();
+        for list in &self.lists[at + 1..] {
+            if list.opaque {
+                return false;
+            }
+            for &(from, to, copy) in &list.used {
+                if touches(&written, from, to) || (copy != 0 && copies.binary_search(&copy).is_ok())
+                {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+}
+
+#[cfg(all(test, feature = "diagnostics"))]
+mod stream_ceil_tests {
+    use super::{StreamCeil, StreamList};
+
+    fn list(
+        us: u64,
+        used: &[(usize, usize, usize)],
+        written: &[(usize, usize)],
+        copies: &[usize],
+        opaque: bool,
+    ) -> StreamList {
+        StreamList {
+            us,
+            used: used.to_vec(),
+            written: written.to_vec(),
+            copies: copies.to_vec(),
+            opaque,
+            bytes: 0,
+        }
+    }
+
+    fn ceil(lists: Vec<StreamList>) -> StreamCeil {
+        let mut ceil = StreamCeil::begin();
+        ceil.lists = lists;
+        ceil
+    }
+
+    #[test]
+    fn a_cut_is_clean_only_where_nothing_behind_it_reads_what_the_shaders_write() {
+        // One list whose shaders write 0x1000..0x2000 of host copy 7.
+        let writer = list(10, &[(0x1000, 0x2000, 7)], &[(0x1000, 0x2000)], &[7], false);
+        // Behind it: a list that touches nothing of that.
+        let far = list(20, &[(0x4000, 0x5000, 0)], &[], &[], false);
+        // And one that reads the range the shaders were told to write.
+        let near = list(30, &[(0x1800, 0x1900, 0)], &[], &[], false);
+        // And one that reads another range of the same host copy.
+        let same = list(40, &[(0x9000, 0x9100, 7)], &[], &[], false);
+
+        assert!(
+            ceil(vec![writer.clone(), far.clone()]).clean(0),
+            "nothing behind the cut reads what it writes"
+        );
+        assert!(
+            !ceil(vec![writer.clone(), near.clone()]).clean(0),
+            "a title range the shaders write is not behind a cut"
+        );
+        assert!(
+            !ceil(vec![writer.clone(), same.clone()]).clean(0),
+            "the same host copy under another address is not behind a cut"
+        );
+
+        // Three lists: the cut after the writer is refused by the list that
+        // reads its range, the cut after that one is not, because only a list
+        // that touches nothing is left behind.
+        let three = ceil(vec![writer.clone(), near, far]);
+        assert!(!three.clean(0));
+        assert!(three.clean(1), "nothing behind the second cut is written");
+
+        // Work that reads and writes host memory at will refuses a cut made
+        // before it and asks nothing of a cut made after it.
+        let will = list(20, &[], &[], &[], true);
+        assert!(!ceil(vec![writer.clone(), will.clone()]).clean(0));
+        assert!(ceil(vec![will, writer]).clean(1));
+    }
+}
+
 /// Whether anything is in the air.
 fn flying() -> bool {
     if !late() {
@@ -6526,8 +6765,17 @@ impl Host {
                 "GPU detile stage 19: deferred preparation entered"
             );
         }
+        #[cfg(feature = "diagnostics")]
+        let looping = std::time::Instant::now();
+        #[cfg(feature = "diagnostics")]
+        let mut ceil = stream_probe().then(StreamCeil::begin);
         for list in runs {
             list.run_deferred(&mut batch);
+            #[cfg(feature = "diagnostics")]
+            if let Some(ceil) = ceil.as_mut() {
+                let deferred = list.deferred();
+                ceil.list(&deferred.copies);
+            }
             firsts.push(lists.len());
             if let Some(prelude) = list.prelude() {
                 lists.push(Some(prelude));
@@ -6535,6 +6783,8 @@ impl Host {
             lists.push(list.list.cast().ok());
         }
         batch.flush();
+        #[cfg(feature = "diagnostics")]
+        let loop_us = looping.elapsed().as_micros() as u64;
         #[cfg(feature = "diagnostics")]
         let detile_work = runs.iter().any(|list| !list.deferred().detiles.is_empty());
         crate::watch::ask_once_end();
@@ -6640,6 +6890,14 @@ impl Host {
                 0,
                 (prepared - started).saturating_sub(settled).as_micros() as u64,
             );
+            #[cfg(feature = "diagnostics")]
+            if let Some(ceil) = ceil.as_ref() {
+                ceil.finish(
+                    loop_us,
+                    (prepared - started).saturating_sub(settled).as_micros() as u64,
+                    true,
+                );
+            }
             submitting(0, 0);
             #[cfg(feature = "diagnostics")]
             crate::copystat::submission_ends(lock);
@@ -6764,6 +7022,10 @@ impl Host {
         let gpu = prepared.elapsed();
         submission_us(0, (prepared - started).as_micros() as u64);
         submission_us(1, gpu.as_micros() as u64);
+        #[cfg(feature = "diagnostics")]
+        if let Some(ceil) = ceil.as_ref() {
+            ceil.finish(loop_us, (prepared - started).as_micros() as u64, false);
+        }
         #[cfg(feature = "diagnostics")]
         crate::copystat::card_waited(gpu.as_micros() as u64, || {
             let pipelines: std::collections::BTreeSet<String> = runs
@@ -9815,6 +10077,49 @@ impl Meter {
             if !refresh.is_empty() || !ahead.is_empty() {
                 tracing::info!(
                     "asking price by window size (refreshes:{refresh}; submissions ahead:{ahead})"
+                );
+            }
+        }
+        // Where the preparing of a submission could be cut so the card starts
+        // early (`GTA6_STREAM_PROBE=1`): how much preparing would still be
+        // running behind that cut, which is what the card could be doing
+        // instead of standing.
+        #[cfg(feature = "diagnostics")]
+        if stream_probe() {
+            for (sent_ahead, what) in [(true, "sent ahead"), (false, "waited for")] {
+                let at = usize::from(sent_ahead);
+                let sums = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+                    .map(|i| STREAM[at][i].swap(0, Ordering::Relaxed));
+                let [
+                    samples,
+                    lists,
+                    loop_us,
+                    whole_us,
+                    cuts,
+                    behind,
+                    bytes,
+                    clean,
+                    none,
+                    cost,
+                ] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|i| sums[i] as f64 / frames);
+                if samples == 0.0 {
+                    continue;
+                }
+                // The sums are microseconds: the first run of this line printed
+                // them under a "ms" label and read as 203 838 ms of preparing.
+                let (loop_ms, whole_ms, behind_ms, cost_ms) =
+                    (loop_us / 1e3, whole_us / 1e3, behind / 1e3, cost / 1e3);
+                // `cuts` is a sum over the frame's admitting submissions; the
+                // list number only means something per submission.
+                let cut_at = if clean > 0.0 { cuts / clean } else { 0.0 };
+                let mb = bytes / 1e6;
+                tracing::info!(
+                    "stream ceiling, submissions {what}: {samples:.0} a frame over {lists:.0} \
+                     lists, {loop_ms:.1} ms of the preparing loop of {whole_ms:.1} ms preparing \
+                     in all; {clean:.0} a frame admit a cut, at list {cut_at:.1} on average with \
+                     {behind_ms:.1} ms of preparing and {mb:.0} MB of copies behind it; {none:.0} a \
+                     frame admit none, and the watching costs {cost_ms:.1} ms \
+                     (GTA6_STREAM_PROBE=1)",
                 );
             }
         }

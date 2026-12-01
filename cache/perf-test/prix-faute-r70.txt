@@ -1,0 +1,11 @@
+  ce que la marche 14 doit battre : 58.1 ms par image (27,2 ms de demandes + 30,9 ms de hachage)
+  fenetre    4 Ko :  65536 fautes pour 256 Mio |   3.21 us la faute avec sa protection,   3.04 us le piege seul,   0.34 us la protection seule,   0.39 us la requete
+       29773 fautes par image si 2.4 % des 4772 Mio sont ecrits :   95.5 ms au lieu de 58.1 ; mes 253 fautes du jour ne coutent que  0.81 ms ; la faute a le droit de couter jusqu'a    2.0 us
+  fenetre   64 Ko :   4096 fautes pour 256 Mio |   3.14 us la faute avec sa protection,   3.31 us le piege seul,   0.58 us la protection seule,   0.50 us la requete
+        1861 fautes par image si 2.4 % des 4772 Mio sont ecrits :    5.8 ms au lieu de 58.1 ; mes 253 fautes du jour ne coutent que  0.80 ms ; la faute a le droit de couter jusqu'a   31.2 us
+  fenetre  256 Ko :   1024 fautes pour 256 Mio |   3.77 us la faute avec sa protection,   3.36 us le piege seul,   1.27 us la protection seule,   1.20 us la requete
+         465 fautes par image si 2.4 % des 4772 Mio sont ecrits :    1.8 ms au lieu de 58.1 ; mes 253 fautes du jour ne coutent que  0.95 ms ; la faute a le droit de couter jusqu'a  124.9 us
+  fenetre 1024 Ko :    256 fautes pour 256 Mio |   6.16 us la faute avec sa protection,   3.08 us le piege seul,   3.10 us la protection seule,   4.56 us la requete
+         116 fautes par image si 2.4 % des 4772 Mio sont ecrits :    0.7 ms au lieu de 58.1 ; mes 253 fautes du jour ne coutent que  1.56 ms ; la faute a le droit de couter jusqu'a  499.5 us
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 302 filtered out; finished in 0.55s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

@@ -1,0 +1,85 @@
+# r70 — le plafond de « démarrer plus tôt », et ce que leurs fautes me rapporteraient
+
+Course du 1er décembre 2026, dossier `cache/perf-test/20261201-064448-plafond-flux-r70`
+(200 s, binaire mesuré reconstruit par la chaîne — `sdk\Build\rust-diag\diag\GTA6.exe`,
+10 486 784 octets, empreinte `74ff5eaa0c1a8185cc0fbde410e0b169e3574d3ec0a1206d2674dd8eff99c859`,
+SHA lu dans `cache/perf-test/gates-r70.log`, graine `saves-optiscaler-gameplay-preflight`,
+cache chaud `cache-pref-cut`, `GTA6_STREAM_PROBE=1`, préfiltre 90 s dans
+`20261201-064314-plafond-flux-preflight-r70`).
+
+Règles vertes avant course : format silencieux, deux clippy (workspace et
+`gta6-graphics --features diagnostics`) à 0, `test-workspace` puis tests de graphics en
+release, puis construction du binaire de diagnostic. 53 lignes de plafond au préfiltre,
+153 en course, **54 relevés tenus à 2 000 dessins et plus**.
+
+## Ce que l'instrument dit, et l'unité que j'ai due corriger
+
+Ma ligne imprimait les temps en **microsecondes sous une étiquette « ms »** : je divise par
+les images de la fenêtre mais je ne convertissais pas. Les médianes lues avec la conversion
+correcte :
+
+| Ce que je compte | valeur |
+| --- | --- |
+| image | 414,9 ms |
+| dessins par image | 2 724 |
+| carte qui dort pendant mon fil d'envoi | 114,0 ms |
+| mon fil d'envoi debout pour la carte | 90,3 ms |
+| soumissions par image | 16,0 |
+| listes par image | 240 |
+| boucle de préparation | 203,8 ms |
+| toute la préparation | 234,3 ms |
+| soumissions admettant un découpage propre | 6,0 (**37,5 %**) |
+| soumissions n'en admettant aucun | 10,0 |
+| préparation encore en cours derrière le découpage | **34,3 ms** |
+| copies derrière le découpage | 232 Mio |
+| ce que le compteur coûte | 0,49 ms |
+
+**Plafond : 34,3 ms par image, soit 8,3 % de mon image** — c'est le maximum cachable par un
+découpage, en supposant un recouvrement parfait et aucun risque d'image. Il ne suppose
+aucune image identique : la marche 2 (écrire le découpage derrière `GTA6_STREAM`, le juger
+en paire de 300 s avec captures exactes) reste la seule voie qui dirait si le plafond est
+atteignable.
+
+## Ce que leurs réglages m'apprennent de plus rentable
+
+`KytyPS5` (U59, package Windows lu le 1er décembre) applique la décision de rafraîchir par
+**faute d'écriture**, pas par demande au noyau : `KYTY_FAULT_AHEAD_ADAPT` agrandit la
+fenêtre rendue accessible après une première faute (32 KiB → 256 KiB chez eux, 64 chez leur
+jeu phare), `KYTY_DEFER_PROTECTS=all` reporte les appels de protection, `KYTY_CLEAN_UNTOUCHED`,
+`KYTY_CLEAN_UNTOUCHED_RANGES` et `KYTY_DRAW_PREP_CLEAN_SINCE` saquent le travail sur ce qui
+n'a pas été touché depuis la dernière copie, `KYTY_SUBMISSION_COALESCE=1` et
+`KYTY_PENDING_REFRESH_US=200` regroupent les rafraîchissements dans une fenêtre de temps.
+Leur table mesurée pour une mise à jour : **+3 % à +34 % d'images par seconde** selon la
+scène. Leur interrupteur le plus proche de mon découpage (`KYTY_DRAW_PREP_DISPATCH`) est
+**éteint par défaut et mesuré +0,6 %**.
+
+Mes colonnes de la même course désignent où est l'argent chez moi :
+
+| Ce que je paie par image | valeur |
+| --- | --- |
+| watches (demandes au surveillant) | **1 047 pour 27,2 ms**, 4 772,3 Mio examinées |
+| dont octets inchangés | **4 656,0 Mio (97,6 %)** |
+| rafraîchissements de texture, tous fils | 64,2 ms |
+| — dont hachage pour savoir ce qui a changé | **30,9 ms** |
+| — dont lecture (le travail utile) | 32,2 ms |
+| octets hachés | 126,4 Mio |
+| octets vraiment changés | **0,9 Mio (0,7 %)** |
+| fautes de garde déjà prises | 253 par image (373 fautes de page) |
+| demande d'écriture et gardes, sur le chemin texture | 0,8 ms |
+
+**Verdict de cette passe : je ne construis pas le découpage en premier.** Son plafond est
+8,3 % de mon image et il demande de rouvrir le risque d'image. Le levier dont ils prouvent
+le bien-fondé et que mon instrument nomme vaut **environ 58 ms par image (30,9 de hachage
++ 27,2 de demandes, soit 14 % de mon image)** à remplacer par une connaissance déjà gratuite
+chez moi : mes gardes prennent 253 fautes par image et savent donc déjà quels blocs de
+64 KiB le titre a écrits. C'est la tâche #14, avec un détail qu'ils tiennent et que je
+devrai tenir : **réarmer la protection à chaque copie**, sinon une écriture suivante devient
+invisible — exactement le risque d'image que ma porte refuse.
+
+## Ce que je ne prétends pas
+
+Le plafond de 34,3 ms est un plafond de compte, pas un gain : rien n'est encore découpé.
+Les 58 ms sont une addition de deux colonnes de mon journal, pas une mesure de suppression :
+je n'ai pas encore joué le chemin « faute connue → sauter hachage et demande ». Le prix
+d'une faute sur mon poste n'est pas chiffré (seul leur banc le fait, toutes les 60 s chez
+eux) : mon compteur de fautes compte, il ne chronomètre pas.
