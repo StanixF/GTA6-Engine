@@ -164,13 +164,32 @@ foreach ($dir in @($dirA, $dirB)) {
         if ($line -match 'play entry seen.*frame=(\d+)') { $entry = [int]$Matches[1] }
     }
     if ($null -eq $entry) { throw "entree en jeu jamais detectee dans $dir" }
+    $entryDraws = $frames[$entry]
+    if ($null -eq $entryDraws -or $entryDraws -lt 2000) {
+        throw "l'entree $entry n'est pas une image en jeu dans $dir (draws=$entryDraws)"
+    }
     $inPlay = @($frames.Values | Where-Object { $_ -ge 2000 })
     if ($inPlay.Count -lt 20) { throw "seulement $($inPlay.Count) lectures en jeu dans $dir" }
+    # Le compte de dessins d'une image n'est pas stable pendant le jeu : la
+    # course A de 01:04 du 1er decembre a rendu 7 862, 2 239, 529 puis 7 276
+    # dessins a ses quatre captures, le 529 etant un fondu legitime du titre.
+    # Exiger 2 000 dessins a CHAQUE capture tuait donc la paire apres avoir paye
+    # les deux courses, sans rendre de verdict. La porte garde sa raison d'etre :
+    # l'entree doit etre en jeu, la moitie des captures aussi, et aucune capture
+    # ne doit tomber sous 200 dessins (la, ce serait un ecran vide, et une porte
+    # comparee sur du noir ne prouverait rien).
+    $heavy = 0
     foreach ($offset in @($CaptureOffsets)) {
         $n = $entry + [int]$offset
         $draws = $frames[$n]
         if ($null -eq $draws) { throw "frame $n (entree $entry + $offset) absente du journal de $dir" }
-        if ($draws -lt 2000) { throw "frame $n (entree $entry + $offset) n'etait pas en jeu dans $dir ($draws draws)" }
+        if ($draws -lt 200) { throw "frame $n (entree $entry + $offset) presque vide dans $dir ($draws draws)" }
+        if ($draws -ge 2000) { $heavy += 1 }
+        Write-Host ("  capture $dir offset=$offset frame=$n draws=$draws")
+    }
+    if ($heavy * 2 -lt @($CaptureOffsets).Count) {
+        throw ("moins de la moitie des captures en jeu dans $dir ($heavy sur " +
+            "$(@($CaptureOffsets).Count) a 2000 dessins et plus)")
     }
     Write-Host ("IN_PLAY_CHECK_OK=" + (Split-Path $dir -Leaf) + " entry=$entry")
 }
