@@ -11,6 +11,14 @@ param(
     # course a l'autre. Un [int[]] ici : une variable [string] transformerait la
     # liste en « 10 60 120 180 » et le harness refuserait le typage.
     [int[]]$CaptureOffsets = @(10, 60, 120, 180),
+    # Les captures tombent sur une scene EN PAUSE (Echap injecte par
+    # GTA6_KEYS_AFTER_ENTRY). Une image de menu du titre mesure 84-88 dessins
+    # (course 20261201-013622 : 29,0 fps, 33,4 ms, 84 dessins), donc la regle
+    # « la moitie des captures a 2000 dessins et plus » tuerait la pairie pour la
+    # seule raison que le monde est arrete — ce qui est voulu ici. La porte garde
+    # sa raison d'etre autrement : l'entree doit rester une image en jeu, et aucune
+    # capture ne doit tomber sous 20 dessins (la, ce serait un cadre vide).
+    [switch]$PausedCaptures,
     # Un cache deja chauffe peut etre rejoue au lieu de repartir d'un
     # prechauffage de 200 s. Le dossier doit exister et contenir le resultat
     # d'une course qualifiee en jeu.
@@ -179,15 +187,20 @@ foreach ($dir in @($dirA, $dirB)) {
     # ne doit tomber sous 200 dessins (la, ce serait un ecran vide, et une porte
     # comparee sur du noir ne prouverait rien).
     $heavy = 0
+    # Sur scene en pause, le seuil d'une capture est 20 dessins (un cadre vide),
+    # pas 200 : le titre en arret ne rend qu'un menu de 84-88 dessins.
+    $floor = if ($PausedCaptures) { 20 } else { 200 }
     foreach ($offset in @($CaptureOffsets)) {
         $n = $entry + [int]$offset
         $draws = $frames[$n]
         if ($null -eq $draws) { throw "frame $n (entree $entry + $offset) absente du journal de $dir" }
-        if ($draws -lt 200) { throw "frame $n (entree $entry + $offset) presque vide dans $dir ($draws draws)" }
+        if ($draws -lt $floor) {
+            throw "frame $n (entree $entry + $offset) presque vide dans $dir ($draws draws, plancher $floor)"
+        }
         if ($draws -ge 2000) { $heavy += 1 }
         Write-Host ("  capture $dir offset=$offset frame=$n draws=$draws")
     }
-    if ($heavy * 2 -lt @($CaptureOffsets).Count) {
+    if (-not $PausedCaptures -and $heavy * 2 -lt @($CaptureOffsets).Count) {
         throw ("moins de la moitie des captures en jeu dans $dir ($heavy sur " +
             "$(@($CaptureOffsets).Count) a 2000 dessins et plus)")
     }
