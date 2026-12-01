@@ -1043,6 +1043,25 @@ pub extern "system" fn XMemMapPhysicalPages(
     // until it is committed. A read of title memory in place must not fall
     // into that gap (`gta6_graphics::title_memory_remapping`).
     let _changing = gta6_graphics::title_memory_remapping();
+    if remap_pages(&mut physical, base, n, pages, false) {
+        address
+    } else {
+        std::ptr::null_mut()
+    }
+}
+
+/// The mapping itself, under the guard the caller holds: what `address` shows
+/// is cleared, then `n` pages are put there, one view per run of consecutive
+/// slices of one section. `count` marks the calls that came from a batched
+/// scatter, so my frame line can say how much batching my join actually saved
+/// (`GTA6_SCATTER_JOIN=1`); it costs an addition and nothing else.
+fn remap_pages(
+    physical: &mut Physical,
+    base: usize,
+    n: usize,
+    pages: *const usize,
+    count: bool,
+) -> bool {
     if remap_meter::on() && !pages.is_null() {
         // How much of the remapping churn is avoidable: an address that already
         // shows the pages being asked for would be taken down and put back the
@@ -1052,13 +1071,13 @@ pub extern "system" fn XMemMapPhysicalPages(
         // SAFETY: the title passes `n` page numbers.
         let asked = unsafe { std::slice::from_raw_parts(pages, n) };
         remap_meter::showing(
-            view_at(&physical, base).is_some(),
-            shows_already(&physical, base, asked),
+            view_at(physical, base).is_some(),
+            shows_already(physical, base, asked),
         );
     }
-    unmap(&mut physical, base, n * PAGE);
+    unmap(physical, base, n * PAGE);
     if pages.is_null() {
-        return address;
+        return true;
     }
     // SAFETY: the title passes `n` page numbers.
     let pages = unsafe { std::slice::from_raw_parts(pages, n) };
@@ -1066,7 +1085,7 @@ pub extern "system" fn XMemMapPhysicalPages(
     while i < n {
         let Some(first) = physical.pages.get(&pages[i]).cloned() else {
             tracing::warn!(page = pages[i], "XMemMapPhysicalPages: unknown page");
-            return std::ptr::null_mut();
+            return false;
         };
         // One view per run of consecutive slices of one section.
         let run = 1 + pages[i + 1..]
@@ -1078,12 +1097,15 @@ pub extern "system" fn XMemMapPhysicalPages(
                 })
             })
             .count();
-        if !map(&mut physical, base + i * PAGE, run * PAGE, first) {
-            return std::ptr::null_mut();
+        if count {
+            gta6_graphics::framelog::add(gta6_graphics::framelog::T::ScatterViews, 1);
+        }
+        if !map(physical, base + i * PAGE, run * PAGE, first) {
+            return false;
         }
         i += run;
     }
-    address
+    true
 }
 
 /// One page at each address; null `pages`, or a page number 0, unmaps
@@ -1097,23 +1119,74 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
         return 0;
     }
     remap_meter::scatter(n);
-    for i in 0..n {
-        // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
-        let (address, page) = unsafe {
-            (
-                *addresses.add(i),
-                if pages.is_null() || *pages.add(i) == 0 {
-                    std::ptr::null()
-                } else {
-                    pages.add(i)
-                },
-            )
+    if !scatter_joined() {
+        for i in 0..n {
+            // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
+            let (address, page) = unsafe {
+                (
+                    *addresses.add(i),
+                    if pages.is_null() || *pages.add(i) == 0 {
+                        std::ptr::null()
+                    } else {
+                        pages.add(i)
+                    },
+                )
+            };
+            if XMemMapPhysicalPages(address, 1, page).is_null() {
+                return 0;
+            }
+        }
+        return 1;
+    }
+    // The title hands me `n` addresses and `n` pages in ONE call, and my page
+    // path above turns that into `n` guarded remaps: my r84 meter counted
+    // 203 139 of my 208 136 view demolitions coming from exactly this loop,
+    // each one taking the lock, cutting a placeholder, mapping a view,
+    // committing it and telling the GPU side — for 64 KiB. Where the addresses
+    // run consecutively, one remap of the whole run ends in the same mapping
+    // state, in the same order, so the churn was mine. `GTA6_SCATTER_JOIN=0`
+    // (or unset) plays the old loop; my frame line counts what this saves.
+    // SAFETY: the title passes `n` addresses.
+    let addrs = unsafe { std::slice::from_raw_parts(addresses, n) };
+    // Whether entry `i` clears its address rather than mapping a page there.
+    // SAFETY: `i` is within the `n` entries the title passed.
+    let clearing = |i: usize| pages.is_null() || unsafe { *pages.add(i) == 0 };
+    let mut i = 0;
+    while i < n {
+        let base = addrs[i] as usize;
+        let clear = clearing(i);
+        let mut run = 1;
+        while i + run < n && addrs[i + run] as usize == base + run * PAGE && clearing(i + run) == clear
+        {
+            run += 1;
+        }
+        gta6_graphics::framelog::add(gta6_graphics::framelog::T::ScatterPages, run as u64);
+        gta6_graphics::framelog::add(gta6_graphics::framelog::T::ScatterRuns, 1);
+        let _meter = remap_meter::call(run * PAGE);
+        let mut physical = physical();
+        let _changing = gta6_graphics::title_memory_remapping();
+        // SAFETY: the pages of this run are `run` entries of the title's array.
+        let pages = if clear {
+            std::ptr::null()
+        } else {
+            unsafe { pages.add(i) }
         };
-        if XMemMapPhysicalPages(address, 1, page).is_null() {
+        if !remap_pages(&mut physical, base, run, pages, true) {
             return 0;
         }
+        i += run;
     }
     1
+}
+
+/// Whether one scatter call is served as runs of consecutive addresses instead
+/// of one remap per page. Off by default until the pair says it is worth
+/// keeping; the switch is read once, like my other levers.
+fn scatter_joined() -> bool {
+    static JOIN: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::env::var_os("GTA6_SCATTER_JOIN").is_some_and(|value| value == "1")
+    });
+    *JOIN
 }
 
 /// Maps the physical pages shown at `[from, from + len)` at `to` as well,

@@ -32,6 +32,12 @@ CHAMPS = {
     'lecture-pausees': r'readers waited [0-9.]+ ms in ([0-9.]+) of',
     'lecture-appels': r'readers waited [0-9.]+ ms in [0-9.]+ of ([0-9.]+) reads',
     'lecture-renvoyees': r'([0-9.]+) turned away',
+    # Marche r87 : ce que MON regroupage de scatter a réellement regroupé. Un
+    # nombre de plages proche du nombre d'entrées dit que les adresses du titre
+    # ne se suivent pas et que mon correctif n'a rien à joindre.
+    'regroupage-entrees': r'scatter joined ([0-9.]+) pages into',
+    'regroupage-plages': r'scatter joined [0-9.]+ pages into ([0-9.]+) runs',
+    'regroupage-vues': r'runs needing ([0-9.]+) views',
     'lectures-disque': r'disk: ([0-9]+) reads',
     'octets-disque-MB': r'disk: [0-9]+ reads ([0-9.]+) MB',
     'temps-ouvriers-disque': r'disk: [0-9]+ reads [0-9.]+ MB ([0-9.]+) worker ms',

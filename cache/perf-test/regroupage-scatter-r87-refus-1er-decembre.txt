@@ -1,0 +1,60 @@
+Marche r87 — mon regroupage de scatter (GTA6_SCATTER_JOIN) : REFUSE, avec preuve
+Poste : 1er decembre 2026, 12:20-12:24
+Course : 20261201-122045-anatomie-scatter-r87 (binaire de diagnostic, 240 s,
+         variables GTA6_KEYS_STOP_AT_ENTRY=1 GTA6_SCATTER_JOIN=1 GTA6_XMEM_METER=1)
+
+1. CE QUE JE Voulais FAIRE
+   Ma marche r84 m'avait rendu 438 464 appels de remapping par course, sans
+   AUCUNE redondance entre eux : le gain n'est donc pas de sauter des appels. En
+   revanche 203 139 des vues reprises venaient de MA boucle de scatter, ou
+   j'appelais « une page a la fois » alors que le titre me donnait n adresses
+   d'un coup. L'idee (marche r86) : quand n adresses se suivent, faire UN detach
+   et UNE vue au lieu de n detachs et n vues, porte par le commutateur
+   GTA6_SCATTER_JOIN, etape par etape : d'abord mesurer le nombre de vues gagnees.
+
+2. CE QUE LA COURSE M'A RENDU
+   Rien. Le titre est mort avant d'entrer en jeu :
+     - journal : 2 lignes de succes (« remapped N pages in 1 batch », le 15 puis
+       le 19e appel seulement), puis :
+       WARN xmem: mapping physical pages failed (not a placeholder?)
+       address=0x5401c0000 len=262144 error=É…(os error 487)
+     - 0,6 s plus tard : « VIctory: first-chance exception 0x80000003 » et le
+       processus s'arrete.
+     - 0 ligne « long frame », 0 presentation capturee, draws/frame jamais au-
+       dessus du plancher de jeu.
+   Aucune mesure d'image n'est donc possible avec la porte allumee.
+
+3. COMPARAISON QUI FERME LE DOUTE
+   J'ai rejoue les 73 dossiers de course du 1er decembre au meme filtre :
+     - avertissement « not a placeholder » : 0 fois sur les 73 courses SANS la
+       porte, 1 fois sur la course r87 qui l'allume.
+     - « mapping physical pages failed » : 0 fois sur les 73, 1 fois sur r87.
+   Le crash est donc bien produit par mon chemin regroupe, pas par l'etat du
+   poste ni par la sonde.
+
+4. POURQUOI CA CASSE (lecture de mon code + comportement windows)
+   Le chemin par entree ne detachait qu'UNE page et n'en remaniait qu'une : la
+   plage demandee etait toujours exactement le placeholder, Windows acceptait.
+   Mon chemin regroupe, lui, detach et remanie des PLAGES de plusieurs pages. Or
+   MapViewOfFile3 avec MEM_REPLACE_PLACEHOLDER refuse une plage qui n'est pas
+   reservable d'un bloc (os error 487 = ERROR_INVALID_ADDRESS) : apres un detach
+   « en preservant le placeholder », les pages voisines ne se rejoignent pas
+   automatiquement en un seul placeholder. Il aurait fallu une porte qui
+   remanie une plage, pas un empilement de portes page a page.
+
+5. DECISION
+   - GTA6_SCATTER_JOIN reste ETEINT par defaut ; le chemin par entree est
+     inchange quand la porte est fermee.
+   - Je ne supprime pas le code : il est dans l'arbre, eteint, et documente ici.
+   - Ce que la marche aurait gagne reste INCONNU : la course est morte avant
+     d'afficher mes compteurs ScatterPages / ScatterRuns / ScatterViews. La
+     valeur de l'idee n'est pas mesuree, seulement son danger.
+   - Si j'y reviens : il faut d'abord trouver la porte Windows qui remanie une
+     plage continue (detach en decommit + une vue sur toute la plage), la prouver
+     sur une course courte, puis seulement rejouer la paire de 300 s.
+
+6. REGLE QUE JE GARDE DE CETTE MARCHE
+   Une idee de gain doit etre jouee d'abord sur une course COURTE quand elle
+   touche au memoire du titre : ici, 240 s et 0 image = 4 minutes perdues, mais
+   un pair de 300 s x 4 bras perdues pareillement. La marche courte a payer ce
+   prix a ma place.

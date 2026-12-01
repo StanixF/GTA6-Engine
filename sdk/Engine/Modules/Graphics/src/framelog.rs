@@ -107,6 +107,16 @@ pub enum T {
     ReadStalls,
     ReadWaitUs,
     ReadTurned,
+    /// Page-mapping batches the title handed me in one call, and what my
+    /// joined path made of them: entries (`ScatterPages`), runs of
+    /// consecutive destinations that one guarded call now serves
+    /// (`ScatterRuns`), and the views those runs still need because their
+    /// source pages are not consecutive (`ScatterViews`). Only the joined
+    /// path counts them, so a zero on these three says the switch is off,
+    /// not that the title stopped batching (`GTA6_SCATTER_JOIN=1`).
+    ScatterPages,
+    ScatterRuns,
+    ScatterViews,
     /// Texture refreshes on every thread, and of them the wait for title
     /// memory to hold still; uploads recorded.
     RefreshUs,
@@ -514,7 +524,8 @@ fn text(f: &Frame) -> String {
          send-and-hash lists {:.1} ms in {:.0}, our compare lists {:.1} ms in {:.0}, all other lists {:.1} ms in {:.0} | \
          recording, all threads: {:.1} ms in {:.0} calls; all submit calls {:.1} ms | textures: refresh {:.1} ms ({:.1} waiting for memory to hold \
          still), {:.0} uploads, staging {:.0} made {:.0} reused | remapping: {:.0} calls {:.1} ms ({:.1} waiting for \
-         readers); readers waited {:.1} ms in {:.0} of {:.0} reads, {:.0} turned away | pipelines: {:.0} made, {:.0} loaded, {:.1} ms waited | disk: {:.0} reads {:.1} MB {:.1} worker ms | \
+         readers); readers waited {:.1} ms in {:.0} of {:.0} reads, {:.0} turned away; scatter joined {:.0} pages into \
+         {:.0} runs needing {:.0} views | pipelines: {:.0} made, {:.0} loaded, {:.1} ms waited | disk: {:.0} reads {:.1} MB {:.1} worker ms | \
          faults: {:.0} page, {:.0} guard | process: {:.0} user {:.0} kernel ms | pacing, all threads {:.1} ms | {:.0} \
          draws | {:.0} MB free | found on a slow core: the render thread {:.0} of {:.0} looks, the submit thread {:.0} of {:.0}, recording threads {:.0} of {:.0}",
         f.us / 1e3,
@@ -560,6 +571,9 @@ fn text(f: &Frame) -> String {
         t(T::ReadStalls),
         t(T::ReadWaits),
         t(T::ReadTurned),
+        t(T::ScatterPages),
+        t(T::ScatterRuns),
+        t(T::ScatterViews),
         s(S_PIPELINES_MADE),
         s(S_PIPELINES_LOADED),
         ms(T::PipelineWaitUs),
