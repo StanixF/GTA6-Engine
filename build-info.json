@@ -1,7 +1,7 @@
 {
     "schemaVersion":  1,
     "configuration":  "release",
-    "createdUtc":  "2026-12-01T10:51:00.3845110Z",
+    "createdUtc":  "2026-12-02T02:05:22.1743850Z",
     "runtime":  "GTA VI engine and native runtime",
     "icon":  {
                  "schemaVersion":  1,
@@ -28,8 +28,8 @@
     "artifacts":  [
                       {
                           "path":  "GTA6.exe",
-                          "bytes":  8687104,
-                          "sha256":  "f7d02d95d051a9984cc5a54abd766e90ecd8735e6c730d8db6c22c69a806c0fd",
+                          "bytes":  8691712,
+                          "sha256":  "584763ebdfab5b67ab744498d432bc0a3ada99acd16732f3e09b117afd477644",
                           "peMachine":  "0x8664"
                       },
                       {

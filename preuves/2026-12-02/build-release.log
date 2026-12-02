@@ -1,0 +1,5 @@
+   Compiling gta6-loader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Loader)
+   Compiling gta6-graphics v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Graphics)
+   Compiling gta6-platform v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Platform)
+   Compiling gta6 v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Main)
+    Finished `release` profile [optimized + debuginfo] target(s) in 3m 07s

@@ -1,0 +1,172 @@
+[2m2026-12-02T02:08:38.071089Z[0m [32m INFO[0m [2mgta6_platform::host[0m[2m:[0m input provider chosen [3minput[0m[2m=[0m"our emulation" [3mpad[0m[2m=[0m"none" [3mswitch[0m[2m=[0mNone
+27 images scanned, 0 unreadable
+
+dll                                                       funcs    hle   host  missing  images
+acphal.dll                                                    9      9      0        0       1
+advapi32.dll                                                 11      7      4        0       2
+amd_fidelityfx_loader_xbox.dll                                4      4      0        0       1
+api-ms-win-core-com-l1-1-0.dll                               16      0     16        0       4
+api-ms-win-core-console-l1-1-0.dll                            1      0      1        0       1
+api-ms-win-core-console-l2-1-0.dll                            1      0      1        0       1
+api-ms-win-core-console-l3-2-0.dll                            1      0      1        0       1
+api-ms-win-core-datetime-l1-1-1.dll                           2      0      2        0       1
+api-ms-win-core-debug-l1-1-0.dll                              4      2      2        0      13
+api-ms-win-core-errorhandling-l1-1-0.dll                      5      1      4        0      14
+api-ms-win-core-errorhandling-l1-1-1.dll                      2      0      2        0       1
+api-ms-win-core-errorhandling-l1-1-2.dll                      1      0      1        0       1
+api-ms-win-core-fibers-l1-1-0.dll                             5      0      5        0       4
+api-ms-win-core-file-l1-1-0.dll                              41     19     22        0       5
+api-ms-win-core-file-l1-2-0.dll                               2      1      1        0       2
+api-ms-win-core-file-l2-1-0.dll                               4      1      3        0       2
+api-ms-win-core-handle-l1-1-0.dll                             2      0      2        0       7
+api-ms-win-core-heap-l1-1-0.dll                               4      0      4        0       3
+api-ms-win-core-heap-l2-1-0.dll                               3      0      3        0       3
+api-ms-win-core-interlocked-l1-1-0.dll                        5      0      5        0      14
+api-ms-win-core-libraryloader-l1-2-0.dll                     12      9      3        0      14
+api-ms-win-core-libraryloader-l1-2-1.dll                      2      2      0        0       3
+api-ms-win-core-localization-l1-2-0.dll                       7      0      7        0       5
+api-ms-win-core-localization-l1-2-3.dll                       1      0      1        0       1
+api-ms-win-core-localization-obsolete-l1-2-0.dll              1      0      1        0       1
+api-ms-win-core-memory-l1-1-0.dll                             3      0      3        0       1
+api-ms-win-core-namedpipe-l1-1-0.dll                          2      0      2        0       1
+api-ms-win-core-processenvironment-l1-1-0.dll                 5      0      5        0       3
+api-ms-win-core-processthreads-l1-1-0.dll                    29      3     26        0      16
+api-ms-win-core-processthreads-l1-1-1.dll                     5      0      5        0      14
+api-ms-win-core-processthreads-l1-1-2.dll                     1      0      1        0       1
+api-ms-win-core-processtopology-l1-1-0.dll                    2      0      2        0       1
+api-ms-win-core-processtopology-obsolete-l1-1-0.dll           1      0      1        0       1
+api-ms-win-core-profile-l1-1-0.dll                            2      2      0        0      16
+api-ms-win-core-psm-appnotify-l1-1-0.dll                      2      2      0        0       2
+api-ms-win-core-psm-appnotify-l1-1-1.dll                      2      0      2        0       1
+api-ms-win-core-registry-l1-1-0.dll                           3      3      0        0       2
+api-ms-win-core-registry-l2-1-0.dll                           1      1      0        0       1
+api-ms-win-core-rtlsupport-l1-1-0.dll                         7      0      7        0      14
+api-ms-win-core-string-l1-1-0.dll                             5      0      5        0       6
+api-ms-win-core-string-obsolete-l1-1-0.dll                    3      0      3        0       2
+api-ms-win-core-synch-l1-1-0.dll                             27      0     27        0      12
+api-ms-win-core-synch-l1-2-0.dll                             13      1     12        0      18
+api-ms-win-core-synch-l1-2-1.dll                              2      0      2        0       2
+api-ms-win-core-sysinfo-l1-1-0.dll                           13      7      6        0      16
+api-ms-win-core-sysinfo-l1-2-0.dll                            3      2      1        0       4
+api-ms-win-core-threadpool-l1-2-0.dll                        15      0     15        0       4
+api-ms-win-core-threadpool-legacy-l1-1-0.dll                  1      0      1        0       1
+api-ms-win-core-timezone-l1-1-0.dll                           2      0      2        0       1
+api-ms-win-core-util-l1-1-0.dll                               2      0      2        0       7
+api-ms-win-core-windowserrorreporting-l1-1-0.dll              1      0      1        0       1
+api-ms-win-core-winrt-error-l1-1-0.dll                        4      0      4        0       1
+api-ms-win-core-winrt-l1-1-0.dll                              8      0      8        0       1
+api-ms-win-core-winrt-string-l1-1-0.dll                       9      0      9        0       1
+api-ms-win-crt-convert-l1-1-0.dll                            20      0     20        0       7
+api-ms-win-crt-environment-l1-1-0.dll                         2      0      2        0       2
+api-ms-win-crt-filesystem-l1-1-0.dll                          8      2      6        0       2
+api-ms-win-crt-heap-l1-1-0.dll                               11      0     11        0      23
+api-ms-win-crt-locale-l1-1-0.dll                             10      0     10        0       4
+api-ms-win-crt-math-l1-1-0.dll                               54      0     54        0       7
+api-ms-win-crt-runtime-l1-1-0.dll                            36      4     32        0      25
+api-ms-win-crt-stdio-l1-1-0.dll                              44      6     38        0      11
+api-ms-win-crt-string-l1-1-0.dll                             45      0     45        0      12
+api-ms-win-crt-time-l1-1-0.dll                               17      0     17        0       3
+api-ms-win-crt-utility-l1-1-0.dll                             5      0      5        0       2
+api-ms-win-eventing-classicprovider-l1-1-0.dll                6      0      6        0       1
+api-ms-win-eventing-provider-l1-1-0.dll                       4      0      4        0       1
+bcrypt.dll                                                    3      0      3        0       1
+bcryptprimitives.dll                                          1      0      1        0       9
+bink2scarlett.dll                                            23      0      0       23       1
+chad.dll                                                      5      5      0        0       1
+crypt32.dll                                                   8      0      8        0       2
+d3d12_xs.dll                                                  4      4      0        0       3
+ext-ms-win-rtcore-ntuser-message-ansi-l1-1-0.dll              2      0      2        0       1
+ext-ms-win-rtcore-ntuser-message-l1-1-0.dll                   1      0      1        0       1
+ext-ms-win-rtcore-ntuser-window-ansi-l1-1-0.dll               3      1      2        0       1
+ext-ms-win-rtcore-ntuser-window-l1-1-0.dll                    1      0      1        0       1
+gameinput.dll                                                 1      1      0        0       1
+kernel32.dll                                                106     23     83        0      10
+libhttpclient.gdk.dll                                        38      0      0       38       1
+mfplat.dll                                                    6      1      5        0       1
+mfreadwrite.dll                                               1      0      1        0       1
+msvcp140.dll                                                162      5    157        0       9
+ntdll.dll                                                     5      0      5        0       9
+oleaut32.dll                                                  2      0      0        2       1
+vcruntime140.dll                                             30      0     30        0      24
+vcruntime140_1.dll                                            1      0      1        0       9
+winhttp.dll                                                  16      3     13        0       3
+ws2_32.dll                                                   25      5     20        0       1
+xapu.dll                                                      5      5      0        0       1
+xaudio2_9.dll                                                 1      0      1        0       1
+xboxbvhbuilder.dll                                            7      0      0        7       1
+xcrdapi.dll                                                   1      1      0        0       1
+xg_xs.dll                                                     2      2      0        0       1
+xmem.dll                                                     13     13      0        0       4
+TOTAL                                                      1054    157    827       70
+
+missing (by number of images using it)
+     1  bink2scarlett.dll!BinkClose
+     1  bink2scarlett.dll!BinkDoFrame
+     1  bink2scarlett.dll!BinkDoFrameAsyncMulti
+     1  bink2scarlett.dll!BinkDoFrameAsyncWait
+     1  bink2scarlett.dll!BinkFreeGlobals
+     1  bink2scarlett.dll!BinkGetFrameBuffersInfo
+     1  bink2scarlett.dll!BinkGetKeyFrame
+     1  bink2scarlett.dll!BinkGetPlatformInfo
+     1  bink2scarlett.dll!BinkGoto
+     1  bink2scarlett.dll!BinkNextFrame
+     1  bink2scarlett.dll!BinkOpenWithOptions
+     1  bink2scarlett.dll!BinkPause
+     1  bink2scarlett.dll!BinkRegisterFrameBuffers
+     1  bink2scarlett.dll!BinkRequestStopAsyncThreadsMulti
+     1  bink2scarlett.dll!BinkSetMemory
+     1  bink2scarlett.dll!BinkSetOSFileCallbacks
+     1  bink2scarlett.dll!BinkSetSoundSystem
+     1  bink2scarlett.dll!BinkSetVolume
+     1  bink2scarlett.dll!BinkSetWillLoop
+     1  bink2scarlett.dll!BinkShouldSkip
+     1  bink2scarlett.dll!BinkStartAsyncThread
+     1  bink2scarlett.dll!BinkWait
+     1  bink2scarlett.dll!BinkWaitStopAsyncThreadsMulti
+     1  libhttpclient.gdk.dll!HCCleanupAsync
+     1  libhttpclient.gdk.dll!HCHttpCallCloseHandle
+     1  libhttpclient.gdk.dll!HCHttpCallCreate
+     1  libhttpclient.gdk.dll!HCHttpCallDuplicateHandle
+     1  libhttpclient.gdk.dll!HCHttpCallGetRequestUrl
+     1  libhttpclient.gdk.dll!HCHttpCallPerformAsync
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetHeaderAtIndex
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetNumHeaders
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetRequestBodyBytes
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetRetryAllowed
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetRetryCacheId
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetRetryDelay
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetTimeout
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetTimeoutWindow
+     1  libhttpclient.gdk.dll!HCHttpCallRequestGetUrl
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetHeader
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetRequestBodyBytes
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetRequestBodyString
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetRetryAllowed
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetRetryCacheId
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetRetryDelay
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetTimeout
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetTimeoutWindow
+     1  libhttpclient.gdk.dll!HCHttpCallRequestSetUrl
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetHeader
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetHeaderAtIndex
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetNetworkErrorCode
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetNumHeaders
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetPlatformNetworkErrorMessage
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetResponseBodyBytes
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetResponseBodyBytesSize
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetResponseString
+     1  libhttpclient.gdk.dll!HCHttpCallResponseGetStatusCode
+     1  libhttpclient.gdk.dll!HCHttpCallSetTracing
+     1  libhttpclient.gdk.dll!HCInitialize
+     1  libhttpclient.gdk.dll!HCSettingsGetTraceLevel
+     1  libhttpclient.gdk.dll!HCTraceImplMessage
+     1  libhttpclient.gdk.dll!HCTraceSetEtwEnabled
+     1  oleaut32.dll!#4
+     1  oleaut32.dll!#6
+     1  xboxbvhbuilder.dll!??0XboxBvhBuilder@@QEAA@PEAUID3D12Device11@@_N@Z
+     1  xboxbvhbuilder.dll!??1XboxBvhBuilder@@QEAA@XZ
+     1  xboxbvhbuilder.dll!?BuildRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@QEAAXPEAUID3D12GraphicsCommandList6@@IPEBUD3D12XBOX_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_BATCHED_DESC2@@@Z
+     1  xboxbvhbuilder.dll!?CopyRaytracingAccelerationStructure@XboxBvhBuilder@@QEAAXPEAUID3D12GraphicsCommandList4@@_K1W4D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE@@@Z
+     1  xboxbvhbuilder.dll!?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@QEAAXPEBUD3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS@@PEBUD3D12XBOX_XDXR_STREAM_DESC@@PEAUD3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO@@@Z
+     1  xboxbvhbuilder.dll!?RehydrateRaytracingAccelerationStructureBatched2X@XboxBvhBuilder@@QEAAJPEAUID3D12GraphicsCommandList8@@IPEBUD3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC@@PEB_K@Z
+     1  xboxbvhbuilder.dll!?Set64BitMortonCodes@XboxBvhBuilder@@QEAAX_N@Z

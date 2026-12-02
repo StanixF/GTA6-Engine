@@ -1,0 +1,87 @@
+=== depart 2026-12-02T03:03:05+01:00 ===
+--- clippy workspace 2026-12-02T03:03:05+01:00
+   Compiling gta6-shader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Shader)
+    Checking gta6-pe v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\PE)
+    Checking gta6-formats v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Formats)
+    Checking gta6-core v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Core)
+    Checking gta6-title v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Title)
+    Checking gta6-builder v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Builder)
+    Checking gta6-pipeline v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Pipeline)
+    Checking gta6-loader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Loader)
+    Checking gta6-graphics v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Graphics)
+    Checking gta6-platform v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Platform)
+    Checking gta6 v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Main)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.92s
+clippy workspace : code 0
+--- clippy diag 2026-12-02T03:03:13+01:00
+   Compiling quote v1.0.47
+    Checking nu-ansi-term v0.50.3
+    Checking matchers v0.2.0
+   Compiling blake3 v1.8.7
+    Checking toml_datetime v1.1.3+spec-1.1.0
+    Checking serde_spanned v1.1.3
+   Compiling gta6-shader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Shader)
+    Checking object v0.41.0
+    Checking anstyle-query v1.1.5
+    Checking anstyle-wincon v3.0.11
+    Checking colorchoice v1.0.5
+    Checking winapi-util v0.1.11
+    Checking clap_lex v1.1.2
+    Checking gta6-formats v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Formats)
+    Checking strsim v0.11.1
+   Compiling heck v0.5.0
+    Checking anstream v1.0.0
+    Checking opus-pure v0.2.5
+    Checking toml v1.2.3+spec-1.1.0
+    Checking same-file v1.0.6
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+    Checking walkdir v2.5.1
+    Checking gta6-title v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Title)
+    Checking clap_builder v4.6.10
+   Compiling thiserror-impl v2.0.21
+   Compiling serde_derive v1.0.229
+   Compiling clap_derive v4.6.9
+   Compiling windows-interface v0.59.3
+   Compiling windows-implement v0.60.2
+   Compiling tracing-attributes v0.1.31
+    Checking thiserror v2.0.21
+    Checking gta6-pe v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\PE)
+    Checking clap v4.6.10
+    Checking windows-core v0.62.2
+    Checking tracing v0.1.44
+    Checking tracing-subscriber v0.3.23
+    Checking serde v1.0.229
+    Checking windows-future v0.3.2
+    Checking windows-collections v0.3.2
+    Checking windows-numerics v0.3.1
+    Checking windows v0.62.2
+    Checking gta6-core v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Core)
+    Checking gta6-pipeline v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Pipeline)
+    Checking gta6-loader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Loader)
+    Checking gta6-graphics v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Graphics)
+    Checking gta6-platform v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Platform)
+    Checking gta6 v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Main)
+    Finished `diag` profile [optimized + debuginfo] target(s) in 37.13s
+clippy diag : code 0
+--- clippy graphics diag 2026-12-02T03:03:50+01:00
+   Compiling gta6-shader v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Shader)
+    Checking gta6-core v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Core)
+    Checking gta6-pipeline v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Pipeline)
+    Checking gta6-graphics v0.1.0 (D:\Grand Theft Auto VI\sdk\Engine\Modules\Graphics)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.14s
+clippy graphics diag : code 0
+=== mise en package 2026-12-02T03:03:58+01:00 ===
+Downloading pinned OptiScaler 0.9.5-final
+Packaged release in D:\Grand Theft Auto VI\sdk\Build\package\release (not published).
+package : code 0
+=== gravure ===
+exe livré : taille 8691712 sha256 584763ebdfab5b67ab744498d432bc0a3ada99acd16732f3e09b117afd477644
+exe staging : sha256 584763ebdfab5b67ab744498d432bc0a3ada99acd16732f3e09b117afd477644
+commit source : 30d447416ff60ed64e1717e6a7d942c15d25a0ac
+rustc : rustc 1.98.1 (48a229cea 2026-09-01)
+correspondance staging = racine : OUI
+=== suppression des compilations 2026-12-02T03:05:23+01:00 ===
+recupere 48.28 Go ; libre desormais 208 Go
+D:              1.9T  1.7T  209G  90% /d
+=== fin 2026-12-02T03:05:45+01:00 ===
